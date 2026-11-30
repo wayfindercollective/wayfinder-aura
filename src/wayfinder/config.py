@@ -8,6 +8,8 @@ import json
 import os
 import shutil
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -1506,29 +1508,36 @@ def save_config(config: dict) -> None:
                     _KEYCHAIN_UNREADABLE.discard(name)
     # Atomic write: dump to a temp file, then os.replace() onto the real path so a
     # crash mid-write can never truncate/corrupt the existing config.
-    tmp_file = CONFIG_FILE.with_suffix(CONFIG_FILE.suffix + ".tmp")
-    if sys.platform == "darwin":
-        # Owner-only before any byte is written, so the content is never
-        # briefly world-readable (fchmod also fixes a stale .tmp's mode).
-        _fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        os.fchmod(_fd, 0o600)
-        _tmp_handle = os.fdopen(_fd, "w")
-    else:
-        _tmp_handle = open(tmp_file, "w")
-    with _tmp_handle as f:
-        json.dump(on_disk, f, indent=2)
-        f.flush()
+    # Exclusive, owner-only temp files keep overlapping saves from replacing
+    # or writing into one another's staging files.
+    fd, tmp_file = tempfile.mkstemp(
+        dir=CONFIG_FILE.parent, prefix=f"{CONFIG_FILE.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(on_disk, f, indent=2)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+
+        # Windows can briefly deny replacement while another process has the
+        # file open. Keep the previous config if replacement keeps failing.
+        for delay in (0.02, 0.05, 0.1):
+            try:
+                os.replace(tmp_file, CONFIG_FILE)
+                return
+            except PermissionError as exc:
+                if sys.platform != "win32" or getattr(exc, "winerror", None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
+        os.replace(tmp_file, CONFIG_FILE)
+    finally:
         try:
-            os.fsync(f.fileno())
+            os.unlink(tmp_file)
         except OSError:
             pass
-    # Config holds API keys + the license token in plaintext — restrict to owner-only.
-    # Apply before the replace so the mode is in place atomically with the content.
-    try:
-        os.chmod(tmp_file, 0o600)
-    except OSError:
-        pass
-    os.replace(tmp_file, CONFIG_FILE)
 
 
 def load_api_keys_to_env(config: dict) -> None:

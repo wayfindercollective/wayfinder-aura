@@ -5894,6 +5894,8 @@ class WayfinderApp(ctk.CTk):
 
     def _refresh_license_background(self) -> None:
         """Refresh revocation/grace state after first paint, never before it."""
+        previous_gate = self.feature_gate
+
         def _worker():
             try:
                 from wayfinder.license import get_feature_gate
@@ -5901,20 +5903,34 @@ class WayfinderApp(ctk.CTk):
                 gate = get_feature_gate(force_refresh=True)
 
                 def _apply():
+                    if self.feature_gate is not previous_gate:
+                        return
                     self.feature_gate = gate
                     from wayfinder.config import enforce_license_config
 
                     repaired = enforce_license_config(self.config, gate)
                     if repaired:
-                        save_config(self.config)
+                        try:
+                            save_config(self.config)
+                        except OSError:
+                            self.log("Aura couldn't save its updated license settings.")
                         try:
                             from wayfinder.core.transcriber import WhisperServerBackend
 
                             WhisperServerBackend.shutdown()
                         except Exception:
                             pass
-                    self._apply_ultra_defaults()
+                    try:
+                        self._apply_ultra_defaults()
+                    except OSError:
+                        self.log("Aura couldn't save its recommended Ultra settings.")
+                    if self.feature_gate.is_premium != previous_gate.is_premium:
+                        self._rebuild_header()
                     self._refresh_entitlement_ui()
+                    if (self.feature_gate.is_premium != previous_gate.is_premium or
+                            self.feature_gate.license_info.error_code != previous_gate.license_info.error_code):
+                        self._render_license_tile()
+                    self._write_status_breadcrumb()
 
                 self.event_queue.put((EventType.UI_CALLBACK, _apply))
             except Exception as exc:
@@ -18958,11 +18974,14 @@ class WayfinderApp(ctk.CTk):
         self._license_feedback = ctk.CTkLabel(
             tile, text="",
             font=(self.font_body[0], self.font_sizes["small"]),
-            text_color=COLORS["text_muted"],
+            text_color=COLORS["text_muted"], wraplength=520, justify="left",
         )
         self._license_feedback.pack(
             anchor="w", padx=SPACING["tile_pad"], pady=(0, SPACING["xs"])
         )
+        info = self.feature_gate.license_info
+        if getattr(info, "error_code", None) in ("device_replaced", "device_not_active"):
+            self._license_feedback.configure(text=info.error_message, text_color=COLORS["error"])
 
         ctk.CTkFrame(tile, fg_color=COLORS["border_subtle"], height=1).pack(
             fill="x", padx=SPACING["tile_pad"],
@@ -19198,21 +19217,23 @@ class WayfinderApp(ctk.CTk):
         key_feedback = ctk.CTkLabel(
             inner, text="", font=(self.font_body[0], self.font_sizes["small"]),
             text_color=COLORS["text_muted"],
+            wraplength=max(140, content_width - 42), justify="left",
         )
         self._premium_key_feedback = key_feedback
 
         def activate_from_panel(_event=None):
             if not key_feedback.winfo_manager():
                 key_feedback.pack(after=key_row, anchor="w", pady=(SPACING["xs"], 0))
-            self._activate_license(key_entry, key_feedback)
+            self._activate_license(key_entry, key_feedback, activate_button)
 
-        ctk.CTkButton(
+        activate_button = ctk.CTkButton(
             key_row, text="Activate", width=90, height=34,
             font=(self.font_body[0], self.font_sizes["body"], "bold"),
             fg_color=COLORS["accent"], hover_color=COLORS["accent_dim"],
             text_color="#FFFFFF", corner_radius=RADIUS["sm"],
             command=activate_from_panel,
-        ).pack(side="left")
+        )
+        activate_button.pack(side="left")
         key_entry.bind("<Return>", activate_from_panel)
 
         ctk.CTkFrame(inner, fg_color=COLORS["border_subtle"], height=1).pack(
@@ -19280,10 +19301,13 @@ class WayfinderApp(ctk.CTk):
             pass
         self._write_status_breadcrumb()
 
-    def _activate_license(self, entry=None, feedback=None) -> None:
+    def _activate_license(self, entry=None, feedback=None, button=None) -> None:
         """Activate a key from Settings or the inline Upgrade panel."""
+        if getattr(self, "_license_activating", False):
+            return
         if entry is None:
             entry = getattr(self, "_license_key_entry", None)
+            button = getattr(self, "_license_activation_button", None)
         if feedback is None:
             feedback = getattr(self, "_license_feedback", None)
         if entry is None or feedback is None:
@@ -19295,36 +19319,86 @@ class WayfinderApp(ctk.CTk):
             )
             return
 
-        # store_license() is the authoritative activation: it validates the key against the
-        # licensing service and writes the signed offline token on success.
-        from wayfinder.license import store_license, get_feature_gate
-        feedback.configure(text="Activating…", text_color=COLORS["text_muted"])
-        self.update_idletasks()  # paint the feedback before the blocking network call
-        result = store_license(key)
-        self.feature_gate = get_feature_gate(force_refresh=True)
+        self._license_activating = True
+        feedback.configure(text="Contacting the license server…", text_color=COLORS["text_secondary"])
+        if button is not None:
+            button.configure(state="disabled")
+
+        def _worker():
+            from wayfinder.license import LicenseInfo, store_license
+
+            try:
+                result = store_license(key)
+            except OSError:
+                result = LicenseInfo(
+                    False, False,
+                    error_message=(
+                        "Couldn't save the license on this device. "
+                        "Check that Aura can write its settings and try again."
+                    ),
+                )
+            except Exception as exc:
+                print(f"[license] Activation failed ({type(exc).__name__})", flush=True)
+                result = LicenseInfo(False, False, error_message="Activation couldn't finish. Try again.")
+            self.event_queue.put((EventType.UI_CALLBACK, lambda: self._finish_license_activation(
+                result, feedback, button,
+            )))
+
+        threading.Thread(target=_worker, daemon=True, name="license-activation").start()
+
+    def _finish_license_activation(self, result, feedback, button) -> None:
+        self._license_activating = False
+        if button is not None and button.winfo_exists():
+            button.configure(state="normal")
+
+        if not result.is_valid:
+            if feedback.winfo_exists():
+                feedback.configure(
+                    text=result.error_message or "Activation failed. Try again.",
+                    text_color=COLORS["error"],
+                )
+            return
+
+        from wayfinder.license import SUPPORT_EMAIL, get_feature_gate
+        try:
+            gate = get_feature_gate(force_refresh=True, refresh_online=False)
+        except OSError:
+            if feedback.winfo_exists():
+                feedback.configure(
+                    text="Couldn't load the saved license. Restart Aura to check activation.",
+                    text_color=COLORS["error"],
+                )
+            return
+        if not (result.is_premium and gate.is_premium):
+            if feedback.winfo_exists():
+                feedback.configure(
+                    text=f"This license didn't unlock Ultra. Contact {SUPPORT_EMAIL} with your order number.",
+                    text_color=COLORS["error"],
+                )
+            return
+
+        self.feature_gate = gate
+        if feedback.winfo_exists():
+            feedback.configure(text="Ultra is active on this device.", text_color=COLORS["text_primary"])
         # Entitlements changed — republish so locked_tabs is not stale.
         self._write_status_breadcrumb()
-        if result.is_valid and self.feature_gate.is_premium:
-            self.log("😇 Ultra activated — halo on. Thanks for supporting Wayfinder!")
-            # Before the UI refresh, so Settings shows the new GPU/chunking state.
+        self.log("😇 Ultra activated — halo on. Thanks for supporting Wayfinder!")
+        if result.replaced_device:
+            self.log("This device took the slot of the most recently activated computer.")
+        setup_warning = ""
+        try:
             self._apply_ultra_defaults(activated_now=True)
-            self._rebuild_header()
-            self._refresh_entitlement_ui()
-            # Replace the activation form with persistent confirmation.
-            self._render_license_tile()
-            self._show_ultra_banner()
-            if IS_MACOS:
-                # Anything still missing (a "not now" in setup) would stop Ultra
-                # from working on first use: offer the checklist once the gold
-                # confirmation has been seen. No-op when everything is granted.
-                self.after(1800, self.show_permissions_setup)
-        else:
-            feedback.configure(
-                text=result.error_message or "Activation failed",
-                text_color=COLORS["error"],
-            )
+        except OSError as exc:
+            setup_warning = "Ultra is active. Aura couldn't save its recommended settings."
+            self.log(f"{setup_warning} ({type(exc).__name__})")
+        self._rebuild_header()
+        self._refresh_entitlement_ui()
+        self._render_license_tile()
+        self._show_ultra_banner(setup_warning=setup_warning, replaced_device=result.replaced_device)
+        if IS_MACOS:
+            self.after(1800, self.show_permissions_setup)
 
-    def _show_ultra_banner(self) -> None:
+    def _show_ultra_banner(self, *, setup_warning: str = "", replaced_device: bool = False) -> None:
         """Slim gold banner inside the License tile confirming activation.
         Auto-hides after 6s; double-activation safe (destroys any prior banner)."""
         # Destroy any prior banner first.
@@ -19350,15 +19424,17 @@ class WayfinderApp(ctk.CTk):
             self._ultra_banner = banner
             from wayfinder.core.ultra_defaults import ultra_model_download_text
 
-            banner_text = (
+            banner_text = setup_warning or (
                 ultra_model_download_text()
                 if getattr(self, "_ultra_model_downloading", False)
                 else "welcome to ultra 😇 — everything unlocked"
             )
+            if replaced_device:
+                banner_text += "\nThis device took the slot of the most recently activated computer."
             label = ctk.CTkLabel(
                 banner, text=banner_text,
                 font=(self.font_body[0], self.font_sizes["small"]),
-                text_color=COLORS["accent_yellow"],
+                text_color=COLORS["accent_yellow"], wraplength=520, justify="left",
             )
             label.pack(anchor="w", padx=SPACING["md"], pady=SPACING["sm"])
             self._ultra_banner_label = label

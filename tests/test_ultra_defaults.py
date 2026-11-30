@@ -614,25 +614,21 @@ def test_app_never_switches_under_a_running_dictation(monkeypatch):
 def test_activation_runs_the_setup_before_settings_are_rebuilt():
     events = []
     gate = SimpleNamespace(is_premium=True)
-    result = SimpleNamespace(is_valid=True, error_message=None)
+    result = SimpleNamespace(is_valid=True, is_premium=True, error_message=None, replaced_device=False)
     app = SimpleNamespace(
-        _license_key_entry=SimpleNamespace(get=lambda: "wv-test-key"),
-        _license_feedback=SimpleNamespace(configure=lambda **_kw: None),
-        update_idletasks=lambda: None,
         log=lambda _message: None,
         _apply_ultra_defaults=lambda **kw: events.append(("ultra", kw)),
         _rebuild_header=lambda: events.append("header"),
         _refresh_entitlement_ui=lambda: events.append("entitlements"),
         _render_license_tile=lambda: None,
-        _show_ultra_banner=lambda: None,
+        _show_ultra_banner=lambda **_kw: None,
         _write_status_breadcrumb=lambda: None,
         after=lambda _ms, _fn: None,
         show_permissions_setup=lambda: None,
     )
-    with patch("wayfinder.license.store_license", return_value=result), patch(
-        "wayfinder.license.get_feature_gate", return_value=gate
-    ):
-        wayfinder_main.WayfinderApp._activate_license(app)
+    feedback = SimpleNamespace(configure=lambda **_kw: None, winfo_exists=lambda: True)
+    with patch("wayfinder.license.get_feature_gate", return_value=gate):
+        wayfinder_main.WayfinderApp._finish_license_activation(app, result, feedback, None)
 
     assert events[0] == ("ultra", {"activated_now": True})
     assert events.index("entitlements") > 0
