@@ -96,6 +96,54 @@ class TestConfigLoading:
         assert loaded["threads"] == sample_config["threads"]
         assert loaded["timeout"] == sample_config["timeout"]
 
+    @pytest.mark.parametrize("file_stays_locked", [False, True])
+    def test_save_config_handles_windows_sharing_violation(self, monkeypatch, temp_config_dir, file_stays_locked):
+        from wayfinder import config
+
+        config.CONFIG_FILE.write_text('{"threads": 2}')
+        replace = os.replace
+        calls = []
+
+        def replace_when_unlocked(src, dest):
+            calls.append(src)
+            if file_stays_locked or len(calls) == 1:
+                error = PermissionError("sharing violation")
+                error.winerror = 32
+                raise error
+            replace(src, dest)
+
+        monkeypatch.setattr(config.sys, "platform", "win32")
+        monkeypatch.setattr(config, "_macos_keychain", lambda: None)
+        monkeypatch.setattr(config.os, "replace", replace_when_unlocked)
+        monkeypatch.setattr(config.time, "sleep", lambda _delay: None)
+        if file_stays_locked:
+            with pytest.raises(PermissionError):
+                config.save_config({"threads": 4})
+            assert json.loads(config.CONFIG_FILE.read_text()) == {"threads": 2}
+        else:
+            config.save_config({"threads": 4})
+            assert len(calls) == 2
+            assert json.loads(config.CONFIG_FILE.read_text()) == {"threads": 4}
+        assert not list(temp_config_dir.glob("config.json.*.tmp"))
+
+    def test_overlapping_saves_use_separate_staging_files(self, monkeypatch, temp_config_dir):
+        from wayfinder import config
+
+        replace = os.replace
+        staging_paths = []
+
+        def interleave_writes(src, dest):
+            staging_paths.append(src)
+            if len(staging_paths) == 1:
+                config.save_config({"threads": 2})
+            replace(src, dest)
+
+        monkeypatch.setattr(config.os, "replace", interleave_writes)
+        config.save_config({"threads": 4})
+        assert len(set(staging_paths)) == 2
+        assert json.loads(config.CONFIG_FILE.read_text()) == {"threads": 4}
+        assert not list(temp_config_dir.glob("config.json.*.tmp"))
+
     def test_overlay_enabled_is_sticky_across_reload(self, temp_config_dir: Path):
         """Show Overlay off survives save → next-launch load (sticky preference)."""
         from wayfinder.config import save_config, load_config, DEFAULT_CONFIG

@@ -411,6 +411,7 @@ class TestFeatureGate:
         from wayfinder.license import activate_online
 
         fake = MagicMock()
+        fake.status_code = 200
         fake.json.return_value = {
             "valid": True,
             "plan": "pro",
@@ -418,7 +419,7 @@ class TestFeatureGate:
             "token": "NOT.SIGNED",
         }
         with patch("requests.post", return_value=fake):
-            info, token, reachable = activate_online("WF-FAKE", "MACHINE123")
+            info, token, reachable = activate_online("WF-FAKE", "MACHINE123", mode="activate")
         assert reachable is True
         assert token is None
         assert info.is_valid is False
@@ -432,12 +433,13 @@ class TestFeatureGate:
         from wayfinder.license import activate_online
 
         fake = MagicMock()
+        fake.status_code = 200
         fake.json.return_value = {"valid": True, "token": "signed.example"}
         with patch("requests.post", return_value=fake), patch(
             "wayfinder.license._verify_token",
             return_value={"v": 1, "plan": "pro", "features": ["large_models"]},
         ):
-            info, token, reachable = activate_online("WF-TEST", "MACHINE")
+            info, token, reachable = activate_online("WF-TEST", "MACHINE", mode="activate")
         assert reachable is True
         assert info.is_premium is False
         assert token is None
@@ -472,9 +474,10 @@ class TestFeatureGate:
         from wayfinder.license import activate_online
 
         fake = MagicMock()
+        fake.status_code = 400
         fake.json.return_value = {"valid": False, "reason": reason}
         with patch("requests.post", return_value=fake):
-            info, token, reachable = activate_online("WF-TEST", "MACHINE")
+            info, token, reachable = activate_online("WF-TEST", "MACHINE", mode="activate")
 
         assert reachable is True
         assert token is None
@@ -488,11 +491,38 @@ class TestFeatureGate:
         from wayfinder.license import activate_online
 
         with patch("requests.post", side_effect=OSError("network unavailable")):
-            info, token, reachable = activate_online("WF-TEST", "MACHINE")
+            info, token, reachable = activate_online("WF-TEST", "MACHINE", mode="activate")
 
         assert reachable is False
         assert token is None
-        assert info.error_message == "offline"
+        assert "Couldn't reach the license server" in info.error_message
+
+    @pytest.mark.parametrize(("status", "body", "message"), [
+        (503, {"valid": False}, "temporarily unavailable"),
+        (429, {"valid": False}, "temporarily unavailable"),
+        (200, ["unexpected"], "unexpected response"),
+        (200, {"valid": "false"}, "unexpected response"),
+    ])
+    def test_activation_service_failures_preserve_offline_grace(self, status, body, message):
+        from unittest.mock import Mock, patch
+        from wayfinder.license import activate_online
+
+        response = Mock(status_code=status)
+        response.json.return_value = body
+        with patch("requests.post", return_value=response):
+            info, token, reachable = activate_online("WF-TEST", "MACHINE", mode="activate")
+        assert not reachable and token is None and not info.is_valid
+        assert message in info.error_message
+
+    def test_activation_timeout_gets_its_own_message(self):
+        from unittest.mock import patch
+        from requests import Timeout
+        from wayfinder.license import activate_online
+
+        with patch("requests.post", side_effect=Timeout):
+            info, token, reachable = activate_online("WF-TEST", "MACHINE", mode="activate")
+        assert not reachable and token is None and not info.is_valid
+        assert "took too long" in info.error_message
 
     def test_premium_user_has_all_features(self, temp_config_dir: Path, mock_online_license):
         """Test that premium user can access all premium features."""
@@ -659,13 +689,51 @@ class TestDeferredRefresh:
         monkeypatch.setattr(
             lic,
             "activate_online",
-            lambda key, machine_id: (lic.LicenseInfo(is_valid=False, is_premium=False), None, False),
+            lambda key, machine_id, *, mode: (lic.LicenseInfo(is_valid=False, is_premium=False), None, False),
         )
 
         info = lic.load_stored_license()
 
         assert info.refresh_deferred is False
         assert lic.FeatureGate().refresh_pending is False
+
+    def test_replaced_device_clears_cached_token_and_keeps_the_message(
+        self, temp_config_dir: Path, monkeypatch
+    ):
+        lic = self._store_expired(monkeypatch)
+        calls = []
+
+        def post(url, json=None, timeout=None):
+            calls.append(json)
+            return _Resp(200, {"valid": False, "reason": "device_replaced"})
+
+        monkeypatch.setattr("requests.post", post)
+        info = lic.load_stored_license()
+        assert calls == [{"key": SAMPLE_LICENSE_KEY, "machineId": "MACHINE123", "mode": "refresh"}]
+        assert info.error_code == "device_replaced"
+        assert not json.loads(lic.get_license_path().read_text()).get("token")
+        cached = lic.load_stored_license(refresh_online=False)
+        assert not cached.is_premium and cached.error_code == "device_replaced"
+
+    def test_manual_activation_requests_replacement_and_surfaces_the_result(
+        self, temp_config_dir: Path, monkeypatch
+    ):
+        import wayfinder.license as lic
+
+        calls = []
+
+        def post(url, json=None, timeout=None):
+            calls.append(json)
+            return _Resp(200, {"valid": True, "token": "TEST.TOKEN", "replacedDevice": True})
+
+        monkeypatch.setattr("requests.post", post)
+        monkeypatch.setattr(lic, "get_machine_id", lambda: "MACHINE123")
+        monkeypatch.setattr(lic, "_verify_token", lambda token, machine: {
+            "v": 2, "features": ["gpu_acceleration"], "plan": "pro",
+        })
+        result = lic.store_license(SAMPLE_LICENSE_KEY)
+        assert result.is_premium and result.replaced_device
+        assert calls == [{"key": SAMPLE_LICENSE_KEY, "machineId": "MACHINE123", "mode": "activate"}]
 
 
 

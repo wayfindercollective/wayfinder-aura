@@ -36,6 +36,9 @@ class _Label:
     def configure(self, **kwargs):
         self.options.update(kwargs)
 
+    def winfo_exists(self):
+        return True
+
 
 def _free_app():
     prompts = []
@@ -437,35 +440,58 @@ def test_root_tooltip_retires_legacy_cold_benchmarks():
     assert "Run Benchmark" in tip
 
 
-def test_successful_activation_replaces_form_with_active_state():
-    events = []
+@pytest.mark.parametrize("settings_write_failed", [False, True])
+def test_successful_activation_replaces_form_with_active_state(monkeypatch, settings_write_failed):
+    events, queued = [], []
     feedback = _Label()
+    button = _Label()
     gate = SimpleNamespace(is_premium=True)
-    result = SimpleNamespace(is_valid=True, error_message=None)
+    result = SimpleNamespace(is_valid=True, is_premium=True, error_message=None, replaced_device=False)
+
+    def apply_defaults(**_kwargs):
+        events.append("ultra-defaults")
+        if settings_write_failed:
+            raise PermissionError("settings file is busy")
+
     app = SimpleNamespace(
         _license_key_entry=_Entry("wv-test-key"),
         _license_feedback=feedback,
-        update_idletasks=lambda: events.append("paint"),
-        log=lambda _message: events.append("log"),
-        _apply_ultra_defaults=lambda **_kw: events.append("ultra-defaults"),
+        _license_activation_button=button,
+        event_queue=SimpleNamespace(put=queued.append),
+        log=events.append,
+        _apply_ultra_defaults=apply_defaults,
         _rebuild_header=lambda: events.append("header"),
         _refresh_entitlement_ui=lambda: events.append("entitlements"),
         _render_license_tile=lambda: events.append("license"),
-        _show_ultra_banner=lambda: events.append("banner"),
+        _show_ultra_banner=lambda **kwargs: events.append(kwargs["setup_warning"]),
         _write_status_breadcrumb=lambda: events.append("breadcrumb"),
         after=lambda _ms, _fn: events.append("permissions-check"),
         show_permissions_setup=lambda: None,
     )
+    app._finish_license_activation = lambda *args: wayfinder_main.WayfinderApp._finish_license_activation(app, *args)
+    monkeypatch.setattr(wayfinder_main.threading, "Thread", _SyncThread)
 
-    with patch("wayfinder.license.store_license", return_value=result), patch(
+    with patch("wayfinder.license.store_license", return_value=result) as store, patch(
         "wayfinder.license.get_feature_gate", return_value=gate
-    ):
+    ) as refresh:
         wayfinder_main.WayfinderApp._activate_license(app)
+        assert feedback.options["text"] == "Contacting the license server…"
+        assert button.options["state"] == "disabled"
+        assert events == []
+        wayfinder_main.WayfinderApp._activate_license(app)
+        store.assert_called_once_with("WV-TEST-KEY")
+        kind, callback = queued.pop()
+        assert kind == wayfinder_main.EventType.UI_CALLBACK
+        callback()
+        refresh.assert_called_once_with(force_refresh=True, refresh_online=False)
 
     assert app.feature_gate is gate
-    assert feedback.options["text"] == "Activating…"
+    assert feedback.options["text"] == "Ultra is active on this device."
+    assert button.options["state"] == "normal"
     ui = [e for e in events if e != "permissions-check"]
-    assert ui[-5:] == ["ultra-defaults", "header", "entitlements", "license", "banner"]
+    assert ui.index("ultra-defaults") < ui.index("header")
+    assert ui[-4:-1] == ["header", "entitlements", "license"]
+    assert ("couldn't save" in ui[-1]) == settings_write_failed
     # macOS offers the permissions checklist after the gold banner; never elsewhere.
     assert ("permissions-check" in events) == bool(wayfinder_main.IS_MACOS)
     # Entitlements changed, so locked_tabs must be republished — a stale
@@ -473,26 +499,31 @@ def test_successful_activation_replaces_form_with_active_state():
     assert "breadcrumb" in events
 
 
-def test_upgrade_panel_key_uses_its_own_entry_and_feedback():
+@pytest.mark.parametrize("storage_failed", [False, True])
+def test_upgrade_panel_key_uses_its_own_entry_and_feedback(monkeypatch, storage_failed):
     panel_entry = _Entry("  wv-new-key  ")
     panel_feedback = _Label()
     settings_feedback = _Label()
+    queued = []
     app = SimpleNamespace(
         _license_key_entry=_Entry("wv-old-key"),
         _license_feedback=settings_feedback,
-        update_idletasks=lambda: None,
-        _write_status_breadcrumb=lambda: None,
+        event_queue=SimpleNamespace(put=queued.append),
     )
+    app._finish_license_activation = lambda *args: wayfinder_main.WayfinderApp._finish_license_activation(app, *args)
+    monkeypatch.setattr(wayfinder_main.threading, "Thread", _SyncThread)
     result = SimpleNamespace(is_valid=False, error_message="Invalid license key")
-    gate = SimpleNamespace(is_premium=False)
 
-    with patch("wayfinder.license.store_license", return_value=result) as store, patch(
-        "wayfinder.license.get_feature_gate", return_value=gate
-    ):
+    with patch("wayfinder.license.store_license", return_value=result) as store:
+        if storage_failed:
+            store.side_effect = PermissionError("license file is busy")
         wayfinder_main.WayfinderApp._activate_license(app, panel_entry, panel_feedback)
+        _, callback = queued.pop()
+        callback()
 
     store.assert_called_once_with("WV-NEW-KEY")
-    assert panel_feedback.options["text"] == "Invalid license key"
+    expected = "Couldn't save the license" if storage_failed else "Invalid license key"
+    assert panel_feedback.options["text"].startswith(expected)
     assert settings_feedback.options == {}
 
 

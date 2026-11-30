@@ -91,6 +91,10 @@ _ACTIVATION_ERRORS = {
         "Activation limit reached. Contact {support} with your order number to "
         "recover a device slot."
     ),
+    "device_replaced": (
+        "This device's Ultra slot moved to another computer. Enter your license key to activate again."
+    ),
+    "device_not_active": "Enter your license key to activate Ultra on this device.",
     "revoked": (
         "This license has been revoked. Contact {support} with your order "
         "number if that is unexpected."
@@ -153,6 +157,8 @@ class LicenseInfo:
     # startup). Grants nothing; callers defer destructive settings repairs until the
     # online refresh has run.
     refresh_deferred: bool = False
+    error_code: Optional[str] = None
+    replaced_device: bool = False
 
 
 # === Premium Feature Definitions ===
@@ -373,29 +379,56 @@ def _verify_token(token: str, machine_id: Optional[str] = None) -> Optional[dict
         return None
 
 
-def activate_online(key: str, machine_id: str):
+def activate_online(key: str, machine_id: str, *, mode: str):
     """Activate/refresh against the licensing service.
 
-    Returns (LicenseInfo, token_or_None, reachable). reachable=False means the server couldn't be
-    reached (offline / down) — callers then fall back to the cached offline token within its grace.
+    Returns (LicenseInfo, token_or_None, reachable). If the service can't give
+    a license decision, callers can still use a cached token within its grace.
     """
-    try:
-        import requests
+    import requests
 
+    try:
         resp = requests.post(
             LICENSE_API_URL,
-            json={"key": key, "machineId": machine_id},
+            json={"key": key, "machineId": machine_id, "mode": mode},
             timeout=LICENSE_HTTP_TIMEOUT,
         )
-        data = resp.json()
-    except Exception:
+    except requests.Timeout:
         return (
-            LicenseInfo(is_valid=False, is_premium=False, error_message="offline"),
+            LicenseInfo(
+                False, False,
+                error_message="The license server took too long to respond. Try again.",
+            ),
+            None,
+            False,
+        )
+    except OSError:
+        return (
+            LicenseInfo(
+                False, False,
+                error_message="Couldn't reach the license server. Check your connection and try again.",
+            ),
             None,
             False,
         )
 
-    if data.get("valid"):
+    if resp.status_code == 429 or resp.status_code >= 500:
+        return (
+            LicenseInfo(
+                False, False,
+                error_message="The license server is temporarily unavailable. Try again in a moment.",
+            ),
+            None,
+            False,
+        )
+    try:
+        data = resp.json()
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("valid"), bool):
+        return (LicenseInfo(False, False, error_message=activation_error_message("")), None, False)
+
+    if data["valid"]:
         # Never trust unsigned JSON for entitlement. Only a verified Ed25519
         # token may grant premium — forged {valid:true, features:[...]} bodies
         # must fail closed.
@@ -450,6 +483,7 @@ def activate_online(key: str, machine_id: str):
                 plan=plan,
                 features=features,
                 token=token if is_premium else None,
+                replaced_device=data.get("replacedDevice") is True,
             ),
             token if is_premium else None,
             True,
@@ -457,7 +491,8 @@ def activate_online(key: str, machine_id: str):
 
     reason = data.get("reason", "invalid")
     msg = activation_error_message(reason)
-    return (LicenseInfo(is_valid=False, is_premium=False, error_message=msg), None, True)
+    code = reason if isinstance(reason, str) and reason in _ACTIVATION_ERRORS else None
+    return (LicenseInfo(False, False, error_message=msg, error_code=code), None, True)
 
 
 def load_stored_license(*, refresh_online: bool = True) -> LicenseInfo:
@@ -494,11 +529,12 @@ def load_stored_license(*, refresh_online: bool = True) -> LicenseInfo:
             pass
 
     if needs_refresh and key and refresh_online:
-        info, new_token, reachable = activate_online(key, machine_id)
+        info, new_token, reachable = activate_online(key, machine_id, mode="refresh")
         if reachable:
             if info.is_valid and new_token:
                 data["token"] = new_token
                 data["machine_id"] = machine_id
+                data.pop("activation_error", None)
                 try:
                     license_path.write_text(json.dumps(data, indent=2))
                     _restrict_owner_only(license_path)
@@ -506,6 +542,13 @@ def load_stored_license(*, refresh_online: bool = True) -> LicenseInfo:
                     pass
                 info.activated_date = data.get("activated_date")
                 return info
+            if info.error_code in ("device_replaced", "device_not_active"):
+                data.pop("token", None)
+                data["activation_error"] = info.error_code
+                try:
+                    license_path.write_text(json.dumps(data, indent=2))
+                except OSError:
+                    pass
             return info  # server says invalid (revoked/refunded/limit) — premium off
         # unreachable: fall back to the cached token below
     refresh_deferred = bool(needs_refresh and key and not refresh_online)
@@ -534,10 +577,15 @@ def load_stored_license(*, refresh_online: bool = True) -> LicenseInfo:
             features=list(feats),
             token=data.get("token"),
         )
+    stored_error = data.get("activation_error")
+    if stored_error not in ("device_replaced", "device_not_active"):
+        stored_error = None
     return LicenseInfo(
         is_valid=False,
         is_premium=False,
-        error_message="License needs re-activation (offline grace expired)",
+        error_message=(activation_error_message(stored_error) if stored_error
+                       else "License needs re-activation (offline grace expired)"),
+        error_code=stored_error,
         refresh_deferred=refresh_deferred,
     )
 
@@ -546,7 +594,7 @@ def store_license(key: str) -> LicenseInfo:
     """Activate a license key online and store the signed offline token for future grace use."""
     key = (key or "").strip().upper()
     machine_id = get_machine_id()
-    info, token, _reachable = activate_online(key, machine_id)
+    info, token, _reachable = activate_online(key, machine_id, mode="activate")
 
     if info.is_valid and token:
         license_path = get_license_path()

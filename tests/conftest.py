@@ -126,7 +126,7 @@ def mock_online_license():
 
     features = list(PREMIUM_FEATURES)
 
-    def _activate(key, machine_id):
+    def _activate(key, machine_id, *, mode):
         return (
             LicenseInfo(
                 is_valid=True,
