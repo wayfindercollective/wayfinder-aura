@@ -184,6 +184,7 @@ from wayfinder.config import (
     save_config,
 )
 from wayfinder.state import AppState
+from wayfinder.utils.checkout_link import tagged_checkout_url
 from wayfinder.utils.platform import (
     get_portal_app_id,
     get_user_llm_models_dir,
@@ -19270,7 +19271,7 @@ class WayfinderApp(ctk.CTk):
             font=(self.font_body[0], self.font_sizes["body"], "bold"),
             fg_color=gold, hover_color=COLORS["accent_yellow_hover"],
             text_color="#000000", height=42, corner_radius=RADIUS["md"],
-            command=lambda: [self._open_url(checkout), self._dismiss_premium_prompt()],
+            command=lambda: [self._open_url(tagged_checkout_url(checkout)), self._dismiss_premium_prompt()],
         ).pack(fill="x")
 
         btn_row = ctk.CTkFrame(inner, fg_color="transparent")
