@@ -2,18 +2,28 @@
 
 **Press a key. Speak. Your words appear at your cursor.**
 
-Wayfinder Aura is local-first voice dictation for Linux and macOS. By default,
-transcription runs on *your* machine with whisper.cpp, offline. Text lands in
-any app: on KDE Plasma Wayland (GNOME 45+ is expected to work but is not yet
-verified) Aura types through the desktop's RemoteDesktop portal after a
-one-time approval, so native Wayland windows work too; X11 sessions and SteamOS
-Game Mode use xdotool (see Troubleshooting).
+Wayfinder Aura is local-first voice dictation for **Steam Deck and Linux**, and
+it runs on **Windows and macOS** too. Transcription runs on your own machine
+with whisper.cpp, offline by default. On a Steam Deck, map a back button and
+dictate in Game Mode or on the desktop; on any PC, press a key. Text lands in
+whatever app has focus.
+
+- **Steam Deck and Linux** are the production release. On KDE Plasma Wayland
+  (GNOME 45+ is expected to work but is not yet verified) Aura types through the
+  desktop's RemoteDesktop portal after a one-time approval, so native Wayland
+  windows work too; X11 sessions and SteamOS Game Mode use xdotool (see
+  Troubleshooting).
+- **Windows** is a public release ([download](#windows)). The installer is not
+  code-signed yet.
+- **macOS** is in public preview ([download](#macos-public-preview)).
+
+Download for every platform at
+**[wayfindercollective.io/aura/download](https://wayfindercollective.io/aura/download)**,
+and read more at **[wayfindercollective.io/aura](https://wayfindercollective.io/aura)**.
+
 In local mode your voice never leaves your computer; optional local cleanup,
 Ultra GPU acceleration, and cloud backends are available when you choose them.
 
-Linux is the current production release. **macOS is in public preview**
-([download](#macos-public-preview)), and **Windows is public too**
-([download](#windows)), with an installer that is not code-signed yet.
 Contributors should follow the
 [platform development contract](docs/PLATFORM-DEVELOPMENT.md) so platform work
 does not regress the Linux app.
