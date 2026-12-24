@@ -42,7 +42,8 @@ def _app(backend, **extra):
         _hotkey_thread=SimpleNamespace(is_alive=lambda: True),
         _compositor_owns_hotkeys=lambda: False,
         get_hotkey_display=lambda: "Ctrl+Alt+Space",
-        _record_hotkey_is_tap_hold=lambda: False, **extra)
+        _record_hotkey_is_tap_hold=lambda: False,
+        _update_portal_binding_captions=lambda: None, **extra)
     for name in ("_find_shortcut_problem", "_shortcut_notice", "_refresh_shortcut_notice",
                  "_update_shortcut_banner", "_external_shortcut_heard",
                  "_cancel_hotkey_display", "_on_portal_notice"):
