@@ -47,7 +47,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   stuck, the parts that were done are now on the Dictate tab. If a part
   couldn't be transcribed, Aura says so instead of leaving a silent gap.
 - **Aura notices when the microphone goes away.** If a headset dies while you
-  dictate, Aura stops after 3 seconds, types what it heard and tells you.
+  dictate, Aura stops after a few seconds, types what it heard and tells you.
+  Before, a Linux PC without a second microphone went on with the sound of its
+  own speakers.
 - **A full disk is named.** Aura used to say "No speech detected". Now it says
   the disk is full, and it warns you before a dictation when space is low.
 - **Linux: typing stops when you switch windows.** The rest of a long dictation
