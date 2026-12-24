@@ -15,6 +15,7 @@ import sys
 import textwrap
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -3650,3 +3651,13 @@ def test_new_paste_refuses_an_unknown_snapshot_before_emptying_clipboard(monkeyp
     _schedule_manual_paste(w, "second dictation")
     w._pending_restore.flush()
     assert fake.clipboard == "original clipboard"
+
+
+def test_releasing_alt_does_not_open_the_window_menu_on_windows():
+    """Tk hands the release of Alt to Windows, whose menu then holds the main
+    thread until another key: Right Alt, the shortcut, looked dead."""
+    src = Path(__file__).resolve().parents[1].joinpath("wayfinder_main.py").read_text(encoding="utf-8")
+    block = src.split('self.bind_all("<Control-comma>"', 1)[1].split("if IS_MACOS:", 1)[0]
+    assert "self.bind_all(alt_up, lambda _e: None)" in block
+    for sequence in ("<Alt-KeyRelease>", "<KeyRelease-Alt_L>", "<KeyRelease-Alt_R>"):
+        assert f'"{sequence}"' in block

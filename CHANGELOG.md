@@ -18,6 +18,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   why. The welcome tour and the Dictate tab now name the reason and the one
   step that fixes it on your desktop, with the command ready to copy. They
   also stop showing a key that your desktop never gave to Aura.
+- **Windows: the shortcut works every time while Aura's own window is in
+  front.** Now and then a tap of Right Alt did nothing until another key was
+  pressed, often in the welcome tour.
 - **Linux: the screen no longer locks in the middle of a long dictation.** Nobody
   touches the keyboard while speaking, so Bazzite locked after five minutes and
   the text was typed into the password field of the lock screen. The screen now

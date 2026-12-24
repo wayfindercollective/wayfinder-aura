@@ -5860,6 +5860,11 @@ class WayfinderApp(ctk.CTk):
         if IS_WINDOWS:
             # The Mac's ⌘, (Settings…) as Ctrl+, while the window has focus.
             self.bind_all("<Control-comma>", lambda _e: self._macos_show_settings())
+            # Tk passes the release of Alt on to Windows, which then opens the
+            # window's invisible system menu and holds this thread until another
+            # key comes: the shortcut (Right Alt) seemed dead in Aura's window.
+            for alt_up in ("<Alt-KeyRelease>", "<KeyRelease-Alt_L>", "<KeyRelease-Alt_R>"):
+                self.bind_all(alt_up, lambda _e: None)
         if IS_MACOS:
             try:
                 self.createcommand("::tk::mac::Quit", self.quit_app)
