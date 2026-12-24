@@ -23598,11 +23598,26 @@ class WayfinderApp(ctk.CTk):
         # Already moved on, or a newer session took over → nothing stuck.
         if self.app_state != AppState.PROCESSING or gen != self.session_generation:
             return
+        # In chunk mode the finished chunks are kept: the recorder is still set until the
+        # finalizer is done. Without one, chunk_transcriptions is an older dictation's.
+        heard = ""
+        recorder = self.chunked_recorder
+        if recorder is not None:
+            heard = _flatten_dictation_line_breaks(
+                WayfinderApp._join_chunks(self, self.chunk_transcriptions, recorder)
+            ).strip()
         # Bump the generation so the hung worker's eventual (late) output is dropped instead of
         # injected into whatever the user has focused now; then route through on_error, which
         # resets the overlay to ready + state to IDLE and (in Game Mode) plays the error cue.
         self.session_generation += 1
         _abandon_transcription_requests()
+        if heard:
+            WayfinderApp._show_on_dictate_tab(self, heard)
+            self.on_error(
+                "This took too long. What Aura heard so far is on the Dictate tab.",
+                self.session_generation,
+            )
+            return
         self.on_error(
             f"Processing exceeded {timeout_s:.0f}s — likely a stuck transcription or "
             "post-processing step. Reset to idle; see the activity log for details.",
@@ -25864,21 +25879,11 @@ class WayfinderApp(ctk.CTk):
             if gen is not None and gen != self.session_generation:
                 return
 
-            # Seam joining is structural, independent of text cleanup. Raw
-            # removes only exact suffix/prefix repeats between adjacent chunks.
             raw_transcription = WayfinderApp._raw_session_enabled(self)
+            combined_text = WayfinderApp._join_chunks(self, store, recorder_instance)
             with self.chunk_transcription_lock:
-                if raw_transcription:
-                    from wayfinder.core.chunking import join_raw_chunks
-                    combined_text = join_raw_chunks(
-                        store,
-                        overlap_seconds=getattr(
-                            recorder_instance, "chunk_overlap",
-                            self.config.get("chunk_overlap", 2),
-                        ),
-                    )
-                else:
-                    combined_text = self._deduplicate_overlap_text(store)
+                heard = len([t for t in store if t and t != "[error]"])
+            missing = expected_chunks - heard   # failed, or not done in time
 
             # Apply post-processing to the final combined text (not per-chunk)
             # This gives the LLM full context and avoids per-chunk prompt leakage issues
@@ -25915,7 +25920,15 @@ class WayfinderApp(ctk.CTk):
 
             if combined_text.strip():
                 self.log(f"📝 \"{combined_text[:50]}{'...' if len(combined_text) > 50 else ''}\"")
+                if missing > 0:
+                    WayfinderApp._notice_after_typing(
+                        self, gen,
+                        "Part of this dictation couldn't be transcribed. Please check the text.",
+                    )
                 self.event_queue.put((EventType.CHUNKED_TRANSCRIPTION_DONE, (combined_text, gen)))
+            elif missing > 0:
+                self.event_queue.put((EventType.TRANSCRIPTION_ERROR, (
+                    "This dictation couldn't be transcribed. Please try again.", gen)))
             else:
                 self.event_queue.put((EventType.TRANSCRIPTION_ERROR, ("No speech detected", gen)))
             emitted = True
@@ -25937,6 +25950,33 @@ class WayfinderApp(ctk.CTk):
             if not emitted and (gen is None or gen == self.session_generation):
                 self.event_queue.put((EventType.TRANSCRIPTION_ERROR, ("Transcription did not complete", gen)))
     
+    def _join_chunks(self, store: list[str], recorder) -> str:
+        """One text from the finished chunks; failed and unfinished ones are left out.
+
+        Seam joining is structural, independent of text cleanup. Raw removes
+        only exact suffix/prefix repeats between adjacent chunks.
+        """
+        with self.chunk_transcription_lock:
+            if not WayfinderApp._raw_session_enabled(self):
+                return self._deduplicate_overlap_text(store)
+            from wayfinder.core.chunking import join_raw_chunks
+
+            return join_raw_chunks(
+                store,
+                overlap_seconds=getattr(
+                    recorder, "chunk_overlap", self.config.get("chunk_overlap", 2)
+                ),
+            )
+
+    def _notice_after_typing(self, gen, text: str) -> None:
+        """Show *text* on the Dictate tab once dictation *gen* has been typed.
+
+        One that fails instead shows its own error (on_error)."""
+        notices = getattr(self, "_typed_notices", None)
+        if notices is None or notices[0] != gen:
+            notices = self._typed_notices = (gen, [])
+        notices[1].append(text)
+
     def _deduplicate_overlap_text(self, transcriptions: list[str]) -> str:
         """
         Combine chunk transcriptions while removing duplicated text at boundaries.
@@ -26013,6 +26053,22 @@ class WayfinderApp(ctk.CTk):
             except Exception:
                 pass
 
+    def _show_on_dictate_tab(self, text: str) -> None:
+        """Put *text* on the Dictate card, where Copy takes it from."""
+        self.last_transcription = text
+        if hasattr(self, 'transcription_label'):
+            self.transcription_label.configure(
+                text=self.last_transcription,
+                text_color=COLORS["text_primary"],
+                justify="left" if len(self.last_transcription) > 70 else "center",
+                anchor="center",
+            )
+        try:
+            self._hide_dictate_tips()
+            self._refresh_dictate_setup_chip()
+        except Exception:
+            pass
+
     def on_transcription_done(self, text, gen=None):
         # Ignore results from a superseded session (force_reset / a newer recording).
         if gen is not None and gen != self.session_generation:
@@ -26040,21 +26096,8 @@ class WayfinderApp(ctk.CTk):
             text if WayfinderApp._raw_session_enabled(self) else text.strip()
         )
         
-        # Store and display in Dictate tab
-        self.last_transcription = processed_text
-        if hasattr(self, 'transcription_label'):
-            self.transcription_label.configure(
-                text=self.last_transcription,
-                text_color=COLORS["text_primary"],
-                justify="left" if len(self.last_transcription) > 70 else "center",
-                anchor="center",
-            )
-        try:
-            self._hide_dictate_tips()
-            self._refresh_dictate_setup_chip()
-        except Exception:
-            pass
-        
+        WayfinderApp._show_on_dictate_tab(self, processed_text)
+
         # First-run welcome tour: text must NEVER reach inject_text() while it's up,
         # or a tutorial dictation would type into whatever window has focus. Route the
         # transcript into the welcome card instead (the mic step treats it as an audio
@@ -26479,6 +26522,12 @@ class WayfinderApp(ctk.CTk):
         if gen is not None and gen != self.session_generation:
             return
         self.log("✓ Text inserted")
+        notices = getattr(self, "_typed_notices", None)
+        if notices is not None and notices[0] == gen:
+            self._typed_notices = None
+            for notice in notices[1]:
+                self.log(f"⚠ {notice}")
+            self._show_error_banner(" ".join(notices[1]))
         # Game Mode: success chime (the overlay is off). Only on the real success path —
         # see update_state(), which deliberately does NOT cue on the shared →IDLE transition.
         if getattr(self, "_game_mode", False):
@@ -26561,6 +26610,9 @@ class WayfinderApp(ctk.CTk):
         # failure via "type"), so classify them first.
         if has("sent no sound at all"):
             return message.strip()
+        # Written for the user already: where the text is, or what was lost.
+        if has("on the dictate tab", "couldn't be transcribed"):
+            return re.sub(r"^(Injection|Transcription|Processing): ", "", message.strip())
         if has("no speech"):
             return "No speech detected — try again, a bit closer to the mic."
         if has("wayfinder aura was frontmost"):

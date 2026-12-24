@@ -191,6 +191,7 @@ class FakeApp:
     do_inject = WApp.do_inject
     on_injection_done = WApp.on_injection_done
     _finish_injection = WApp._finish_injection
+    _on_processing_timeout = WApp._on_processing_timeout
     _error_guidance = WApp._error_guidance
     on_error = WApp.on_error
     handle_event = WApp.handle_event
@@ -216,6 +217,7 @@ class FakeApp:
         # transition + log capture
         self.states = []           # list[AppState] passed to update_state
         self.logs = []
+        self.banners = []          # texts shown on the Dictate tab's banner
 
         # timers / jobs
         self._finish_injection_job = None
@@ -285,6 +287,9 @@ class FakeApp:
 
     def _add_to_voice_learning(self, text):
         self.voice_learned.append(text)
+
+    def _show_error_banner(self, text):
+        self.banners.append(text)
 
     # --- test helpers ------------------------------------------------------
     def run_after(self):
@@ -1268,6 +1273,62 @@ class TestChunkedFinalize:
         assert event_type == wayfinder_main.EventType.CHUNKED_TRANSCRIPTION_DONE
         assert text == "ready now"
         assert sleeps == [0.05]
+
+
+class TestKeepWhatWasHeard:
+    """One stuck piece threw away the whole long dictation, and a failed piece
+    left a silent gap in the typed text."""
+
+    PART_MISSING = "Part of this dictation couldn't be transcribed. Please check the text."
+
+    def _stuck(self, app, store, recorder):
+        app.app_state = AppState.PROCESSING
+        app.session_generation = 4
+        app.chunk_transcriptions = store
+        app.chunked_recorder = recorder
+        app._on_processing_timeout(4, 120.0)
+
+    def test_a_timeout_keeps_the_finished_chunks(self, app, monkeypatch):
+        monkeypatch.setattr(wayfinder_main, "inject_text",
+                            lambda *a, **k: pytest.fail("a timed-out dictation was typed"))
+        store = ["one two three.", "four five six.", "seven eight nine.", ""]
+        self._stuck(app, store, FakeChunkedRecorder())
+        assert app.last_transcription == "one two three. four five six. seven eight nine."
+        assert app.banners == [
+            "This took too long. What Aura heard so far is on the Dictate tab."]
+        assert app.session_generation == 5   # the late chunk is dropped
+
+    def test_a_one_piece_timeout_never_shows_an_older_dictation(self, app):
+        app.last_transcription = "the last text"
+        self._stuck(app, ["an older chunked dictation"], None)
+        assert app.last_transcription == "the last text"
+        assert len(app.banners) == 1 and "Dictate tab" not in app.banners[0]
+
+    @pytest.mark.parametrize("store, banners", [
+        (["hello there.", "[error]", "general store."], [PART_MISSING]),
+        (["hello there.", "[empty]", "general store."], []),
+    ])
+    def test_a_failed_chunk_is_named_after_typing(self, app, monkeypatch, store, banners):
+        typed = []
+
+        def inject(text, **_k):
+            assert app.banners == [], "shown before the text was typed"
+            typed.append(text)
+
+        monkeypatch.setattr(wayfinder_main, "inject_text", inject)
+        app.app_state = AppState.PROCESSING
+        app._finalize_chunked_transcription(3, app.session_generation, store,
+                                            FakeChunkedRecorder())
+        app.pump_events()
+        assert typed == ["hello there. general store."]
+        assert app.banners == banners
+
+    def test_every_chunk_failed_does_not_blame_the_microphone(self, app):
+        app.app_state = AppState.PROCESSING
+        app._finalize_chunked_transcription(1, app.session_generation, ["[error]"],
+                                            FakeChunkedRecorder())
+        app.pump_events()
+        assert app.banners == ["This dictation couldn't be transcribed. Please try again."]
 
 
 class TestChunkRetryAfterReset:
