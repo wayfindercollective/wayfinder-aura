@@ -36,13 +36,15 @@ does not regress the Linux app.
   uploads. Optional cleanup also runs locally when enabled. Cloud backends
   (OpenAI/Groq/Anthropic) are opt-in and off by default. The app checks online
   for model updates weekly (off via `check_for_model_updates` in `config.json`)
-  and fetches the model catalog at launch, and activating a license contacts the
-  activation server.
+  and fetches the model catalog at launch, checks GitHub for a new version once
+  a day, and contacts the activation server for a license. Beta builds send
+  crash reports unless you turn them off. [PRIVACY.md](PRIVACY.md) lists every
+  connection.
 - **Reliable where it counts.** Free runs the broadly compatible Base model on
   CPU. Ultra unlocks Vulkan acceleration on supported AMD, Intel, and NVIDIA
   systems plus additional, more accurate speech models.
-- **Writes like you, only cleaner.** Local cleanup strips the "um"s and fixes
-  punctuation. Ultra adds larger cleanup models and selectable tones, from
+- **Writes like you, only cleaner.** Free removes the "um"s and doubled small
+  words. Ultra adds cleanup models that tidy punctuation and match a tone, from
   boardroom-professional to commit-message-dev.
 - **Made for Linux, including the weird parts.** Targets Wayland and X11, KDE
   and GNOME, desktop PCs and Steam Deck workflows. On AppImage and source

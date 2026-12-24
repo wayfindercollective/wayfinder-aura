@@ -139,7 +139,7 @@ Public tier name: **Ultra only** (not “Premium” in user-facing copy).
 |---------------|---------------|
 | Base/Base.en local CPU dictation | GPU acceleration plus additional speech models |
 | Base/Base.en speech model | Tiny, Small, Medium, Turbo, and Large speech models |
-| Local LLM cleanup (light models) | Large cleanup models (CDN-gated) |
+| um/uh removal, no AI model | Local cleanup models that tidy punctuation and match a tone |
 | Overlay + tray | Faster-Whisper backend |
 | Instant paste / typing | Cloud transcription + cleanup with **user’s** API keys |
 | | Chunked / unlimited-length recording |
@@ -324,7 +324,7 @@ Show: `$29.99` launch · was `$60` (if claimed) · + processing fee as today · 
 
 ### Free bullets
 - Full local dictation with whisper.cpp  
-- Local LLM cleanup (ums, punctuation, polish)  
+- um/uh removal, no AI model  
 - Status overlay + tray  
 - Works in any app that accepts text  
 

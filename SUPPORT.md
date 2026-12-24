@@ -149,7 +149,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 
 ### Hotkey does nothing
 
-- **macOS:** use **Fn+Space**. Enable the Applications copy of Aura under
+- **macOS:** the default is **Right Option**: tap to start/stop, hold to talk.
+  Enable the Applications copy of Aura under
   Privacy & Security → Accessibility and Input Monitoring. Input Monitoring
   may require clicking **+** and selecting
   `/Applications/Wayfinder Aura.app`; quit and reopen Aura afterward.

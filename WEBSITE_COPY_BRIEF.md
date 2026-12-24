@@ -18,16 +18,16 @@ _Source of truth for public product copy. Keep in sync with `README.md` Free vs 
 ### 1. Local by default
 - Speech-to-text runs locally out of the box; optional AI cleanup also runs locally when enabled
 - No audio uploads unless you enable cloud backends and supply your own keys
-- Weekly model-update checks are toggleable; license activation contacts the server once
+- Weekly model-update checks are toggleable; license activation contacts the server, and again from time to time to renew
 
 ### 2. Fast where it counts
 - Ultra unlocks Vulkan GPU acceleration (AMD / Intel / NVIDIA) with CPU auto-fallback
 - Chunked recording (Ultra) for long dictations with live feedback
 
 ### 3. Writes like you, only cleaner
-- Normal cleanup on by default: strips um/uh instantly, no model. Optional local LLM cleanup (Gemma 3 1B) fixes punctuation and matches tone
-- Output styles: Minimal, Professional, Casual, Dev, Personal
-- Cycle styles with Super+F3
+- Normal cleanup on by default: strips um/uh instantly, no model. Ultra adds local cleanup models that tidy punctuation and match a tone
+- Output styles (Ultra): Normal, Professional, Casual, Dev, Personal
+- Cycle styles with Ctrl+Alt+Enter
 
 ### 4. Made for Linux
 - Wayland and X11, KDE and GNOME

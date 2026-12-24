@@ -587,6 +587,36 @@ def test_price_dates_are_the_same_in_every_customer_text():
         assert "1 January 2027" not in text, path.name
 
 
+def test_privacy_policy_names_what_the_code_does():
+    policy = " ".join((REPO / "PRIVACY.md").read_text(encoding="utf-8").split())
+    for fact in (
+        "**Groq**, **OpenAI** and **Anthropic** for cleanup",
+        "up to 20 words and short phrases Aura learned",
+        "kept in the Keychain on a Mac and in Credential Manager on Windows",
+        "last 100 dictations",
+        "**only three fields**",
+        "Removing a license also contacts the server",
+        "the Python version",
+        "`app.log`",
+        "## Clipboard (Mac and Windows)",
+    ):
+        assert fact in policy, fact
+
+
+def test_free_is_never_described_as_an_ai_cleanup_model():
+    """Free runs no cleanup model (postprocessor: Normal is rules only)."""
+    handoff = (REPO / "docs" / "STOREFRONT-MARKETING-HANDOFF.md").read_text(encoding="utf-8")
+    table = handoff.split("| Free includes | Ultra unlocks |")[1].split("\n\n")[0]
+    free = [row.split("|")[1] for row in table.splitlines() if row.count("|") >= 3]
+    free += handoff.split("### Free bullets")[1].split("###")[0].splitlines()
+    free += [line for line in (REPO / "README.md").read_text(encoding="utf-8").splitlines()
+             if "Free" in line and "Ultra" not in line]
+    assert len(free) > 10
+    assert not [line for line in free if "LLM" in line]
+    support = (REPO / "SUPPORT.md").read_text(encoding="utf-8")
+    assert "Fn+Space" not in support
+
+
 def test_pyinstaller_spec_keeps_linux_tray_dbus_integrations_optional():
     spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")
 
