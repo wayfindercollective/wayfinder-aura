@@ -70,8 +70,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   the disk is full, and it warns you before a dictation when space is low.
 - **Linux: typing stops when you switch windows.** The rest of a long dictation
   no longer lands in another chat or terminal. The full text is on the Dictate
-  tab. With some Wayland apps Aura can't see which window is in front, and
-  there it types on as before.
+  tab. This does not work yet with "Type into every app" on Wayland, or with
+  Wayland apps where Aura can't see which window is in front. There it types
+  on as before.
 - **Messages point to the right place for your text.** They said "History",
   which holds only the first few words. The full text is on the Dictate tab.
 
