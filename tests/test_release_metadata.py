@@ -535,8 +535,8 @@ def test_support_documents_activation_slot_recovery_without_full_key_disclosure(
     support = (REPO / "SUPPORT.md").read_text(encoding="utf-8")
     normalized = " ".join(support.split())
 
-    assert "up to three activated devices" in normalized
-    assert "does not release a server activation slot" in normalized
+    assert "up to five activated devices" in normalized  # LICENSE-SERVICE-CONTRACT.md
+    assert "Aura then says whether the slot was freed" in normalized
     assert "support@wayfindercoaching.net" in normalized
     assert "last four characters" in normalized
     assert "Never post your purchase email or full license key" in normalized
@@ -572,6 +572,80 @@ def test_premium_storefront_defaults_are_consistent_across_release_surfaces():
     ):
         assert f'self.config["{key}"]' in main
         assert f'"{value}"' not in main
+
+
+def test_price_dates_are_the_same_in_every_customer_text():
+    """The website's price story, word for word, in the texts that ship."""
+    from wayfinder.config import DEFAULT_CONFIG
+
+    story = (
+        f"{DEFAULT_CONFIG['premium_price']} until 30 June 2027, "
+        f"then {DEFAULT_CONFIG['premium_price_regular']} from 1 July 2027"
+    )
+    for path in (FLATPAK_METAINFO, REPO / "README.md", REPO / "WEBSITE_COPY_BRIEF.md"):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert story in text, path.name
+        assert "31 December 2026" not in text, path.name
+        assert "1 January 2027" not in text, path.name
+
+
+def test_privacy_policy_names_what_the_code_does():
+    policy = " ".join((REPO / "PRIVACY.md").read_text(encoding="utf-8").split())
+    for fact in (
+        "**Groq**, **OpenAI** and **Anthropic** for cleanup",
+        "up to 20 words and short phrases Aura learned",
+        "kept in the Keychain on a Mac and in Credential Manager on Windows",
+        "last 100 dictations",
+        "**only three fields**",
+        "Removing a license also contacts the server",
+        "the Python version",
+        "first words of each dictation, and of each part of a long one",
+        "`app.log`",
+        "## Clipboard (Mac and Windows)",
+    ):
+        assert fact in policy, fact
+
+
+def test_free_is_never_described_as_an_ai_cleanup_model():
+    """Free runs no cleanup model (postprocessor: Normal is rules only)."""
+    handoff = (REPO / "docs" / "STOREFRONT-MARKETING-HANDOFF.md").read_text(encoding="utf-8")
+    table = handoff.split("| Free includes | Ultra unlocks |")[1].split("\n\n")[0]
+    free = [row.split("|")[1] for row in table.splitlines() if row.count("|") >= 3]
+    free += handoff.split("### Free bullets")[1].split("###")[0].splitlines()
+    free += [line for line in (REPO / "README.md").read_text(encoding="utf-8").splitlines()
+             if "Free" in line and "Ultra" not in line]
+    assert len(free) > 10
+    assert not [line for line in free if "LLM" in line]
+    support = (REPO / "SUPPORT.md").read_text(encoding="utf-8")
+    assert "Fn+Space" not in support
+
+
+def test_ubuntu_guide_never_sends_a_download_user_to_a_compiler():
+    """The AppImage and the Flatpak carry their own engine: an engine built by
+    hand is never used by them."""
+    guide = (REPO / "INSTALL-UBUNTU.md").read_text(encoding="utf-8")
+    downloads, source = guide.split("\n## From source\n")
+    assert "cmake" not in downloads and "nvidia-cuda-toolkit" not in guide
+    assert "Nothing needs compiling" in downloads
+    assert "usermod -aG input" in downloads and "xdotool" in downloads
+    # Free runs on the processor, so the plain build comes before the GPU one.
+    assert source.index("cmake -B build\n") < source.index("-DGGML_VULKAN=ON")
+    assert "3090" not in guide
+
+
+def test_documents_do_not_promise_more_than_the_app_does():
+    texts = {
+        name: " ".join((REPO / name).read_text(encoding="utf-8").split())
+        for name in ("README.md", "WEBSITE_COPY_BRIEF.md", "docs/STOREFRONT-MARKETING-HANDOFF.md",
+                     f"flatpak/{APP_ID}.metainfo.xml")
+    }
+    for name, text in texts.items():
+        for claim in ("keep working offline", "works offline after activation",
+                      "Activate online once", "nlimited-length", "nstant paste",
+                      "without rewriting it", "in any game"):
+            assert claim not in text, (name, claim)
+    # The signed license expires and is renewed online (license.load_stored_license).
+    assert "Ultra then works offline for a limited time" in texts["README.md"]
 
 
 def test_pyinstaller_spec_keeps_linux_tray_dbus_integrations_optional():

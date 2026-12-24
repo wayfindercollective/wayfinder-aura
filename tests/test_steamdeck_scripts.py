@@ -229,7 +229,7 @@ def test_legacy_bridge_exits_before_requiring_evdev_unless_explicitly_enabled():
 def test_steamdeck_readme_documents_socket_daemon_as_primary_trigger_path():
     readme = _read("README.md")
 
-    assert "Fresh app installs use **Ctrl+Alt+Space**" in readme
+    assert "Fresh app installs use **Ctrl+Alt+Space** for record toggle" in readme
     assert "commands directly to the app's Unix socket" in readme
     assert "wayfinder-trigger-daemon.py` — the primary" in readme
     assert "WAYFINDER_ALLOW_LEGACY_R4_F3=1" in readme

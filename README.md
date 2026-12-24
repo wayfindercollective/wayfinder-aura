@@ -34,15 +34,16 @@ does not regress the Linux app.
 
 - **Local by default.** Out of the box, speech-to-text runs locally — no audio
   uploads. Optional cleanup also runs locally when enabled. Cloud backends
-  (OpenAI/Groq/Anthropic) are opt-in and off by default. The app checks online
-  for model updates weekly (off via `check_for_model_updates` in `config.json`)
-  and fetches the model catalog at launch, and activating a license contacts the
-  activation server.
+  (OpenAI/Groq/Anthropic) are opt-in and off by default. The app
+  fetches the model catalog at launch, checks GitHub for a new version once a
+  day, and contacts the activation server for a license. Beta builds send crash
+  reports unless you turn them off. [PRIVACY.md](PRIVACY.md) lists every
+  connection.
 - **Reliable where it counts.** Free runs the broadly compatible Base model on
   CPU. Ultra unlocks Vulkan acceleration on supported AMD, Intel, and NVIDIA
   systems plus additional, more accurate speech models.
-- **Writes like you, only cleaner.** Local cleanup strips the "um"s and fixes
-  punctuation. Ultra adds larger cleanup models and selectable tones, from
+- **Writes like you, only cleaner.** Free removes the "um"s and doubled small
+  words. Ultra adds cleanup models that tidy punctuation and match a tone, from
   boardroom-professional to commit-message-dev.
 - **Made for Linux, including the weird parts.** Targets Wayland and X11, KDE
   and GNOME, desktop PCs and Steam Deck workflows. On AppImage and source
@@ -63,14 +64,14 @@ does not regress the Linux app.
 | 🖥️ **Glassmorphic overlay** | Always-visible recording status, designed for Wayland |
 | 🎧 **Smart mic handling** | Picker shows exactly the mics your OS sees; selections survive device renumbering |
 | 🕹️ **Steam Deck workflow** | Trigger dictation from a back button with the bundled host helper |
-| 📋 **Flexible output** | Instant paste or simulated typing at your preferred speed |
+| 📋 **Flexible output** | Typed at your cursor at the speed you choose |
 
 ## Free vs Ultra
 
 The free tier is a focused, usable local dictation experience — not a timed or
 watermarked demo. Ultra adds speed, model choice, long-form tools, and styles.
 
-| | Free | Ultra ($60 one-time — **$29.99 launch price**) |
+| | Free | Ultra (one-time: **$29.99 until 30 June 2027**, then $60) |
 |---|---|---|
 | Base/Base.en transcription on CPU | ✅ | ✅ |
 | GPU acceleration (Vulkan) | — | ✅ |
@@ -81,22 +82,23 @@ watermarked demo. Ultra adds speed, model choice, long-form tools, and styles.
 | Large models (medium, large-v3-turbo) — GPU-accelerated too | — | ✅ |
 | Faster-Whisper backend (CTranslate2) | — | ✅ |
 | Cloud transcription (Groq / OpenAI, your keys) | — | ✅ |
-| Unlimited-length chunked recording | — | ✅ |
+| Long dictations processed in chunks while you talk | — | ✅ |
 | Tone presets & voice profiles | — | ✅ |
 | Custom vocabulary | — | ✅ |
 | Audio preprocessing | ✅ | ✅ |
 
-Ultra is a one-time purchase — no subscription, ever. It's $60, and **$29.99
-during launch**. Hit **Get Ultra** in the app, enter your license key, done.
-Keys activate online once and keep working offline.
+Ultra is a one-time purchase — no subscription, ever. It costs **$29.99 until
+30 June 2027, then $60 from 1 July 2027**. Hit **Get Ultra** in the app, enter your license key, done.
+Keys activate online. Ultra then works offline for a limited time, and Aura
+renews the license when it can reach the activation server.
 
 ## Install
 
 Every download, for each platform and for both channels, is on
 **[wayfindercollective.io/aura/download](https://wayfindercollective.io/aura/download)**.
 **Stable** is the default. **Beta** builds are newer, released as often as
-daily, and may have bugs; switch channels any time in Settings → Advanced →
-System → Updates. All builds are also on the
+daily, and may have bugs. Beta builds send crash reports unless you turn them
+off. Switch channels any time in Settings → Advanced → System → Updates. All builds are also on the
 [Releases page](https://github.com/wayfindercollective/wayfinder-aura/releases)
 (betas are marked Pre-release).
 
@@ -238,8 +240,8 @@ most machines, and hotkeys are fully rebindable in Settings.
 
 ## Output styles (Ultra)
 
-Normal needs no model; the other styles use the local LLM to guide your
-transcript without rewriting it:
+Normal needs no model. The other styles reword your transcript with a local
+language model, and need Qwen3 4B (a 2.5 GB download):
 
 - **Normal** — instantly removes um/uh and doubled small words, no model needed.
 - **Professional** — clean, business-appropriate phrasing.
@@ -254,7 +256,7 @@ third one. Try typing something on the Style tab.)
 
 Wayfinder Aura runs on SteamOS with a CPU-tuned build that avoids the APU's
 instruction-set pitfalls. Bind a back button (R4 works great) to toggle
-dictation from Game Mode. Voice-to-chat in any game, no keyboard needed.
+dictation from Game Mode.
 
 For a fresh Deck, use the GitHub Flatpak plus the rootless host-helper
 installer from Desktop Mode:

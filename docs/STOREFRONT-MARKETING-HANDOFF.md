@@ -139,20 +139,20 @@ Public tier name: **Ultra only** (not “Premium” in user-facing copy).
 |---------------|---------------|
 | Base/Base.en local CPU dictation | GPU acceleration plus additional speech models |
 | Base/Base.en speech model | Tiny, Small, Medium, Turbo, and Large speech models |
-| Local LLM cleanup (light models) | Large cleanup models (CDN-gated) |
+| um/uh removal, no AI model | Local cleanup models that tidy punctuation and match a tone |
 | Overlay + tray | Faster-Whisper backend |
-| Instant paste / typing | Cloud transcription + cleanup with **user’s** API keys |
-| | Chunked / unlimited-length recording |
+| Text typed at your cursor | Cloud transcription + cleanup with **user’s** API keys |
+| | Long dictations processed in chunks while you talk |
 | | Tone presets & voice profiles |
 | | Custom vocabulary |
 
 **Pricing story (must stay consistent with the app)**
 
-- Regular: **$60** one-time  
-- Launch: **$29.99** one-time  
+- Regular: **$60** one-time, from 1 July 2027  
+- Launch: **$29.99** one-time, until 30 June 2027  
 - Checkout currently charges **$29.99 + $0.90 fee = $30.89**  
 - No subscription  
-- Activate online once → works offline  
+- Activate online → works offline for a limited time between license checks  
 - In-app: **Get Ultra** / Buy Now → checkout; **More Info** → landing  
 
 ### Privacy claims (honest — do not oversell)
@@ -160,12 +160,12 @@ Public tier name: **Ultra only** (not “Premium” in user-facing copy).
 Safe:
 
 - Local by default; no audio upload unless user enables cloud + provides keys  
-- Model-update check is optional / toggleable  
+- The model list and new-version check never carry audio or text  
 - License activation contacts server with key + machine id  
 
 Unsafe / avoid:
 
-- “100% offline forever / never contacts network” (activation + optional model updates)  
+- “100% offline forever / never contacts network” (activation, model list, new-version check)  
 - “Flathub available” until it actually is  
 - macOS/Windows as first-class Aura platforms until builds are real  
 
@@ -288,14 +288,14 @@ Keep the clean form. Add a compact left or sidebar block:
 - Faster GPU dictation on long sessions  
 - Large / turbo models  
 - Tone presets & custom vocabulary  
-- Unlimited-length recording  
+- Long dictations processed while you talk  
 - Optional cloud with *your* keys  
 
 **After you pay**
 1. Check email for license key  
 2. Open Wayfinder Aura  
 3. Settings → License → paste key  
-4. Ultra works offline after activation  
+4. Ultra works offline for a limited time between license checks  
 
 Show: `$29.99` launch · was `$60` (if claimed) · + processing fee as today · 7-day refund  
 
@@ -319,12 +319,12 @@ Show: `$29.99` launch · was `$60` (if claimed) · + processing fee as today · 
 - Large & turbo models for higher accuracy  
 - Tone presets (Professional, Casual, Dev, Personal)  
 - Custom vocabulary for names and jargon  
-- Unlimited-length / chunked recording  
+- Long dictations processed in chunks while you talk  
 - Optional cloud backends with **your** API keys  
 
 ### Free bullets
 - Full local dictation with whisper.cpp  
-- Local LLM cleanup (ums, punctuation, polish)  
+- um/uh removal, no AI model  
 - Status overlay + tray  
 - Works in any app that accepts text  
 

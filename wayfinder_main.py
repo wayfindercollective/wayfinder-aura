@@ -888,6 +888,29 @@ def _flush_windows_clipboard_restore() -> None:
         pass
 
 
+def _copy_dictation_marked(text: str) -> bool:
+    """Mac and Windows: put a dictation on the clipboard marked, like a normal
+    paste, to stay out of clipboard history and off other devices. False when
+    it couldn't (always on Linux, which has no such mark)."""
+    try:
+        if IS_WINDOWS:
+            from wayfinder.core.injector_windows import _clipboard_set_windows
+
+            return _clipboard_set_windows(text, transient=True)
+        if IS_MACOS:
+            # A plain write, no snapshot: reading another app's clipboard may
+            # be what hung the paste, and this runs on the UI thread.
+            from AppKit import NSPasteboard
+
+            from wayfinder.core.injector import _write_macos_pasteboard_text
+
+            _write_macos_pasteboard_text(NSPasteboard.generalPasteboard(), text)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _windows_dpi_scale() -> float:
     """Windows' display scale (1.75 at 175%) once the app is DPI aware, else 1.0.
 
@@ -11582,7 +11605,8 @@ class WayfinderApp(ctk.CTk):
         def build_panel(content, close_panel):
             # Description
             if is_groq:
-                desc = "Ultra-fast cloud transcription using Groq's LPU hardware.\n~10x faster than local GPU • Free tier: 14,400 requests/day"
+                desc = ("Fast cloud transcription on Groq's servers.\n"
+                        "Your recordings are sent to Groq, using your own key.")
             else:
                 desc = "Reliable cloud transcription using OpenAI's Whisper API.\nPer-minute billing • High accuracy"
 
@@ -16149,18 +16173,14 @@ class WayfinderApp(ctk.CTk):
                     self.log(f"💡 Start daemon: {_svc}")
     
     def _check_model_updates_background(self) -> None:
-        """Check for model updates in a background thread (non-blocking)."""
+        """Hint at a newer model than the one in use, from its file name; no network."""
         if not self.config.get("check_for_model_updates", True):
             return
 
         def _check():
             try:
-                from wayfinder.core.model_updates import check_for_updates, get_available_upgrades
+                from wayfinder.core.model_updates import get_available_upgrades
 
-                # Check for repo updates
-                results = check_for_updates()
-
-                # Also check if user could upgrade their current model
                 model_path = self.config.get("llama_cpp_model_path", "")
                 upgrade = get_available_upgrades(model_path)
 
@@ -16323,15 +16343,20 @@ class WayfinderApp(ctk.CTk):
             return
         self.config["update_channel"] = channel
         save_config(self.config)
-        self.log(f"⟳ Updates: {choice}")
+        try:
+            from wayfinder import __version__ as current_version
+            from wayfinder.core.crash_reports import reports_enabled
+
+            reports_on = reports_enabled(self.config, current_version)
+        except Exception:
+            reports_on = None
+        note = ", crash reports on" if channel == "beta" and reports_on else ""
+        self.log(f"⟳ Updates: {choice}{note}")
         var = getattr(self, "_crash_reports_var", None)
-        if var is not None and not self.config.get("crash_reports"):
+        if var is not None and reports_on is not None and not self.config.get("crash_reports"):
             # Reports follow the channel until the user picks: show the new default.
             try:
-                from wayfinder import __version__ as current_version
-                from wayfinder.core.crash_reports import reports_enabled
-
-                var.set(reports_enabled(self.config, current_version))
+                var.set(reports_on)
             except Exception:
                 pass
         self._next_app_update_generation()  # answers for the old channel are void
@@ -18741,6 +18766,13 @@ class WayfinderApp(ctk.CTk):
         self.log_textbox.delete("1.0", "end")
         self.log_textbox.configure(state="disabled")
         self._update_log_placeholder()
+        # The file holds the same words. Emptied in place, it keeps its 0600.
+        path = getattr(self, "_activity_log_path", None)
+        if path is not None:
+            try:
+                os.truncate(path, 0)
+            except OSError:
+                pass
 
     def _update_log_placeholder(self) -> None:
         """Show the Activity Log empty-state placeholder iff the textbox is empty/whitespace.
@@ -23855,8 +23887,8 @@ class WayfinderApp(ctk.CTk):
         self.session_generation += 1
         _abandon_transcription_requests()
         text = getattr(self, "_pasting_text", "") or ""
-        copied = False
-        if text:
+        copied = bool(text) and _copy_dictation_marked(text)
+        if text and not copied:
             try:
                 self.clipboard_clear()
                 self.clipboard_append(text)

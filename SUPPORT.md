@@ -13,10 +13,10 @@ Please search existing issues first — your question may already be answered.
 
 ## Ultra activation and device slots
 
-One Ultra key supports up to three activated devices. **Remove from this
-device** deletes only that machine's local credential; it does not release a
-server activation slot. If Aura reports `activation_limit` after replacing or
-reinstalling a computer, email **support@wayfindercoaching.net** from the address
+One Ultra key supports up to five activated devices. **Remove from this
+device** removes the license from that computer and asks the license server to
+free its slot; Aura then says whether the slot was freed. If it wasn't, or Aura
+reports `activation_limit` after replacing or reinstalling a computer, email **support@wayfindercoaching.net** from the address
 used for the purchase and include only the last four characters of the key.
 Never post your purchase email or full license key in a public GitHub issue.
 Support verifies ownership before any slot-recovery action.
@@ -157,7 +157,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 
 ### Hotkey does nothing
 
-- **macOS:** use **Fn+Space**. Enable the Applications copy of Aura under
+- **macOS:** the default is **Right Option**: tap to start/stop, hold to talk.
+  Enable the Applications copy of Aura under
   Privacy & Security → Accessibility and Input Monitoring. Input Monitoring
   may require clicking **+** and selecting
   `/Applications/Wayfinder Aura.app`; quit and reopen Aura afterward.

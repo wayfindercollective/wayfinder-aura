@@ -26,13 +26,13 @@
       speech-to-text transcription runs
       offline on your device with whisper.cpp. In local mode your voice never leaves your
       computer.
-      Optional cloud transcription backends are available if you choose to enable them, and the
-      app checks online for model updates (this can be turned off in config.json).
+      Optional cloud transcription backends are available if you choose to enable them. The app
+      goes online for its model list and to check for a new version; neither sends audio or text.
     </p>
     <p>
       Free tier includes Base/Base.en transcription on CPU, local minimal cleanup, hotkeys,
       text injection, the status overlay, and audio-processing controls. Wayfinder Aura Ultra
-      is an optional one-time purchase ($29.99 until 31 December 2026, then $60 from 1 January 2027) that unlocks
+      is an optional one-time purchase ($29.99 until 30 June 2027, then $60 from 1 July 2027) that unlocks
       GPU acceleration, additional speech and cleanup models, styles and voice profiles,
       custom vocabulary, chunked long-form recording, and optional cloud backends. Ultra is
       sold on wayfindercollective.io (not through Flathub billing); enter a license key in
@@ -46,7 +46,7 @@
       <li>System Tray Integration: runs quietly in the background</li>
       <li>Base Dictation: free local CPU transcription with optional minimal cleanup</li>
       <li>Ultra Acceleration: GPU inference, additional models, styles, and long-form chunking</li>
-      <li>Configurable Typing Speed: instant paste or simulated typing</li>
+      <li>Configurable Typing Speed: typed at your cursor at the speed you choose</li>
     </ul>
     <p>
       Use it for writing emails, documents, code comments, terminal commands, and chat messages

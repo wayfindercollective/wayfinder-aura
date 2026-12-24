@@ -1160,16 +1160,47 @@ def test_dictation_is_not_pasted_into_aura_itself(monkeypatch):
 
     clip, sent = [], []
     monkeypatch.setattr(w, "_foreground_is_own_process", lambda: True)
-    monkeypatch.setattr(w, "_clipboard_set_windows", lambda text, transient=False: clip.append(text) or True)
+    monkeypatch.setattr(w, "_clipboard_set_windows",
+                        lambda text, transient=False: clip.append((text, transient)) or True)
     monkeypatch.setattr(w, "_send", lambda inputs: sent.append(inputs))
     monkeypatch.setattr(w._user32, "GetForegroundWindow", lambda: 1)
     with pytest.raises(InjectionError, match="Wayfinder Aura was frontmost"):
         w.inject_text_paste_windows("hello")
     with pytest.raises(InjectionError, match="press Ctrl\+V"):
         w.inject_text_windows("hello")
-    assert clip == ["hello", "hello"] and sent == []   # nothing typed into Aura
+    # Nothing typed into Aura; the text left behind is marked like any paste.
+    assert clip == [("hello", True), ("hello", True)] and sent == []
     monkeypatch.setattr(w, "_foreground_is_own_process", lambda: False)
     assert os.getpid() > 0
+
+
+def test_text_left_on_the_clipboard_is_kept_out_of_history_and_sync(monkeypatch):
+    """Aura in front, or a paste that hung: the dictation stays on the
+    clipboard, marked so Win+V history and other devices skip it."""
+    import wayfinder_main
+    from wayfinder.core import injector_windows as w
+    from wayfinder.core.injector import InjectionError
+
+    writes = []
+    monkeypatch.setattr(w, "_clipboard_set_windows",
+                        lambda text, transient=False: writes.append((text, transient)) or True)
+    monkeypatch.setattr(w, "_foreground_is_own_process", lambda: True)
+    with pytest.raises(InjectionError, match="press Ctrl\\+V"):
+        w._refuse_own_window("own window")
+
+    monkeypatch.setattr(wayfinder_main, "IS_WINDOWS", True)
+    monkeypatch.setattr(wayfinder_main, "IS_MACOS", False)
+    plain, errors = [], []
+    app = SimpleNamespace(
+        app_state=wayfinder_main.AppState.PASTING, session_generation=7,
+        _pasting_text="hung paste", _paste_watchdog_job="job", executor=None,
+        clipboard_clear=plain.clear, clipboard_append=plain.append,
+        on_error=lambda msg, gen: errors.append(msg))
+    wayfinder_main.WayfinderApp._on_paste_timeout(app, 7)
+
+    assert writes == [("own window", True), ("hung paste", True)]
+    assert plain == []   # no second, unmarked copy
+    assert errors == ["The paste didn't finish. Your text is on the clipboard: press Ctrl+V."]
 
 
 def test_reduce_motion_holds_the_idle_hero_only_on_windows(monkeypatch):

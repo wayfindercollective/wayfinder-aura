@@ -348,7 +348,8 @@ SETTING_TOOLTIPS = {
     "update_channel": (
         "Stable: tested releases, every few weeks.\n"
         "Beta: the newest build, as often as daily. New features sooner, "
-        "and sometimes new bugs.\n"
+        "and sometimes new bugs. Beta also sends crash reports, never audio or "
+        "text; you can turn that off under Send crash reports.\n"
         "Going back to Stable keeps your version until the next stable release."
     ),
     "crash_reports": (

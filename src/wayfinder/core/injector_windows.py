@@ -322,7 +322,7 @@ def _refuse_own_window(text: str) -> None:
     if not _foreground_is_own_process():
         return
     _refuse_if_cancelled()   # not a retired dictation's text (Sol mac r12)
-    copied = _clipboard_set_windows(text)
+    copied = _clipboard_set_windows(text, transient=True)
     where = ("on the clipboard — click a text field in another app and press Ctrl+V"
              if copied else "on the Dictate tab (press Copy)")
     raise InjectionError(
