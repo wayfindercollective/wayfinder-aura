@@ -126,6 +126,7 @@ _KEYSYM_BY_CODE = {
     65: "F7", 66: "F8", 67: "F9", 68: "F10", 87: "F11", 88: "F12",
     57: "space", 28: "Return", 15: "Tab", 14: "BackSpace", 1: "Escape",
     70: "Scroll_Lock", 119: "Pause",
+    110: "Insert", 111: "Delete", 102: "Home", 107: "End", 104: "Prior", 109: "Next",
 }
 
 # Config modifier names → shortcuts-spec modifier tokens.
@@ -164,6 +165,9 @@ def encode_trigger(key_code: object, modifiers: object) -> str:
 
 # Inverse lookup for parse_trigger_description: lowercase keysym -> keycode.
 _CODE_BY_KEYSYM_LOWER = {v.lower(): k for k, v in _KEYSYM_BY_CODE.items()}
+# KDE describes these keys with Qt's names instead.
+_CODE_BY_KEYSYM_LOWER.update({"ins": 110, "del": 111, "pgup": 104, "pgdown": 109,
+                              "esc": 1, "scrolllock": 70})
 
 # Compositor trigger-description modifier words -> config modifier names.
 # KDE writes "Meta"; the spec's LOGO and plain "Super" mean the same key.

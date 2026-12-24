@@ -18,6 +18,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   why. The welcome tour and the Dictate tab now name the reason and the one
   step that fixes it on your desktop, with the command ready to copy. They
   also stop showing a key that your desktop never gave to Aura.
+- **Linux on KDE: Insert, Delete, Home, End, Page Up and Page Down are shown as
+  your shortcut.** If you chose one of them in KDE's settings, Aura went on
+  showing its own default, which did nothing.
 - **AppImage on Ubuntu 24.04: the microphone works.** Aura asked the system's
   recorder for an option that this older version doesn't have, so on a normal
   Ubuntu 24.04 it could not record at all.

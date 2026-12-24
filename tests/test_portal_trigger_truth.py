@@ -37,6 +37,10 @@ class TestParseTriggerDescription:
         ("Logo+F5", (63, ["super"])),          # the spec's own token
         ("SHIFT+SPACE", (57, ["shift"])),      # case-insensitive
         ("Ctrl+Ctrl+F1", (59, ["ctrl"])),      # deduped
+        # KDE's own short names: Aura went on showing Ctrl+Alt+Space (Steam Deck).
+        ("Ins", (110, [])), ("Ctrl+Del", (111, ["ctrl"])), ("Home", (102, [])),
+        ("End", (107, [])), ("PgUp", (104, [])), ("PgDown", (109, [])),
+        ("Esc", (1, [])), ("ScrollLock", (70, [])),
     ])
     def test_descriptions_parse_to_config_vocabulary(self, desc, expected):
         assert parse_trigger_description(desc) == expected
