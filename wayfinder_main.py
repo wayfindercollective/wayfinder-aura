@@ -23632,6 +23632,15 @@ class WayfinderApp(ctk.CTk):
                         macos_activity.begin("dictation", "Recording and transcribing a dictation")
                 except Exception:
                     pass
+            else:
+                try:
+                    from wayfinder.utils import linux_idle
+                    if new_state == AppState.IDLE:
+                        linux_idle.end()
+                    else:
+                        linux_idle.begin("Recording and transcribing a dictation")
+                except Exception:
+                    pass
             # Game Mode feedback — audio + optional rumble (overlay is off).
             # 'done'/'error' are fired from on_injection_done()/on_error(), NOT here: both
             # the success and failure paths funnel through IDLE, so a →IDLE cue here would
