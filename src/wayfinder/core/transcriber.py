@@ -7,6 +7,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
-from wayfinder.config import IS_FLATPAK
+from wayfinder.config import IS_FLATPAK, free_whisper_model_fallback
 from wayfinder.utils.hostexec import bundle_binary_env
 from wayfinder.utils.loopback_http import urlopen_loopback
 from wayfinder.utils.macos_ggml_env import whisper_metal_env
@@ -696,7 +697,6 @@ class WhisperCppBackend(TranscriptionBackend):
             active_binary,
             "-m", self.model_path,
             "-f", audio_path,
-            "--no-timestamps",
             "--prompt", final_prompt,
             "-t", str(self.threads),
             # Accuracy enhancement flags
@@ -709,14 +709,15 @@ class WhisperCppBackend(TranscriptionBackend):
             "--no-prints",  # Suppress progress output (faster)
             "--no-fallback",  # Don't retry with temperature (faster, slight accuracy tradeoff)
         ]
+        if _fits_one_window(audio_path):
+            cmd.append("--no-timestamps")
         if _flag_ok("--entropy-thold"):
             cmd += ["--entropy-thold", str(self.entropy_threshold)]
         if _flag_ok("--no-speech-thold"):
             cmd += ["--no-speech-thold", str(self.no_speech_threshold)]
         
-        # Add language flag (skip if auto-detect)
-        if self.language and self.language.lower() != "auto":
-            cmd.extend(["--language", self.language])
+        # Always sent, "auto" too: without it whisper.cpp listens in English.
+        cmd.extend(["--language", whisper_cpp_language(self.language, self.model_path)])
         
         # Hallucination suppression flags
         # Use --suppress-nst to suppress non-speech tokens (works in current whisper.cpp)
@@ -845,8 +846,9 @@ class WhisperCppBackend(TranscriptionBackend):
         if result.returncode != 0:
             raise TranscriptionError(f"whisper.cpp failed: {result.stderr}")
 
-        # Parse output - filter metadata and get transcription
-        output_lines = result.stdout.strip().split("\n")
+        # Parse output - filter metadata and get transcription. Timestamps go with
+        # their line break, which leaves the text as --no-timestamps prints it.
+        output_lines = _CLI_TIMESTAMP.sub("", result.stdout).strip().split("\n")
         text_lines = []
 
         for line in output_lines:
@@ -1205,7 +1207,7 @@ class WhisperServerBackend(TranscriptionBackend):
             "-m", self.model_path,
             "-t", str(self.threads),
             "--port", str(port),
-            "-l", self.language if self.language and self.language.lower() != "auto" else "en",
+            "-l", whisper_cpp_language(self.language, self.model_path),
             "-bs", str(self.beam_size),
             "-bo", str(self.best_of),
             "-et", str(self.entropy_threshold),
@@ -1955,10 +1957,13 @@ class WhisperServerBackend(TranscriptionBackend):
             # Per request, not only at spawn: whisper-server applies these to
             # this request and resets after, so a changed setting takes effect
             # without a restart (the spawn flags never changed on the fly).
-            for _field, _value in (("beam_size", self.beam_size), ("best_of", self.best_of)):
+            for _field, _value in (
+                ("beam_size", int(self.beam_size)), ("best_of", int(self.best_of)),
+                ("language", whisper_cpp_language(self.language, self.model_path)),
+            ):
                 body += f"--{boundary}\r\n".encode()
                 body += f'Content-Disposition: form-data; name="{_field}"\r\n\r\n'.encode()
-                body += f"{int(_value)}\r\n".encode()
+                body += f"{_value}\r\n".encode()
             # Enforce the same no-temperature-retry policy as whisper-cli.
             # The server accepts -nf but v1.7.2/v1.9.1 never consult that flag
             # when constructing whisper_full_params: without this field it
@@ -1967,16 +1972,7 @@ class WhisperServerBackend(TranscriptionBackend):
             body += f"--{boundary}\r\n".encode()
             body += b'Content-Disposition: form-data; name="temperature_inc"\r\n\r\n'
             body += b"0.0\r\n"
-            # Whisper reads audio in 30 s windows. Without timestamps, whisper.cpp
-            # moves a whole window ahead after each one and skips any speech the
-            # model left out (whisper-server v1.9.1, 2026-11-10: 14 of 196 words
-            # lost at 60 s, 192 of 375 at 121 s; none with timestamps). So only
-            # audio that fits in one window goes without them.
-            try:
-                with contextlib.closing(wave.open(audio_path, "rb")) as _wf:
-                    _one_window = _wf.getnframes() <= 30 * (_wf.getframerate() or 16000)
-            except Exception:
-                _one_window = False
+            _one_window = _fits_one_window(audio_path)
             if sys.platform in ("darwin", "win32") and _one_window:
                 # Only the text is read. The server otherwise computes per-token
                 # timestamps: MEASURED 3-14% slower (base.en, M3 Ultra), same WER;
@@ -2892,8 +2888,8 @@ def get_backend(config: dict) -> TranscriptionBackend:
         backend_type = "whisper_cpp"
         config = dict(config)
         config["transcription_backend"] = "whisper_cpp"
-        # Downgrade any non-Base model to the Free model. Prefer an existing Base
-        # weight in the same directory, then Flatpak's bundled Base.en.
+        # Downgrade any non-Base model to an installed Base model, in this copy of
+        # the settings only.
         try:
             from wayfinder.license import transcription_model_allowed
             _saved_model_allowed = transcription_model_allowed(
@@ -2902,26 +2898,10 @@ def get_backend(config: dict) -> TranscriptionBackend:
         except Exception:
             _saved_model_allowed = False
         if not _saved_model_allowed:
-            import os as _os
-            _cur = _os.path.expanduser(config.get("model_path", ""))
-            _dir = _os.path.dirname(_cur)
-            _free = None
-            for _name in ("ggml-base.en.bin", "ggml-base.bin"):
-                _cand = _os.path.join(_dir, _name) if _dir else _name
-                if _os.path.exists(_cand):
-                    _free = _cand
-                    break
-            if (IS_FLATPAK and _free is None
-                    and _os.path.exists("/app/share/whisper-models/ggml-base.en.bin")):
-                _free = "/app/share/whisper-models/ggml-base.en.bin"  # bundled (Flatpak)
-            if _free is not None:
-                config["model_path"] = _free
-            else:
-                # Point at conventional free basename next to the Ultra file (may be
-                # missing → transcription fails closed rather than running Ultra).
-                config["model_path"] = (
-                    _os.path.join(_dir, "ggml-base.en.bin") if _dir else "ggml-base.en.bin"
-                )
+            config["model_path"] = free_whisper_model_fallback(config.get("model_path"))
+            if not os.path.exists(os.path.expanduser(config["model_path"])):
+                # The missing Base path makes transcription fail closed rather
+                # than run the Ultra model.
                 print(
                     "[Transcription] No free Whisper model found to replace Ultra weight; "
                     "refusing additional models without license (install Base to continue)."
@@ -4209,13 +4189,65 @@ _PRESERVE_CAPS = {
 }
 
 
-def normalize_whisper_caps(text: str) -> str:
+def _fits_one_window(audio_path: str) -> bool:
+    """Whether the recording fits the 30 s Whisper hears at once.
+
+    Without timestamps, whisper.cpp moves a whole window ahead after each one and
+    skips any speech the model left out (whisper-server v1.9.1, 2026-11-10: 14 of
+    196 words lost at 60 s, 192 of 375 at 121 s; none with timestamps). So only
+    audio that fits in one window goes without them.
+    """
+    try:
+        with contextlib.closing(wave.open(audio_path, "rb")) as recording:
+            return recording.getnframes() <= 30 * (recording.getframerate() or 16000)
+    except Exception:
+        return False
+
+
+# whisper-cli starts each segment on its own line with "[00:00:00.000 --> 00:00:05.000]  ".
+_CLI_TIMESTAMP = re.compile(r"(?:^|\n)\[[\d:.]+ --> [\d:.]+\]  ")
+
+
+def whisper_cpp_language(language: Optional[str], model_path: str) -> str:
+    """The language whisper.cpp listens in: the user's choice ("auto" detects it).
+
+    An English-only model (".en.") hears nothing else, whatever is chosen.
+    """
+    if ".en." in os.path.basename(str(model_path or "")).lower():
+        return "en"
+    return str(language or "en").lower()
+
+
+def dictating_english(config: dict) -> bool:
+    """Whether the words are certainly English, so English-only clean-up is safe."""
+    language = config.get("language", "en")
+    if config.get("transcription_backend", "whisper_cpp") == "whisper_cpp":
+        return whisper_cpp_language(language, config.get("model_path", "")) == "en"
+    return str(language or "en").lower() == "en"
+
+
+# Names with a capital inside: McDonald, O'Brien, MacBook, YouTube, d'Arc, iPhone.
+# Noise has a stray one: "WeLL", "MaiNE'S", "cAn't", "THis".
+_CAPS_NAME = re.compile(
+    r"(?:[A-Z][a-z]+(?:[A-Z][a-z]{2,})+|i(?:Phone|Pad|Cloud|Mac|OS|Tunes)|eBay|macOS)s?")
+_ELIDED_NAME = re.compile(r"\W*(?:O|[dl])['\u2019][A-Z][a-z]{2,}(?:['\u2019]s)?\W*")
+
+
+def _is_caps_name(word: str, letters: str) -> bool:
+    return bool(_CAPS_NAME.fullmatch(letters) or _ELIDED_NAME.fullmatch(word))
+
+
+def normalize_whisper_caps(text: str, english: bool = True) -> str:
     """
     Fix random ALL CAPS and chaotic mixed-case words from Whisper.
 
     Whisper sometimes outputs words in ALL CAPS or with random uppercase
     letters scattered throughout (e.g., "WeLL", "cAn't", "MaiNE'S").
     This normalizes them while preserving intentional caps like acronyms.
+
+    Outside English a lowercase or capitalised match is an ordinary word (French
+    "un", Portuguese "eu", Italian "i"), so only a word already written as the
+    acronym is one.
     """
     if not text:
         return text
@@ -4233,8 +4265,13 @@ def normalize_whisper_caps(text: str) -> str:
             result.append(word)
             continue
 
+        # "the ER": in lowercase it is a filler sound, which cleanup removes.
+        if english and clean == "ER":
+            result.append(word)
+            continue
+
         # Enforce known acronyms/words (e.g., lowercase "i" → "I")
-        if clean.upper() in _PRESERVE_CAPS or clean in _PRESERVE_CAPS:
+        if clean in _PRESERVE_CAPS or (english and clean.upper() in _PRESERVE_CAPS):
             canonical = clean.upper() if clean.upper() in _PRESERVE_CAPS else clean
             # Replace the alpha portion with canonical form, keep punctuation
             new_word = ""
@@ -4262,8 +4299,9 @@ def normalize_whisper_caps(text: str) -> str:
             continue
 
         # Catch any remaining chaotic case (e.g., "mE", "WeLL", "cAn't", "MaiNE'S")
-        # Normal patterns: "hello" (lower), "Hello" (title) — anything else is Whisper noise
-        if not clean.islower() and not clean.istitle():
+        # Normal patterns: "hello" (lower), "Hello" (title), "McDonald" (a name) —
+        # anything else is Whisper noise
+        if not clean.islower() and not clean.istitle() and not _is_caps_name(word, clean):
             if is_sentence_start:
                 new_word = word[0].upper() + word[1:].lower()
             else:
@@ -4292,15 +4330,15 @@ def ensure_punctuation_postprocess(text: str) -> str:
     
     text = text.strip()
     
-    # Capitalize first letter
-    if text and text[0].islower():
+    # Capitalize first letter (not in a name written without one: "iPhone")
+    if text and text[0].islower() and not text[1:2].isupper():
         text = text[0].upper() + text[1:]
     
     # Capitalize after sentence-ending punctuation (. ! ?)
     def capitalize_after_punct(match):
         return match.group(1) + match.group(2).upper()
     
-    text = re.sub(r'([.!?]\s+)([a-z])', capitalize_after_punct, text)
+    text = re.sub(r'([.!?]\s+)([a-z])(?![A-Z])', capitalize_after_punct, text)
     
     # Ensure text ends with punctuation
     if text and text[-1] not in '.!?':
@@ -4449,7 +4487,7 @@ def transcribe_with_config(
             text,
             collapse_repetitions=bool(config.get("collapse_whisper_repetitions", True)),
         )
-        text = normalize_whisper_caps(text)
+        text = normalize_whisper_caps(text, english=dictating_english(config))
         # Ultra "heard -> write" corrections and near-miss snapping run LAST,
         # after caps normalisation, so the user's exact spelling (GitHub, iOS,
         # McKenna) is what lands.

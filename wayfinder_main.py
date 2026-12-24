@@ -184,6 +184,7 @@ from wayfinder.config import (
     CONFIG_FILE,
     DEFAULT_CONFIG,
     FLATPAK_APP_ID,
+    IS_APPIMAGE,
     IS_FLATPAK,
     load_config,
     normalize_chunked_mode,
@@ -386,6 +387,7 @@ def _format_model_path_notice(notice: dict) -> tuple[str, bool]:
 # === GPU Detection ===
 # One copy and one cached probe, shared with Basic Settings.
 from wayfinder.utils.gpu import GPUInfo, get_gpu_info, get_optimal_thread_count
+from wayfinder.utils.system_info import processor_problem
 
 
 # === Premium Design System (2025) ===
@@ -5471,8 +5473,9 @@ class WayfinderApp(ctk.CTk):
         # repair before GPU environment setup; this second pass is defense in depth
         # for alternate entry points and license changes between those phases.
         from wayfinder.config import enforce_license_config
-        # macOS: an offline-first read that skipped a needed refresh repairs
-        # nothing yet; _refresh_license_background re-runs this after first paint.
+        # A license that could not be checked repairs nothing: Ultra stays off and
+        # the settings wait for an answer. macOS reads offline first and re-runs
+        # this in _refresh_license_background after first paint.
         _entitlement_repairs = (
             []
             if self.feature_gate.refresh_pending
@@ -5920,7 +5923,11 @@ class WayfinderApp(ctk.CTk):
                     self.feature_gate = gate
                     from wayfinder.config import enforce_license_config
 
-                    repaired = enforce_license_config(self.config, gate)
+                    # No answer (offline, or the server is down) costs no settings.
+                    repaired = (
+                        [] if gate.refresh_pending
+                        else enforce_license_config(self.config, gate)
+                    )
                     if repaired:
                         try:
                             save_config(self.config)
@@ -16067,6 +16074,13 @@ class WayfinderApp(ctk.CTk):
                     self.log("⚠️ whisper-cli not found - transcription won't work")
                     self.log("💡 Install: git clone https://github.com/ggerganov/whisper.cpp && cd whisper.cpp && make")
         
+        # Check 1b: the packaged speech engine needs a processor that can run it
+        if backend == "whisper_cpp" and (IS_APPIMAGE or IS_FLATPAK):
+            too_old = processor_problem()
+            if too_old:
+                self.log(f"⚠️ {too_old}")
+                self._show_error_banner(too_old)
+
         # Check 2: Adjust thread count on first run
         if not self.config.get("threads_auto_adjusted"):
             optimal_threads = get_optimal_thread_count()
@@ -18920,6 +18934,22 @@ class WayfinderApp(ctk.CTk):
         ("audio-waveform", "Chunk Processing", "Long dictations transcribe while you speak"),
     ]
 
+    def _build_launch_offer(self, price_row) -> None:
+        """The struck-through regular price and "launch price", while there is an offer."""
+        regular = self.config["premium_price_regular"]
+        if regular == self.config["premium_price"]:
+            return
+        ctk.CTkLabel(
+            price_row, text=regular,
+            font=(self.font_body[0], self.font_sizes["body"], "overstrike"),
+            text_color=COLORS["text_muted"],
+        ).pack(side="left", padx=(SPACING["sm"], 0))
+        ctk.CTkLabel(
+            price_row, text="launch price",
+            font=(self.font_body[0], self.font_sizes["small"]),
+            text_color=COLORS["text_muted"],
+        ).pack(side="left", padx=(SPACING["sm"], 0))
+
     def _build_ultra_benefit_rows(
         self, parent, icon_color: str | None = None, wraplength: int | None = None
     ) -> None:
@@ -19159,7 +19189,7 @@ class WayfinderApp(ctk.CTk):
         benefits_box.pack(fill="x", padx=SPACING["tile_pad"])
         self._build_ultra_benefit_rows(benefits_box)
 
-        price = self.config.get("premium_price", "$29.99")
+        price = self.config["premium_price"]
         price_row = ctk.CTkFrame(tile, fg_color="transparent")
         price_row.pack(
             fill="x", padx=SPACING["tile_pad"],
@@ -19170,16 +19200,7 @@ class WayfinderApp(ctk.CTk):
             font=(self.font_header[0], self.font_sizes["title"], "bold"),
             text_color=COLORS["accent"],
         ).pack(side="left")
-        ctk.CTkLabel(
-            price_row, text=self.config.get("premium_price_regular", "$60"),
-            font=(self.font_body[0], self.font_sizes["body"], "overstrike"),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left", padx=(SPACING["sm"], 0))
-        ctk.CTkLabel(
-            price_row, text="launch price",
-            font=(self.font_body[0], self.font_sizes["small"]),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left", padx=(SPACING["sm"], 0))
+        self._build_launch_offer(price_row)
 
         ctk.CTkButton(
             tile, text=f"Get Ultra — {price}",
@@ -19265,10 +19286,9 @@ class WayfinderApp(ctk.CTk):
             pass
         self._dismiss_premium_prompt()
 
-        price = self.config.get("premium_price", "$29.99")
-        price_reg = self.config.get("premium_price_regular", "$60")
-        checkout = self.config.get("premium_url", "https://wayfindercollective.io/checkout/aura-ultra")
-        info_url = self.config.get("premium_info_url", "https://wayfindercollective.io/aura")
+        price = self.config["premium_price"]
+        checkout = self.config["premium_url"]
+        info_url = self.config["premium_info_url"]
         feature_msg = self.feature_gate.get_upgrade_message(feature_id)
 
         # Dim scrim behind the panel so it clearly separates from the app (inline panel,
@@ -19409,7 +19429,7 @@ class WayfinderApp(ctk.CTk):
         ctk.CTkFrame(inner, fg_color=COLORS["border_subtle"], height=1).pack(
             fill="x", pady=(SPACING["md"], SPACING["md"]))
 
-        # Price: launch price large in gold, regular price struck through beside it.
+        # Price large in gold; while the launch offer runs, the regular price beside it.
         price_row = ctk.CTkFrame(inner, fg_color="transparent")
         price_row.pack(pady=(0, SPACING["md"]))
         ctk.CTkLabel(
@@ -19417,16 +19437,7 @@ class WayfinderApp(ctk.CTk):
             font=(self.font_header[0], self.font_sizes["display"], "bold"),
             text_color=gold,
         ).pack(side="left")
-        ctk.CTkLabel(
-            price_row, text=price_reg,
-            font=(self.font_body[0], self.font_sizes["body"], "overstrike"),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left", padx=(SPACING["sm"], 0))
-        ctk.CTkLabel(
-            price_row, text="launch price",
-            font=(self.font_body[0], self.font_sizes["small"]),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left", padx=(SPACING["sm"], 0))
+        self._build_launch_offer(price_row)
 
         ctk.CTkButton(
             inner, text=f"Buy Now — {price}",
@@ -26880,6 +26891,10 @@ class WayfinderApp(ctk.CTk):
         def has(*needles: str) -> bool:
             return any(n in m for n in needles)
 
+        if has("whisper.cpp failed") and (IS_APPIMAGE or IS_FLATPAK):
+            too_old = processor_problem()
+            if too_old:
+                return too_old
         # Silence messages embed the mic's name, which can contain words the
         # checks below key on ("USB Type-C Headset" would read as a paste
         # failure via "type"), so classify them first.

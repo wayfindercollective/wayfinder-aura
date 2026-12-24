@@ -112,6 +112,14 @@ Try these before filing an issue — they cover the most common problems.
 - The app stores your mic **by name**, so it survives PipeWire device
   renumbering. If you recently changed audio hardware, re-select it.
 
+### "This computer's processor can't run Aura's speech engine"
+
+The AppImage and the Flatpak need a processor with AVX2. Intel Core since 2013
+and AMD Ryzen have it; many Celeron and Pentium chips don't. To check yours, run
+`grep -c avx2 /proc/cpuinfo`: `0` means it is missing. In a virtual machine, set
+the processor type to "host" first. Without AVX2, building Aura
+[from source](README.md#from-source) may work.
+
 ### A recording typed nothing
 
 Open `activity.log` (paths above) and find the lines for that recording:

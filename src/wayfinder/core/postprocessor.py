@@ -14,7 +14,9 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional, Dict, Any
 
-from wayfinder.core.transcriber import RequestAbandoned, _dictation_cancelled, _retired_dictation
+from wayfinder.core.transcriber import (
+    RequestAbandoned, _dictation_cancelled, _retired_dictation, dictating_english,
+)
 from wayfinder.utils.child_supervisor import (
     HelperNotStarted, HelpersClosed, helper_budget_shortened, helper_elapsed, run_tracked,
 )
@@ -972,26 +974,42 @@ _FILLER_REGEX = re.compile('|'.join(FILLER_REGEX_PATTERNS), re.IGNORECASE)
 # Normal ("minimal") promises "just removes um/uh - your exact words": only
 # filler SOUNDS go, never words that carry meaning ("right", "you know",
 # "actually"), and only accidental doubles of small words ("the the").
-_NORMAL_F = r"(?<![\w'])(?:u+h+m*|u+m+|e+r+m+|er|a+h+|h+m+|m{2,})(?![\w'])"
-_NORMAL_STEPS = [
-    # "I, uh, think" -> "I think" (Whisper brackets fillers with commas)
-    (re.compile(r"\s*,\s*" + _NORMAL_F + r"\s*,\s*", re.I), " "),
-    # a sentence that is only a filler: "Hmm. Let me check." -> "Let me check."
-    (re.compile(r"(^|[.!?]\s+)" + _NORMAL_F + r"[.!?…]+\s*", re.I), r"\1"),
-    # clause-initial: "Um, so we..." -> "so we..."
-    (re.compile(r"(^|[.!?]\s+|\s|[\"\u201c(])" + _NORMAL_F + r"\s*,\s*", re.I), r"\1"),
-    # clause-final: "...ship it, um." -> "...ship it."
-    (re.compile(r"\s*,\s*" + _NORMAL_F + r"(?=\s*[.!?]|\s*$)", re.I), ""),
-    # anywhere else, bare: "need to um git" -> "need to git"
-    (re.compile(r"(^|\s|[\"\u201c(])" + _NORMAL_F + r"\s*(?=\S|$)", re.I), r"\1"),
-]
+# A word in capitals is not a sound ("the ER"), nor is mm after a number ("6 mm").
+_NOT_CAPS = r"(?!(?-i:[A-Z]{2,})(?![\w']))"
+_NORMAL_F = (r"(?<![\w'])" + _NOT_CAPS
+             + r"(?:u+h+m*|u+m+|e+r+m+|er|a+h+|h+m+|(?<!\d\s)m{2,})(?![\w'])")
+# "um", "er" and "ah" are words elsewhere (German "um" and "er", Portuguese "um"):
+# outside English only sounds that are a word in none of them go.
+_OTHER_F = r"(?<![\w'])" + _NOT_CAPS + r"(?:u+h+m*|u+m{2,}|h+m+)(?![\w'])"
+
+
+def _normal_steps(filler: str) -> list:
+    return [
+        # "I, uh, think" -> "I think" (Whisper brackets fillers with commas)
+        (re.compile(r"\s*,\s*" + filler + r"\s*,\s*", re.I), " "),
+        # a sentence that is only a filler: "Hmm. Let me check." -> "Let me check."
+        (re.compile(r"(^|[.!?]\s+)" + filler + r"[.!?…]+\s*", re.I), r"\1"),
+        # clause-initial: "Um, so we..." -> "so we..."
+        (re.compile(r"(^|[.!?]\s+|\s|[\"\u201c(])" + filler + r"\s*,\s*", re.I), r"\1"),
+        # clause-final: "...ship it, um." -> "...ship it."
+        (re.compile(r"\s*,\s*" + filler + r"(?=\s*[.!?]|\s*$)", re.I), ""),
+        # anywhere else, bare: "need to um git" -> "need to git"
+        (re.compile(r"(^|\s|[\"\u201c(])" + filler + r"\s*(?=\S|$)", re.I), r"\1"),
+    ]
+
+
+_NORMAL_STEPS = _normal_steps(_NORMAL_F)
+_OTHER_STEPS = _normal_steps(_OTHER_F)
 _NORMAL_REPEAT_RE = re.compile(
     r"\b(the|a|an|to|and|of|i|it|in|on|we|you|my|is)(\s+\1\b)+", re.IGNORECASE)
 
 
-def normal_filler_removal(text: str) -> str:
+def normal_filler_removal(text: str, english: bool = True) -> str:
     """Normal style: remove um/uh-type sounds and doubled small words. Instant,
-    deterministic, needs no cleanup model, and cannot change meaning.
+    deterministic, and needs no cleanup model.
+
+    Pass english=False unless the words are certainly English: then only sounds
+    that are not words go, and doubled words stay (the list is English).
 
     The speech x style matrix showed small cleanup models rewriting Normal
     ("a couple more days" -> "two more days") or echoing the fillers back.
@@ -1001,9 +1019,10 @@ def normal_filler_removal(text: str) -> str:
         return text
     first_alpha = re.search(r"[A-Za-z]", text)
     out = text
-    for pattern, repl in _NORMAL_STEPS:
+    for pattern, repl in _NORMAL_STEPS if english else _OTHER_STEPS:
         out = pattern.sub(repl, out)
-    out = _NORMAL_REPEAT_RE.sub(r"\1", out)
+    if english:
+        out = _NORMAL_REPEAT_RE.sub(r"\1", out)
     out = re.sub(r"\s+([,.;!?])", r"\1", out)
     out = re.sub(r",\s*,+", ",", out)
     out = re.sub(r",\s*([.!?])", r"\1", out)
@@ -1016,7 +1035,7 @@ def normal_filler_removal(text: str) -> str:
     return out
 
 
-def fast_filler_removal(text: str) -> str:
+def fast_filler_removal(text: str, english: bool = True) -> str:
     """
     Remove filler sounds and verbal tics using fast regex matching.
     
@@ -1030,12 +1049,16 @@ def fast_filler_removal(text: str) -> str:
     
     Args:
         text: Transcription text
+        english: False unless the words are certainly English; every pattern
+            here is, so other text only loses its filler sounds
         
     Returns:
         Text with fillers removed
     """
     if not text:
         return text
+    if not english:
+        return normal_filler_removal(text, english=False)
     
     original_len = len(text)
     
@@ -4217,13 +4240,16 @@ def model_added_meta(result: str) -> bool:
     return bool(_MODEL_META_RE.search(result or ""))
 
 
-def post_llm_hygiene(result: str, original: str) -> str:
+def post_llm_hygiene(result: str, original: str, english: bool = True) -> str:
     """Deterministic clean-up of a non-caricature cleanup-model result."""
     if not result or not result.strip():
         return result
     out = _SPLIT_CONTRACTION_REGEX.sub(r"\1\2\3", result)
 
-    if _FILLER_BARE.search(out):
+    if not english:
+        if re.search(_OTHER_F, out, re.IGNORECASE):
+            out = normal_filler_removal(out, english=False)
+    elif _FILLER_BARE.search(out):
         for pattern, repl in _FILLER_STEPS:
             out = pattern.sub(repl, out)
         out = re.sub(r"[ \t]+([,.!?;:])", r"\1", out)   # space before punctuation
@@ -4363,14 +4389,14 @@ def _process_with_config(text: str, config: dict) -> str:
         use_fast_regex = bool(config.get("fast_filler_removal", False))
         if not use_caricature and not use_fast_regex and not config.get("normal_llm_cleanup", False):
             start_time = time.time()
-            result = normal_filler_removal(text)
+            result = normal_filler_removal(text, english=dictating_english(config))
             print(f"[Normal] Filler sounds removed in {(time.time() - start_time) * 1000:.1f}ms")
             return result
         if not use_caricature and use_fast_regex:
             start_time = time.time()
             input_words = len(text.split())
 
-            result = fast_filler_removal(text)
+            result = fast_filler_removal(text, english=dictating_english(config))
 
             elapsed = time.time() - start_time
             output_words = len(result.split())
@@ -4395,7 +4421,8 @@ def _process_with_config(text: str, config: dict) -> str:
     backend_type = config.get("post_processing_backend", "llama_cpp")
     if input_words <= SHORT_INPUT_BYPASS_MAX_WORDS and backend_type == "llama_cpp":
         start_time = time.time()
-        result = fast_filler_removal(text)
+        # Sounds only: in three words "right" or "so" is what was said ("Turn right.").
+        result = normal_filler_removal(text, english=dictating_english(config))
         elapsed = time.time() - start_time
         print(f"[Post-processing] ⚡ Short input ({input_words} words) — regex cleanup in {elapsed*1000:.1f}ms")
         return result
@@ -4472,7 +4499,7 @@ def _process_with_config(text: str, config: dict) -> str:
         # Deterministic repairs a small model tends to leave behind (fillers,
         # split contractions, shouted words). Caricature is meant to be loud.
         if not _prompt_is_caricature(prompt):
-            repaired = post_llm_hygiene(result, text)
+            repaired = post_llm_hygiene(result, text, english=dictating_english(config))
             if repaired != result:
                 print("[Post-processing] 🧹 Post-LLM hygiene applied")
                 result = repaired

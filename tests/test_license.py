@@ -647,8 +647,7 @@ class TestMachineIdDerivation:
 
 
 class TestDeferredRefresh:
-    """macOS offline-first startup must not reset Ultra settings for a token that
-    only needed refreshing; Linux/Windows (online refresh first) are unaffected."""
+    """A license that could not be checked grants nothing and resets nothing."""
 
     @staticmethod
     def _store_expired(monkeypatch):
@@ -682,20 +681,87 @@ class TestDeferredRefresh:
         assert gate.refresh_pending is True
         assert gate.is_premium is False
 
-    def test_online_read_that_could_not_refresh_is_not_deferred(
-        self, temp_config_dir: Path, monkeypatch
+    @pytest.mark.parametrize("answer,kept", [
+        (OSError("offline"), True),
+        ((503, {"code": "InternalServerError"}), True),
+        ((200, {"valid": True, "token": "NOT.SIGNED"}), True),   # e.g. a wrong clock
+        ((200, {"valid": False, "reason": "revoked"}), False),
+    ])
+    def test_only_an_answer_from_the_server_costs_settings(
+        self, temp_config_dir: Path, monkeypatch, answer, kept
     ):
+        """Offline past the license's grace, every Ultra setting was reset for good."""
+        import copy
+        from types import SimpleNamespace
+
+        import requests
+
+        import wayfinder_main as wm
+        from wayfinder.config import DEFAULT_CONFIG
+
         lic = self._store_expired(monkeypatch)
-        monkeypatch.setattr(
-            lic,
-            "activate_online",
-            lambda key, machine_id, *, mode: (lic.LicenseInfo(is_valid=False, is_premium=False), None, False),
-        )
 
-        info = lic.load_stored_license()
+        def post(*_args, **_kwargs):
+            if isinstance(answer, Exception):
+                raise answer
+            return SimpleNamespace(status_code=answer[0], json=lambda: answer[1])
 
-        assert info.refresh_deferred is False
-        assert lic.FeatureGate().refresh_pending is False
+        monkeypatch.setattr(requests, "post", post)
+        gate = lic.FeatureGate()
+        assert gate.is_premium is False and gate.has_feature("gpu_acceleration") is False
+        assert gate.refresh_pending is kept
+
+        ultra = {"use_gpu": True, "output_tone": "dev", "strong_mode": True, "chunked_mode": "auto",
+                 "model_path": "/m/ggml-large-v3-turbo-q5_0.bin"}
+        config = {**copy.deepcopy(DEFAULT_CONFIG), **ultra}
+        queued = []
+        app = SimpleNamespace(
+            feature_gate=gate, config=config, log=lambda *_: None,
+            event_queue=SimpleNamespace(put=queued.append),
+            **{name: lambda: None for name in (
+                "_apply_ultra_defaults", "_rebuild_header", "_refresh_entitlement_ui",
+                "_render_license_tile", "_write_status_breadcrumb")})
+        monkeypatch.setattr(wm, "save_config", lambda _cfg: None)
+        monkeypatch.setattr(wm.threading, "Thread", lambda target, **_k: SimpleNamespace(start=target))
+        monkeypatch.setattr(lic, "_feature_gate", None)
+        wm.WayfinderApp._refresh_license_background(app)
+        queued[0][1]()
+
+        assert ({key: config[key] for key in ultra} == ultra) is kept
+        assert config["use_gpu"] is kept
+
+    def test_ultra_model_that_cannot_be_checked_falls_back_to_base_in_another_folder(
+        self, temp_config_dir: Path, tmp_path: Path, monkeypatch
+    ):
+        """Base was looked for only beside the Ultra model, so dictation stopped."""
+        import copy
+
+        from wayfinder import config as cfg
+        from wayfinder.core.transcriber import get_backend
+
+        lic = self._store_expired(monkeypatch)
+        monkeypatch.setattr(lic, "_feature_gate", lic.FeatureGate(refresh_online=False))
+        assert lic.get_feature_gate().refresh_pending is True
+
+        turbo = tmp_path / "ext" / "ggml-large-v3-turbo-q5_0.bin"
+        base = tmp_path / "models" / "ggml-base.en.bin"
+        for model in (turbo, base):
+            model.parent.mkdir()
+            model.touch()
+        monkeypatch.setattr(cfg, "_user_whisper_model_dirs", lambda: [base.parent])
+        config = {**copy.deepcopy(cfg.DEFAULT_CONFIG), "model_path": str(turbo),
+                  "whisper_server_mode": False}
+        before = copy.deepcopy(config)
+
+        assert str(get_backend(config).model_path) == str(base)
+        assert config == before
+
+    def test_an_unreadable_license_file_costs_no_settings(self, temp_config_dir: Path):
+        import wayfinder.license as lic
+
+        lic.get_license_path().write_text('{"license_key": "WV-')
+        gate = lic.FeatureGate()
+        assert gate.is_premium is False and gate.refresh_pending is True
 
     def test_replaced_device_clears_cached_token_and_keeps_the_message(
         self, temp_config_dir: Path, monkeypatch

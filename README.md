@@ -117,9 +117,10 @@ System → Updates. All builds are also on the
    whether Aura may type into every app (KDE: Remote Control); allow it.
 
 Works on Linux distributions from 2022 onward — Ubuntu 22.04+, Debian 12+,
-Fedora 35+, Bazzite, and the Steam Deck. Wayland and X11. Each release also
-carries a Flatpak bundle (`io.wayfindercollective.WayfinderAura.flatpak`). For
-the beta, pick the newest Pre-release on the
+Fedora 35+, Bazzite, and the Steam Deck. Wayland and X11. The processor needs
+AVX2: Intel Core since 2013 and AMD Ryzen have it, many Celeron and Pentium
+chips don't. Each release also carries a Flatpak bundle
+(`io.wayfindercollective.WayfinderAura.flatpak`). For the beta, pick the newest Pre-release on the
 [Releases page](https://github.com/wayfindercollective/wayfinder-aura/releases).
 
 ### Flatpak (GitHub release bundle)

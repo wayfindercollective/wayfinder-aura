@@ -566,7 +566,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     # License / Premium
     # "Buy Now" goes straight to the Ultra checkout; "More Info" goes to the landing page.
-    # Both live in config so they're a one-line change without a rebuild.
+    # Each of the four is changed here and nowhere else: load_config() never takes
+    # them from the saved file (STORE_KEYS). When the launch offer ends, set
+    # premium_price to the regular price and the "launch price" label goes too.
     "premium_url": "https://wayfindercollective.io/checkout/aura-ultra",  # Stable Buy Now / checkout alias
     "premium_info_url": "https://wayfindercollective.io/aura",  # More Info / landing page
     "premium_price": "$29.99",        # launch price
@@ -741,6 +743,34 @@ def _usable_model_candidates() -> list:
     return [str(p) for p in sorted(found, key=_rank)]
 
 
+def free_whisper_model_fallback(model_path: object) -> str:
+    """The installed Base model to use when the license does not allow `model_path`.
+
+    Looks beside that model, then in every other model folder. Without one it
+    names the default Base path, so Setup can diagnose/download it.
+    """
+    current = Path(os.path.expanduser(str(model_path or "")))
+    dirs: list[Path] = []
+    if str(current.parent) not in ("", "."):
+        dirs.append(current.parent)
+    dirs.extend(d for d in _user_whisper_model_dirs() if d not in dirs)
+    if IS_APPIMAGE and APPDIR:
+        dirs.append(Path(APPDIR) / "usr" / "share" / "whisper-models")
+    if IS_FLATPAK:
+        dirs.append(Path("/app/share/whisper-models"))
+
+    for directory in dirs:
+        for filename in ("ggml-base.en.bin", "ggml-base.bin"):
+            candidate = directory / filename
+            try:
+                if candidate.exists():
+                    return str(candidate)
+            except OSError:
+                continue
+    default = str(DEFAULT_CONFIG.get("model_path", "") or "")
+    return default or str(dirs[0] / "ggml-base.en.bin")
+
+
 def enforce_license_config(config: dict, gate) -> list[str]:
     """Repair persisted settings that the current license may not execute.
 
@@ -808,35 +838,7 @@ def enforce_license_config(config: dict, gate) -> list[str]:
     except Exception:
         model_allowed = False
     if not model_allowed:
-        current = Path(os.path.expanduser(str(config.get("model_path", "") or "")))
-        dirs: list[Path] = []
-        if str(current.parent) not in ("", "."):
-            dirs.append(current.parent)
-        dirs.extend(d for d in _user_whisper_model_dirs() if d not in dirs)
-        if IS_APPIMAGE and APPDIR:
-            dirs.append(Path(APPDIR) / "usr" / "share" / "whisper-models")
-        if IS_FLATPAK:
-            dirs.append(Path("/app/share/whisper-models"))
-
-        fallback = None
-        for directory in dirs:
-            for filename in ("ggml-base.en.bin", "ggml-base.bin"):
-                candidate = directory / filename
-                try:
-                    if candidate.exists():
-                        fallback = str(candidate)
-                        break
-                except OSError:
-                    continue
-            if fallback:
-                break
-        if fallback is None:
-            default = str(DEFAULT_CONFIG.get("model_path", "") or "")
-            fallback = default or str(
-                (current.parent if str(current.parent) not in ("", ".") else dirs[0])
-                / "ggml-base.en.bin"
-            )
-        _set("model_path", fallback)
+        _set("model_path", free_whisper_model_fallback(config.get("model_path")))
         _set("faster_whisper_model", "base")
 
     backend = str(config.get("transcription_backend", "whisper_cpp") or "whisper_cpp")
@@ -1139,6 +1141,10 @@ def _note_missing_model(key: str, saved: object, repaired: object, config: dict)
     )
 
 
+# Facts about the store, not choices the user made: never read from config.json.
+STORE_KEYS = ("premium_url", "premium_info_url", "premium_price", "premium_price_regular")
+
+
 def load_config() -> dict:
     """
     Load configuration from file, merging with defaults.
@@ -1194,17 +1200,11 @@ def load_config() -> dict:
             if config.get("prompt") == _old_prompt:
                 config["prompt"] = DEFAULT_CONFIG["prompt"]
 
-            # Migrate: stale premium/checkout URLs must always follow the current default.
-            # A config saved by an old build pins the dead wayfinder.dev URL, so "Buy Now"
-            # would open the wrong page after updating. Force any known-old value forward.
-            _stale_premium_urls = {
-                "https://wayfinder.dev/premium",
-                "https://wayfinder.dev/ultra",
-                "http://wayfinder.dev/premium",
-                "https://wayfindercollective.io/checkout/m97bzwd3j9d0628vakzf94mggd8824n9",
-            }
-            if config.get("premium_url") in _stale_premium_urls:
-                config["premium_url"] = DEFAULT_CONFIG["premium_url"]
+            # The first run saves every default, prices and store links included,
+            # so an installed copy kept showing the old price and could open a
+            # dead checkout after an update. These always come from the app.
+            for _key in STORE_KEYS:
+                config[_key] = DEFAULT_CONFIG[_key]
 
             # Migrate the old globally shipped chunk profile. There was no UI for
             # choosing these values, so 10s/1s in a saved config came from the old

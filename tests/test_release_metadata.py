@@ -563,13 +563,15 @@ def test_premium_storefront_defaults_are_consistent_across_release_surfaces():
     assert regular_price in readme
     assert "wayfinder.dev" not in readme
 
-    for key, fallback in (
+    # Changing one is one line in config.py, so the app keeps no second copy.
+    for key, value in (
         ("premium_url", checkout),
         ("premium_info_url", info_url),
         ("premium_price", launch_price),
         ("premium_price_regular", regular_price),
     ):
-        assert f'self.config.get("{key}", "{fallback}")' in main
+        assert f'self.config["{key}"]' in main
+        assert f'"{value}"' not in main
 
 
 def test_pyinstaller_spec_keeps_linux_tray_dbus_integrations_optional():
@@ -858,10 +860,10 @@ DEFAULT_CONFIG = {
     readme.write_text("Ultra is $29.99 at launch and $60 regularly.", encoding="utf-8")
     main.write_text(
         """
-self.config.get("premium_url", "https://wayfindercollective.io/checkout/product")
-self.config.get("premium_info_url", "https://wayfindercollective.io/aura")
-self.config.get("premium_price", "$29.99")
-self.config.get("premium_price_regular", "$60")
+self.config["premium_url"]
+self.config["premium_info_url"]
+self.config["premium_price"]
+self.config["premium_price_regular"]
 """,
         encoding="utf-8",
     )

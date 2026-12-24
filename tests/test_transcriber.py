@@ -4704,3 +4704,82 @@ class TestVocabularyPromptEcho:
                 (prompted, unprompted)
             verdicts.append(expected)
         assert 50 < sum(verdicts) < 450
+
+
+@pytest.mark.usefixtures("no_host_binaries")
+class TestChosenLanguageReachesWhisper:
+    """Multilingual (auto) was sent as English: German speech came back in English."""
+
+    CASES = pytest.mark.parametrize("language,model,heard", [
+        ("auto", "ggml-base.bin", "auto"),
+        ("de", "ggml-base.bin", "de"),
+        ("en", "ggml-base.bin", "en"),
+        ("auto", "ggml-base.en.bin", "en"),   # this model hears nothing else
+    ])
+
+    @CASES
+    def test_whisper_cli(self, tmp_path, language, model, heard):
+        from wayfinder.core.transcriber import WhisperCppBackend
+
+        cli, asked = tmp_path / "whisper-cli", tmp_path / "asked"
+        cli.write_text(f'#!/bin/sh\necho "$@" > "{asked}"\necho text\n')
+        cli.chmod(0o755)
+        for name in (model, "a.wav"):
+            (tmp_path / name).write_bytes(b"\x00")
+        WhisperCppBackend(whisper_binary=str(cli), model_path=str(tmp_path / model),
+                          language=language).transcribe(str(tmp_path / "a.wav"))
+        assert f"--language {heard}" in asked.read_text()
+
+    @CASES
+    def test_whisper_server(self, sample_audio_file, monkeypatch, language, model, heard):
+        """On every request too, so a change needs no restart of the server."""
+        import json as _json
+        from unittest.mock import MagicMock
+        from wayfinder.core import transcriber
+
+        backend = transcriber.WhisperServerBackend(language=language, model_path=f"/m/{model}")
+        cmd = backend._server_cmd_attempts(8178)[0]
+        assert cmd[cmd.index("-l") + 1] == heard
+
+        sent = []
+
+        def answer(request, timeout):
+            sent.append(request.data)
+            return MagicMock(read=lambda: _json.dumps({"text": "hello"}).encode())
+
+        monkeypatch.setattr(transcriber, "urlopen_loopback", answer)
+        monkeypatch.setattr(backend, "is_available", lambda: True)
+        monkeypatch.setattr(backend, "_start_server", lambda *a, **k: None)
+        monkeypatch.setattr(transcriber.WhisperServerBackend, "_server_disabled", False)
+        backend.transcribe(str(sample_audio_file))
+        assert f'name="language"\r\n\r\n{heard}\r\n'.encode() in sent[0]
+
+
+@pytest.mark.usefixtures("no_host_binaries")
+@pytest.mark.parametrize("seconds,flag", [(29, True), (31, False)])
+def test_whisper_cli_keeps_timestamps_past_one_30s_window(tmp_path, seconds, flag):
+    """Without them whisper.cpp skips speech between windows. They are never typed."""
+    import wave as _wave
+    from wayfinder.core.transcriber import WhisperCppBackend
+
+    cli, asked = tmp_path / "whisper-cli", tmp_path / "asked"
+    # What whisper-cli v1.9.1 prints with timestamps, blank line first.
+    cli.write_text(f'''#!/bin/sh
+echo "$@" > "{asked}"
+cat <<'EOF'
+
+[00:00:00.000 --> 00:00:29.980]   The garden was full of bro
+[00:00:29.980 --> 00:00:31.000]  ken branches. It is 10:30 [sic].
+EOF
+''')
+    cli.chmod(0o755)
+    model, wav = tmp_path / "ggml-base.bin", tmp_path / "a.wav"
+    model.write_bytes(b"\x00")
+    with _wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\x00\x00" * 16000 * seconds)
+    text = WhisperCppBackend(whisper_binary=str(cli), model_path=str(model)).transcribe(str(wav))
+    assert text == "The garden was full of broken branches. It is 10:30 [sic]."
+    assert ("--no-timestamps" in asked.read_text().split()) is flag

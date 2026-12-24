@@ -1,12 +1,37 @@
 """CPU, GPU and RAM names for the Settings hardware readouts.
 
 The Advanced and Basic Settings panes and the benchmark all show the same
-three lines, so they all read them from here.
+three lines, so they all read them from here. Also says when the processor is too
+old for the packaged speech engine.
 """
 
 from __future__ import annotations
 
 import sys
+from pathlib import Path
+
+# What the AppImage and the Flatpak build whisper.cpp with
+# (GGML_CPU_BASELINE_OPTS in scripts/build-appimage.sh and the Flatpak manifest).
+_ENGINE_CPU_FLAGS = {"avx2", "fma", "f16c", "bmi2"}
+
+
+def processor_problem(cpuinfo: str = "/proc/cpuinfo") -> str:
+    """Why this processor can't run the packaged speech engine, or "".
+
+    Without these instructions whisper.cpp dies on its first one and says
+    nothing, so the only error left to show was an empty one."""
+    try:
+        text = Path(cpuinfo).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        name, _, value = line.partition(":")
+        if name.strip() == "flags":
+            if _ENGINE_CPU_FLAGS <= set(value.split()):
+                return ""
+            return ("This computer's processor can't run Aura's speech engine, which needs "
+                    "AVX2. Building Aura from source may work.")
+    return ""
 
 
 def get_system_info() -> dict[str, str]:
