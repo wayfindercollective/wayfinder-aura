@@ -1482,6 +1482,55 @@ class TestFullDisk:
         assert app.banners == banners
 
 
+class TestWhereTheTextIs:
+    """"Your text is in History" was not true: History is the activity log and
+    holds the first few words. The full text is on the Dictate tab."""
+
+    @pytest.mark.parametrize("front, reset", [("another window", False), ("the game", True)])
+    def test_a_stopped_game_paste_points_to_the_dictate_tab(
+        self, app, monkeypatch, front, reset
+    ):
+        def paste_clipboard(guard):
+            generation = app.session_generation
+            app.session_generation += reset
+            try:
+                guard()
+            finally:
+                app.session_generation = generation
+
+        monkeypatch.setattr(wayfinder_main, "_game_chat_module", lambda: SimpleNamespace(
+            frontmost_app=lambda: (front, "", ""), paste_clipboard=paste_clipboard))
+        app._set_clipboard_from_worker = lambda _text: True
+        app._inject_into_game_chat = lambda text, gen: WApp._linux_paste_into_game(
+            app, text, "the game", gen)
+        for flag, value in (("_IS_LINUX", True), ("IS_MACOS", False), ("IS_WINDOWS", False)):
+            monkeypatch.setattr(wayfinder_main, flag, value)
+        text = "a long message for the raid " * 12
+        app.app_state = AppState.PROCESSING
+        app.on_transcription_done(text, app.session_generation)
+        app.pump_events()
+        assert len(app.banners) == 1
+        assert app.banners[0].startswith("Game paste stopped: ")
+        assert app.banners[0].endswith("Your text is on the Dictate tab (press Copy).")
+        assert app.last_transcription == text.strip()
+
+    def test_no_message_says_the_text_is_in_history(self):
+        import ast
+        from pathlib import Path
+
+        root = Path(wayfinder_main.__file__).resolve().parent
+        found = []
+        for path in [root / "wayfinder_main.py", *(root / "src/wayfinder").rglob("*.py")]:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            docs = {id(node.value) for node in ast.walk(tree)
+                    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)}
+            found += [f"{path.name}:{node.lineno}" for node in ast.walk(tree)
+                      if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                      and id(node) not in docs
+                      and ("in History" in node.value or "in Aura History" in node.value)]
+        assert found == []
+
+
 class TestChunkRetryAfterReset:
     def test_a_chunk_re_heard_after_a_reset_builds_no_backend(self, app, monkeypatch, tmp_path):
         # Sol mac r6: a prompted chunk came back short as the reset landed,

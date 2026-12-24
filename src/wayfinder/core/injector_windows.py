@@ -324,7 +324,7 @@ def _refuse_own_window(text: str) -> None:
     _refuse_if_cancelled()   # not a retired dictation's text (Sol mac r12)
     copied = _clipboard_set_windows(text)
     where = ("on the clipboard — click a text field in another app and press Ctrl+V"
-             if copied else "in Aura History")
+             if copied else "on the Dictate tab (press Copy)")
     raise InjectionError(
         "Wayfinder Aura was frontmost, so there was no external paste target. "
         f"Your text is {where}."

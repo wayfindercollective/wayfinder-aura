@@ -23675,7 +23675,7 @@ class WayfinderApp(ctk.CTk):
             except Exception:
                 pass
         paste_keys = "Ctrl+V" if IS_WINDOWS else "⌘V"
-        where = f"on the clipboard: press {paste_keys}." if copied else "in History."
+        where = f"on the clipboard: press {paste_keys}." if copied else "on the Dictate tab (press Copy)."
         self.on_error(f"The paste didn't finish. Your text is {where}", self.session_generation)
 
     # === RECORDING cap (optional; max_recording_duration seconds, 0 = off) ===
@@ -26371,7 +26371,7 @@ class WayfinderApp(ctk.CTk):
     def _windows_game_paste_only(self, text: str) -> bool:
         """Windows, a game in front: the normal paste, but never its SendInput
         typing fallback - in a game, typed letters are keybinds. A paste that
-        fails raises (-> INJECTION_ERROR); the text stays in History."""
+        fails raises (-> INJECTION_ERROR); the text stays on the Dictate tab."""
         from wayfinder.core.injector_windows import inject_text_paste_windows
 
         inject_text_paste_windows(text)
@@ -26381,7 +26381,7 @@ class WayfinderApp(ctk.CTk):
         """Linux, an unlisted Steam game or a not-recommended one in front: the
         clipboard + Ctrl+V the profiled games use, never keystroke typing - in a
         game, typed letters are keybinds. A paste that fails or is stopped
-        raises (-> INJECTION_ERROR); the text stays in History."""
+        raises (-> INJECTION_ERROR); the text stays on the Dictate tab."""
         _game_chat_module().ensure_game_focus(window_id)
         self._linux_paste_into_game(text, window_id, gen)
         return True
@@ -26399,10 +26399,10 @@ class WayfinderApp(ctk.CTk):
         def still_this_game() -> None:
             if gen is not None and gen != self.session_generation:
                 raise InjectionError("Game paste stopped: the dictation was reset. "
-                                     "Your text is in History.")
+                                     "Your text is on the Dictate tab (press Copy).")
             if game_chat.frontmost_app()[0] != window_id:
                 raise InjectionError("Game paste stopped: the game left the front. "
-                                     "Your text is in History.")
+                                     "Your text is on the Dictate tab (press Copy).")
 
         game_chat.paste_clipboard(guard=still_this_game)
 
@@ -26503,7 +26503,7 @@ class WayfinderApp(ctk.CTk):
         """Gamer mode: dictate into a supported game's chat. False = not a game.
 
         Runs on the injection worker. Raises (-> INJECTION_ERROR) if the game
-        left the foreground mid-send; the text stays in History.
+        left the foreground mid-send; the text stays on the Dictate tab.
         """
         game_chat = _game_chat_module()
         from wayfinder.core.injector import inject_text, press_enter
@@ -26591,11 +26591,12 @@ class WayfinderApp(ctk.CTk):
                     still_current=lambda: gen is None or gen == self.session_generation,
                 )
         except game_chat.GameChatAborted as exc:
-            raise InjectionError(f"Game chat stopped: {exc}. Your text is in History.") from exc
+            raise InjectionError(f"Game chat stopped: {exc}. Your text is on the "
+                                 "Dictate tab (press Copy).") from exc
         if result.waiting:
             self.log(f"🎮 Sent the first message ({profile.name} chat holds {profile.max_chars} "
                      "characters). The next part is in chat: press Enter to send it."
-                     + (f" {result.left_over} more part(s) are in History." if result.left_over else ""))
+                     + (" The full text is on the Dictate tab." if result.left_over else ""))
         return True
 
     def on_injection_done(self, gen=None):

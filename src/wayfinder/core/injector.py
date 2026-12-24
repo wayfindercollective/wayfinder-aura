@@ -905,7 +905,7 @@ def _inject_text_pyautogui(text: str, typing_speed: str = "instant", cancelled=N
     if focused and focused.partition(":")[0] == str(os.getpid()):
         copied = _leave_on_macos_clipboard(text, cancelled)
         where = ("on the clipboard — click a text field in another app and press ⌘V"
-                 if copied else "in Aura History")
+                 if copied else "on the Dictate tab (press Copy)")
         raise InjectionError(
             f"Wayfinder Aura was frontmost, so there was no external paste target. "
             f"Your text is {where}."
