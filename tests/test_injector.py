@@ -1320,6 +1320,12 @@ class TestLinuxTypingInPieces:
     keys; a reset while it typed let it type the rest. Long text now goes out
     in pieces, each its own run, each asked first."""
 
+    @pytest.fixture(autouse=True)
+    def _window_unknown(self, monkeypatch):
+        # These count the typing runs; TestTypingStopsWhenTheWindowChanges
+        # covers the window question asked between them.
+        monkeypatch.setattr("wayfinder.core.injector.get_active_window", lambda: None)
+
     def test_pieces_put_the_text_back_together(self):
         import wayfinder.core.injector as injector
         text = "one two three four five six seven eight nine ten " * 8 + "end\r\nnext"
@@ -1597,6 +1603,67 @@ def _independent_xdotool_seconds(argv) -> float:
                     and not (pos and rest[pos - 1] == "--delay")]
             total += sum(tok.count("+") + 1 for tok in keys) * (delay + 1) / 1000
     return total
+
+
+class TestTypingStopsWhenTheWindowChanges:
+    """The rest of a long text was typed into whatever window the user
+    switched to while it was still going out."""
+
+    STOPPED = ("Typing stopped because you switched windows. "
+               "The full text is on the Dictate tab.")
+
+    def _type(self, monkeypatch, tool, windows):
+        """Type a long text; *windows* are the answers to "which window?".
+        Returns the pieces typed, the error (or None) and the whole text."""
+        import wayfinder.core.injector as injector
+
+        text = "word " * 400
+        answers = iter(windows)
+        typed = []
+
+        def run(argv, **_k):
+            typed.append(argv[-1])
+            return MagicMock(returncode=0, stdout="", stderr="")
+
+        for name, value in {
+            "sys.platform": "linux",
+            "get_active_window": lambda: next(answers, windows[-1]),
+            "_require_modifier_release": lambda: None,
+            "_running_under_xwayland": lambda: False,
+            "check_ydotool_ready": lambda: (True, ""),
+            "_get_ydotool_binary": lambda: "ydotool",
+            "_get_ydotool_env": lambda: {},
+            "_wtype_first_injection": False,
+            "_WTYPE_UNSUPPORTED": False,
+            "_run_key_tool": run,
+            "inject_text_clipboard_paste": lambda *_a, **_k: pytest.fail("pasted it again"),
+        }.items():
+            monkeypatch.setattr(f"wayfinder.core.injector.{name}", value)
+        monkeypatch.setattr("wayfinder.utils.platform.get_text_injector", lambda: tool)
+        error = None
+        try:
+            injector.inject_text(text, game_mode=True, paste_fallback=True)
+        except injector.InjectionError as exc:
+            error = exc
+        return typed, error, text.strip()
+
+    @pytest.mark.parametrize("tool", ["xdotool", "wtype", "ydotool"])
+    def test_a_switch_after_the_second_piece_stops_the_third(self, monkeypatch, tool):
+        typed, error, _text = self._type(monkeypatch, tool, ["111", "111", "222"])
+        assert len(typed) == 2
+        assert str(error) == self.STOPPED and error.uncertain_delivery
+        # The user reads this sentence, not the generic "Couldn't type the text".
+        wayfinder_main = pytest.importorskip("wayfinder_main")
+        assert wayfinder_main.WayfinderApp._error_guidance(
+            None, f"Injection: {error}") == self.STOPPED
+
+    @pytest.mark.parametrize("windows", [["111"], [None], ["0"], [None, "222"],
+                                         ["111", None], ["111", "0", "111"]])
+    @pytest.mark.parametrize("tool", ["xdotool", "wtype", "ydotool"])
+    def test_the_same_or_an_unknown_window_gets_all_of_it(self, monkeypatch, tool, windows):
+        typed, error, text = self._type(monkeypatch, tool, windows)
+        assert error is None and len(typed) > 2
+        assert "".join(typed).replace(" ", "") == text.replace(" ", "")
 
 
 class TestXdotoolScheduledSecondsKeyCommands:
