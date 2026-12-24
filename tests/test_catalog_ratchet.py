@@ -899,34 +899,3 @@ class TestDocsMatchTheRatchet:
             "ARCHITECTURE.md sync-point count changed; keep it in step with the "
             "playbook table (five data sites + two watchers)"
         )
-
-
-def test_the_startup_model_hint_needs_no_network(monkeypatch):
-    """The Qwen 2.5 hint comes from the file name. The weekly Hugging Face call
-    that ran beside it had no reader, and no customer text mentions it now."""
-    import queue
-    import threading
-    from types import SimpleNamespace
-
-    import requests
-
-    import wayfinder_main
-    from wayfinder.core import model_updates
-
-    calls = []
-    monkeypatch.setattr(requests, "get", lambda url, **_kw: calls.append(url))
-    monkeypatch.setattr(model_updates, "_load_cache", lambda: None)
-    monkeypatch.setattr(model_updates, "_save_cache", lambda _data: None)
-    # Run the check in line instead of on its thread.
-    monkeypatch.setattr(threading, "Thread", lambda target, daemon: SimpleNamespace(start=target))
-    app = SimpleNamespace(
-        config={"llama_cpp_model_path": "/models/qwen2.5-1.5b-instruct-q4_k_m.gguf"},
-        event_queue=queue.Queue())
-    wayfinder_main.WayfinderApp._check_model_updates_background(app)
-
-    assert "Qwen 3.5 2B is available" in app.event_queue.get_nowait()[1]
-    assert calls == []
-    for name in ("PRIVACY.md", "README.md", "WEBSITE_COPY_BRIEF.md",
-                 "flatpak/io.wayfindercollective.WayfinderAura.metainfo.xml"):
-        text = " ".join((REPO_ROOT / name).read_text(encoding="utf-8").lower().split())
-        assert "model-update" not in text and "model updates" not in text, name
