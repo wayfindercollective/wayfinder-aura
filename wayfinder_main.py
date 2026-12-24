@@ -2742,6 +2742,7 @@ def _macos_default_input_index() -> int | None:
 
 # Single source of truth for EventType — shared with hotkey listeners
 from wayfinder.hotkeys.types import EventType
+from wayfinder.hotkeys import readiness
 from wayfinder.hotkeys.detect_gate import detect_availability, evdev_capture_usable
 from wayfinder.ui.tab_gates import feature_for_tab, locked_tabs
 from wayfinder.ui.clipboard import attach_secret_paste
@@ -5581,6 +5582,7 @@ class WayfinderApp(ctk.CTk):
             self.log(f"⚠ Game Mode detection failed ({e}) — assuming Desktop")
         # Active only when we're IN Game Mode AND the user enabled Game Mode dictation.
         self._game_mode = self._game_mode_session and self.config.get("game_mode_dictation", False)
+        self._refresh_shortcut_notice()  # before the overlay asks for a cancel key
         if self._game_mode:
             try:
                 from wayfinder.feedback import audio as _audio
@@ -8630,6 +8632,13 @@ class WayfinderApp(ctk.CTk):
             command=self._hide_error_banner,
         ).pack(side="right", padx=(SPACING["sm"], 0))
 
+        # (A2) Linux: the shortcut cannot work yet, with the step that fixes it
+        # (see _refresh_shortcut_notice). Filled when shown: the text and the
+        # command depend on the desktop.
+        self.shortcut_notice_banner = ctk.CTkFrame(
+            scroll, fg_color=COLORS["warning_bg"], corner_radius=RADIUS["sm"],
+        )
+
         # (B) macOS Accessibility + Input Monitoring guidance.
         self.macos_permission_banner = ctk.CTkFrame(
             scroll, fg_color=COLORS["warning_bg"], corner_radius=RADIUS["sm"],
@@ -8961,6 +8970,8 @@ class WayfinderApp(ctk.CTk):
                 self._hide_dictate_tips()
             except Exception:
                 pass
+
+        self._refresh_shortcut_notice()
 
         # (D) Surface the "download a model" cue at startup once the tab exists.
         try:
@@ -16680,6 +16691,7 @@ class WayfinderApp(ctk.CTk):
                 ):
                     self.log("🔄 Global hotkey listener stopped - restarting...")
                     self._start_pynput_listener()
+                self._refresh_shortcut_notice()
             except Exception as e:
                 self.log(f"⚠️ Hotkey supervisor error: {e}")
             # Re-check every 10 seconds (Rule #1: >=100ms, no busy polling)
@@ -17868,6 +17880,117 @@ class WayfinderApp(ctk.CTk):
                 banner.pack_forget()
             except Exception:
                 pass
+
+    # === Linux: "your shortcut can't work yet" (Dictate banner + tour) ===
+    def _find_shortcut_problem(self) -> str | None:
+        """Why the record shortcut cannot reach Aura (a readiness reason), or None.
+
+        None too while the desktop has not answered the shortcut request yet."""
+        if not _IS_LINUX or getattr(self, "_game_mode", False):
+            return None
+        backend = getattr(self, "_hotkey_backend", None)
+        if backend == "unavailable":
+            return readiness.DESKTOP_SHORTCUT
+        if backend == "portal":
+            triggers = getattr(self, "_portal_triggers", None)
+            if triggers is None or triggers.get("record-toggle"):
+                return None
+            return readiness.REFUSED if getattr(self, "_portal_refused", False) else readiness.NO_KEY
+        if backend != "evdev" or self._compositor_owns_hotkeys():
+            return None
+        if not HAS_EVDEV:
+            return readiness.EVDEV_MISSING
+        if readiness.keyboard_access_blocked():
+            import getpass
+            return readiness.input_access_problem(getpass.getuser())
+        return None
+
+    def _shortcut_notice(self):
+        """The ShortcutNotice to show, or None. Nothing once a shortcut has
+        reached Aura another way (a desktop shortcut that runs --toggle)."""
+        if self.config.get("external_shortcut_heard", False):
+            return None
+        return readiness.shortcut_notice(getattr(self, "_shortcut_problem", None))
+
+    def _refresh_shortcut_notice(self) -> None:
+        """Tk thread: look again, and update the banner, the tour and the cancel hint."""
+        try:
+            problem = self._find_shortcut_problem()
+        except Exception as e:
+            self.log(f"⚠ Shortcut check: {e}")
+            return
+        changed = problem != getattr(self, "_shortcut_problem", None)
+        self._shortcut_problem = problem
+        self._update_shortcut_banner()
+        if not changed:
+            return
+        controller = getattr(self, "overlay_controller", None)
+        if controller is not None:
+            try:
+                controller.set_cancel_hint(self._cancel_hotkey_display() or "")
+            except Exception:
+                pass
+        pane = getattr(self, "_welcome_pane", None)
+        if pane is not None:
+            pane.refresh_shortcut_notice()
+
+    def _update_shortcut_banner(self) -> None:
+        banner = getattr(self, "shortcut_notice_banner", None)
+        if banner is None:
+            return
+        notice = self._shortcut_notice()
+        if (notice is not None
+                and self.config.get("shortcut_notice_dismissed") == self._shortcut_problem):
+            notice = None
+        if notice == getattr(self, "_shortcut_banner_shown", None):
+            return
+        self._shortcut_banner_shown = notice
+        for child in banner.winfo_children():
+            child.destroy()
+        if notice is None:
+            banner.pack_forget()
+            return
+        from wayfinder.ui.command_row import build_command_row
+
+        top = ctk.CTkFrame(banner, fg_color="transparent")
+        top.pack(fill="x", padx=SPACING["md"], pady=SPACING["sm"])
+        ctk.CTkButton(
+            top, text="Dismiss",
+            font=(self.font_body[0], self.font_sizes["small"]),
+            height=28, width=80, corner_radius=RADIUS["xs"],
+            fg_color=COLORS["bg_hover"], hover_color=COLORS["bg_elevated"],
+            text_color=COLORS["text_secondary"],
+            command=self._dismiss_shortcut_notice,
+        ).pack(side="right", padx=(SPACING["sm"], 0))
+        ctk.CTkLabel(
+            top, text=f"{notice.text} Until then, use the microphone button.",
+            font=(self.font_body[0], self.font_sizes["small"]),
+            text_color=COLORS["accent_yellow"], wraplength=340,
+            justify="left", anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        if notice.command:
+            build_command_row(banner, notice.command).pack(
+                fill="x", padx=SPACING["md"], pady=(0, SPACING["sm"]))
+        banner.pack(fill="x", pady=(0, SPACING["md"]),
+                    before=getattr(self, "_dictate_banner_anchor", None))
+
+    def _dismiss_shortcut_notice(self) -> None:
+        """Dismiss hides this reason for good; another reason shows again."""
+        self.config["shortcut_notice_dismissed"] = self._shortcut_problem
+        save_config(self.config)
+        self._update_shortcut_banner()
+
+    def _external_shortcut_heard(self) -> None:
+        """A press arrived although Aura's own shortcut cannot: the user set up a
+        desktop shortcut (or bound the key where the desktop does not name it)."""
+        if self.config.get("external_shortcut_heard", False):
+            return
+        self.config["external_shortcut_heard"] = True
+        save_config(self.config)
+        self._update_shortcut_banner()
+        pane = getattr(self, "_welcome_pane", None)
+        if pane is not None:
+            pane.refresh_shortcut_notice()
 
     def _surface_model_path_notices(self) -> None:
         """Log load_config()'s model-path notices; show problems on the Dictate tab.
@@ -20018,8 +20141,8 @@ class WayfinderApp(ctk.CTk):
         no backend, or KDE owns the record key and evdev was skipped.
         """
         backend = getattr(self, "_hotkey_backend", None)
-        if backend == "unavailable":
-            return None  # no listener at all
+        if backend == "unavailable" or getattr(self, "_shortcut_problem", None):
+            return None  # no listener at all, or one that hears no keyboard
         if backend == "evdev":
             # KDE owns the record key (evdev skipped) or evdev is missing:
             # nothing outside this window hears Esc, so promise nothing.
@@ -20219,10 +20342,11 @@ class WayfinderApp(ctk.CTk):
         requests all tell the truth); one that doesn't parse is still shown
         verbatim in the desktop-binding caption.
         """
-        if not isinstance(triggers, dict) or not triggers:
+        if not isinstance(triggers, dict):
             return
         from wayfinder.hotkeys.dbus import parse_trigger_description
         self._portal_triggers = dict(triggers)
+        self._portal_refused = False
         controller = getattr(self, "overlay_controller", None)
         if controller is not None:
             try:
@@ -20271,6 +20395,12 @@ class WayfinderApp(ctk.CTk):
             if any(target == "record" for target, _code, _mods, _desc in changed):
                 self._refresh_record_hotkey_surfaces()
         self._update_portal_binding_captions()
+
+    def _on_portal_notice(self, kind) -> None:
+        """The desktop did not accept the shortcut request (cancelled or failed)."""
+        if kind == "refused":
+            self._portal_triggers = {}
+            self._portal_refused = True
 
     def _update_portal_binding_captions(self) -> None:
         """Show the compositor's live binding and lock inert local controls."""
@@ -24820,6 +24950,8 @@ class WayfinderApp(ctk.CTk):
                 if started_by_hold and self.app_state == AppState.RECORDING:
                     self.stop_recording_and_process()
                 return
+            if data != "tray" and getattr(self, "_shortcut_problem", None):
+                self._external_shortcut_heard()
             was_recording = self.app_state == AppState.RECORDING
             self.on_hotkey()
             if data == "hold_start":
@@ -24832,6 +24964,10 @@ class WayfinderApp(ctk.CTk):
             self._apply_captured_hotkey(data)
         elif event_type == EventType.PORTAL_TRIGGERS:
             self._on_portal_triggers(data)
+            self._refresh_shortcut_notice()
+        elif event_type == EventType.PORTAL_NOTICE:
+            self._on_portal_notice(data)
+            self._refresh_shortcut_notice()
         elif event_type == EventType.SHOW_WINDOW:
             self.show_from_tray()
         elif event_type == EventType.HIDE_WINDOW:

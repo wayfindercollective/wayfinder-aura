@@ -363,6 +363,20 @@ def _run(bus, specs=None, logs=None):
     return result, events
 
 
+def _presses(events):
+    """The events without the portal's own reports about the binding."""
+    return [e for e in events if e[0] not in (EventType.PORTAL_TRIGGERS, EventType.PORTAL_NOTICE)]
+
+
+def test_a_shortcut_bound_without_a_key_is_reported(monkeypatch):
+    """An answer that names no key used to be dropped, so the app went on
+    showing the key it had asked for."""
+    logs = []
+    _result, events = _run(_install_fake_gi(monkeypatch, _FakeBus()), logs=logs)
+    assert (EventType.PORTAL_TRIGGERS, {}) in events
+    assert any("record-toggle (trigger: none" in msg for msg in logs)
+
+
 # ── availability ─────────────────────────────────────────────────────────────
 
 def test_listener_fails_cleanly_without_pygobject(monkeypatch):
@@ -463,7 +477,8 @@ def test_cancelled_bind_keeps_listening(monkeypatch):
     result, events = _run(_install_fake_gi(monkeypatch, bus), logs=logs)
     assert result is True
     assert any("bind cancelled" in msg for msg in logs)
-    assert events == [(EventType.HOTKEY_PRESSED, None)]
+    assert (EventType.PORTAL_NOTICE, "refused") in events
+    assert _presses(events) == [(EventType.HOTKEY_PRESSED, None)]
 
 
 def test_unanswered_bind_keeps_listening(monkeypatch):
@@ -475,7 +490,7 @@ def test_unanswered_bind_keeps_listening(monkeypatch):
     result, events = _run(_install_fake_gi(monkeypatch, bus), logs=logs)
     assert result is True
     assert any("no Response — listening anyway" in msg for msg in logs)
-    assert events == [(EventType.STYLE_TOGGLE, None)]
+    assert _presses(events) == [(EventType.STYLE_TOGGLE, None)]
 
 
 def test_bind_code_zero_alone_is_not_registration(monkeypatch):
@@ -532,7 +547,7 @@ def test_record_activation_emits_hotkey_pressed(monkeypatch):
     )
     result, events = _run(bus)
     assert result is True
-    assert events == [(EventType.HOTKEY_PRESSED, None)]
+    assert _presses(events) == [(EventType.HOTKEY_PRESSED, None)]
 
 
 def test_style_activation_emits_style_toggle(monkeypatch):
@@ -540,7 +555,7 @@ def test_style_activation_emits_style_toggle(monkeypatch):
         monkeypatch, _FakeBus(activations=[(SESSION_HANDLE, "style-toggle")])
     )
     _result, events = _run(bus)
-    assert events == [(EventType.STYLE_TOGGLE, None)]
+    assert _presses(events) == [(EventType.STYLE_TOGGLE, None)]
 
 
 def test_foreign_session_activation_is_ignored(monkeypatch):
@@ -552,7 +567,7 @@ def test_foreign_session_activation_is_ignored(monkeypatch):
         ]),
     )
     _result, events = _run(bus)
-    assert events == []
+    assert _presses(events) == []
 
 
 def test_unknown_shortcut_id_is_ignored(monkeypatch):
@@ -560,7 +575,7 @@ def test_unknown_shortcut_id_is_ignored(monkeypatch):
         monkeypatch, _FakeBus(activations=[(SESSION_HANDLE, "self-destruct")])
     )
     _result, events = _run(bus)
-    assert events == []
+    assert _presses(events) == []
 
 
 # ── session death: dead sessions must not be listened to forever ─────────────
@@ -574,7 +589,7 @@ def test_session_closed_returns_false_for_restart(monkeypatch):
     bus = _FakeBus(activations=[(SESSION_HANDLE, "record-toggle")], close_session=True)
     result, events = _run(_install_fake_gi(monkeypatch, bus), logs=logs)
     assert result is False
-    assert events == [(EventType.HOTKEY_PRESSED, None)]  # pre-close events kept
+    assert _presses(events) == [(EventType.HOTKEY_PRESSED, None)]  # pre-close events kept
     assert any("session closed" in msg for msg in logs)
 
 
@@ -837,7 +852,7 @@ def test_builds_variants_the_real_glib_accepts(monkeypatch):
     )
     result, events = _run(bus)
     assert result is True, "listener failed with real GLib variants"
-    assert events == [(EventType.HOTKEY_PRESSED, None)]
+    assert _presses(events) == [(EventType.HOTKEY_PRESSED, None)]
 
 
 # ── desktops whose portal has no GlobalShortcuts ─────────────────────────────

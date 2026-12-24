@@ -20,6 +20,7 @@ class EventType(Enum):
     QUIT_APP = auto()      # Tray "Quit" — clean full shutdown
     HOTKEY_CAPTURED = auto()  # Settings "Detect" — next pressed key reported to the UI
     PORTAL_TRIGGERS = auto()  # portal reported the triggers the COMPOSITOR actually bound
+    PORTAL_NOTICE = auto()  # portal said no: "refused" (the shortcut request was not accepted)
     TRANSCRIPTION_DONE = auto()
     TRANSCRIPTION_ERROR = auto()
     INJECTION_DONE = auto()

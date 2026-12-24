@@ -56,8 +56,9 @@ Bazzite/Silverblue, zypper on openSUSE), builds whisper.cpp, then the tour.
 | Typing session failed to start, or a restarting portal dropped it | tried again after 5, 30 and 120 s; then the Dictate-tab banner | Turn the switch off and on |
 | Typing session ended by the desktop (or revoked by the user) | Dictate-tab banner | Turn the switch off and on |
 | Portal stops taking keys mid-session | log line, then the normal tools (ydotool/wtype/xdotool) type | Turn the switch off and on |
-| No global-shortcut portal (Wayland) | activity log names the `--toggle` command | bind a desktop shortcut to it |
-| No `input` group (AppImage/source, Wayland) | activity log | `usermod -aG input $USER` as root, log out and in |
+| No global-shortcut portal (Wayland) | tour and Dictate-tab banner show the `--toggle` command to copy | bind a desktop shortcut to it; the first press ends the notice |
+| Shortcut dialog cancelled, or no key given | tour and Dictate-tab banner | reopen Aura and allow it, or choose a key in the desktop's shortcut settings |
+| No `input` group (AppImage/source, Wayland) | tour and Dictate-tab banner show the command to copy (`hotkeys/readiness.py`; Bazzite and Silverblue get their own) | run it, then log out and in |
 | GameMode game running (AppImage/source) | single-key shortcuts pause, first ignored press logged; Ctrl/Alt shortcuts keep working with Gamer mode on | use a Ctrl/Alt shortcut (the default) or the tray |
 
 ## Distros

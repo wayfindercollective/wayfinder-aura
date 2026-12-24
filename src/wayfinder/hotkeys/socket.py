@@ -100,6 +100,10 @@ def socket_listener(
                 elif data_str == "toggle":
                     log("🎯 Toggle received via socket")
                     event_queue.put((EventType.HOTKEY_PRESSED, None))
+                elif data_str == "tray-toggle":
+                    # The tray menu, told apart from a desktop shortcut's "toggle".
+                    log("🎯 Toggle received from the tray")
+                    event_queue.put((EventType.HOTKEY_PRESSED, "tray"))
                 elif data_str == "style":
                     # Cycle to next style
                     log("✎ Style toggle received via socket")

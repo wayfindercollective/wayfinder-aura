@@ -282,6 +282,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # listeners also take a bare Escape while recording, never swallowing it.
     "cancel_hotkey_key": 1,  # Escape
     "cancel_hotkey_modifiers": ["shift"],
+    # Linux: a press reached Aura although its own shortcut cannot (a desktop
+    # shortcut that runs --toggle), so "your shortcut can't work yet" is over;
+    # and the reason whose Dictate banner the user dismissed.
+    "external_shortcut_heard": False,
+    "shortcut_notice_dismissed": None,
     "macos_hotkey_defaults_v2": sys.platform == "darwin",
     "macos_hotkey_defaults_v3": sys.platform == "darwin",
     "macos_overlay_anchor_defaults_v1": sys.platform == "darwin",

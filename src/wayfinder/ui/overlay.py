@@ -3315,7 +3315,7 @@ def run_overlay():
                 # Every action routes over the Unix socket — the same channel the F3/R4
                 # shortcut uses — so it dispatches reliably (unlike pystray's dead clicks).
                 _tray_menu = QMenu()
-                _tray_menu.addAction("Toggle Recording").triggered.connect(lambda: _tray_send("toggle"))
+                _tray_menu.addAction("Toggle Recording").triggered.connect(lambda: _tray_send("tray-toggle"))
                 _tray_menu.addAction("Reset (unstick overlay)").triggered.connect(lambda: _tray_send("reset"))
                 _tray_menu.addSeparator()
                 _tray_menu.addAction("Open Settings").triggered.connect(lambda: _tray_send("show"))

@@ -103,9 +103,9 @@ class TestListenerWiring:
 
     def test_registered_log_reports_the_actual_trigger(self, dbus_src):
         # Logging the REQUESTED trigger as though it were the binding was
-        # half of the lie.
+        # half of the lie; with no key reported, say so.
         body = dbus_src.split("Shortcut registered", 1)[1][:200]
-        assert "actual or spec.trigger" in body
+        assert "actual or 'none" in body and "spec.trigger" not in body
 
     def test_shortcuts_changed_is_subscribed_and_session_filtered(self, dbus_src):
         assert '"ShortcutsChanged"' in dbus_src
