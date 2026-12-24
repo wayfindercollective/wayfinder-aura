@@ -1330,6 +1330,25 @@ class TestKeepWhatWasHeard:
         app.pump_events()
         assert app.banners == ["This dictation couldn't be transcribed. Please try again."]
 
+    def test_every_chunk_failed_names_the_reason(self, app, monkeypatch, tmp_path):
+        """The general sentence hid "processor too old" and "engine missing"."""
+        def fail(*_a, **_k):
+            raise RuntimeError("whisper.cpp failed: ")
+
+        monkeypatch.setattr(wayfinder_main, "transcribe_with_config", fail)
+        monkeypatch.setattr(wayfinder_main, "IS_APPIMAGE", True)
+        monkeypatch.setattr(wayfinder_main, "processor_problem", lambda: "This processor is too old.")
+        monkeypatch.setattr(app, "_error_guidance",
+                            lambda m: wayfinder_main.WayfinderApp._error_guidance(app, m),
+                            raising=False)
+        app.app_state = AppState.PROCESSING
+        store = []
+        app._transcribe_chunk(str(tmp_path / "chunk.wav"), 0, app.session_generation, store)
+        app._finalize_chunked_transcription(1, app.session_generation, store,
+                                            FakeChunkedRecorder())
+        app.pump_events()
+        assert app.banners == ["This processor is too old."]
+
 
 class TestLostMicrophone:
     """The counter ran on the clock, so an unplugged microphone went unnoticed

@@ -25841,6 +25841,7 @@ class WayfinderApp(ctk.CTk):
                 self.event_queue.put((EventType.CHUNK_TRANSCRIBED, (chunk_index, text, False)))
         except Exception as e:
             self.log(f"⚠ Chunk {chunk_index + 1} error: {e}")
+            self._chunk_error = (gen, str(e))
             # Mark chunk as failed so this session's finalizer doesn't wait forever. Writes go to
             # the per-session store, so this can't poison a newer session's chunk count.
             with self.chunk_transcription_lock:
@@ -26238,7 +26239,10 @@ class WayfinderApp(ctk.CTk):
                     )
                 self.event_queue.put((EventType.CHUNKED_TRANSCRIPTION_DONE, (combined_text, gen)))
             elif missing > 0:
+                # The engine's own reason, as a one-piece dictation gives it.
+                failed_gen, reason = getattr(self, "_chunk_error", (None, ""))
                 self.event_queue.put((EventType.TRANSCRIPTION_ERROR, (
+                    reason if reason and failed_gen == gen else
                     "This dictation couldn't be transcribed. Please try again.", gen)))
             else:
                 self.event_queue.put((EventType.TRANSCRIPTION_ERROR, ("No speech detected", gen)))
