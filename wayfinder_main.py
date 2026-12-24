@@ -18594,6 +18594,13 @@ class WayfinderApp(ctk.CTk):
         self.log_textbox.delete("1.0", "end")
         self.log_textbox.configure(state="disabled")
         self._update_log_placeholder()
+        # The file holds the same words. Emptied in place, it keeps its 0600.
+        path = getattr(self, "_activity_log_path", None)
+        if path is not None:
+            try:
+                os.truncate(path, 0)
+            except OSError:
+                pass
 
     def _update_log_placeholder(self) -> None:
         """Show the Activity Log empty-state placeholder iff the textbox is empty/whitespace.

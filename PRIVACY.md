@@ -149,7 +149,8 @@ For troubleshooting, the app keeps a local activity log at
 - It is written with permissions `0600` (owner-only) and is **size-capped**
   (truncated once it grows past ~5 MB) so it can't grow without bound.
 
-You can delete it at any time; the app recreates it as needed.
+**Clear** in History empties it. You can also delete it at any time; the app
+recreates it as needed.
 
 The Mac app and the installed Windows app also keep a second log of technical
 messages, `app.log`, in `~/Library/Logs/Wayfinder Aura/` on a Mac and

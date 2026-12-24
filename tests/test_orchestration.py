@@ -3078,3 +3078,24 @@ class TestCleanupAfterAReset:
         else:
             assert len(seen.restarts) == 1 and len(seen.cli) == 1
             assert events == [wayfinder_main.EventType.CHUNKED_TRANSCRIPTION_DONE]
+
+
+def test_clear_in_history_also_empties_the_activity_log_file(tmp_path):
+    path = tmp_path / "activity.log"
+    path.write_text("")
+    path.chmod(0o600)
+    mode = path.stat().st_mode
+    app = SimpleNamespace(
+        _activity_log_path=path, event_queue=queue.Queue(),
+        log_textbox=SimpleNamespace(configure=lambda **_kw: None, delete=lambda *_a: None),
+        _update_log_placeholder=lambda: None)
+    app._append_activity_log = lambda line: WApp._append_activity_log(app, line)
+
+    WApp.log(app, "my private words")
+    assert "my private words" in path.read_text(encoding="utf-8")
+    WApp.clear_log(app)
+    assert path.read_text(encoding="utf-8") == ""
+
+    WApp.log(app, "after clearing")
+    assert path.read_text(encoding="utf-8").splitlines()[0].endswith("] after clearing")
+    assert path.stat().st_mode == mode
