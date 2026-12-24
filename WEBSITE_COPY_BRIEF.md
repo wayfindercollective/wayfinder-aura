@@ -38,7 +38,7 @@ _Source of truth for public product copy. Keep in sync with `README.md` Free vs 
 
 Public product name for the paid tier: **Ultra** only.
 
-| | Free | Ultra ($60 one-time — **$29.99 launch**) |
+| | Free | Ultra (one-time: **$29.99 until 30 June 2027**, then $60) |
 |---|---|---|
 | Base/Base.en transcription on CPU | ✅ | ✅ |
 | GPU acceleration | — | ✅ |
@@ -54,7 +54,7 @@ Public product name for the paid tier: **Ultra** only.
 | Custom vocabulary | — | ✅ |
 | Accuracy controls & audio preprocessing | ✅ | ✅ |
 
-Ultra is one-time — no subscription. Activate a key in-app; works offline after activation.
+Ultra is one-time — no subscription: **$29.99 until 30 June 2027, then $60 from 1 July 2027**. Activate a key in-app; works offline after activation.
 
 ## Defaults to advertise
 
@@ -73,7 +73,7 @@ Must prove the product in ~5 seconds:
 
 1. Hero still or GIF: record → process → text at cursor  
 2. Privacy claim with honest caveats (local default; optional cloud; model-update check; license activation)  
-3. Price: one-time Ultra, launch vs regular if claimed  
+3. Price: one-time Ultra, $29.99 until 30 June 2027, then $60 from 1 July 2027  
 4. Install path (Flatpak when ready)  
 5. Screenshots from `screenshots/` (recording + overlay preferred)
 

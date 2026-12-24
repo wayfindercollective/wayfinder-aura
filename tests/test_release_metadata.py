@@ -572,6 +572,21 @@ def test_premium_storefront_defaults_are_consistent_across_release_surfaces():
         assert f'self.config.get("{key}", "{fallback}")' in main
 
 
+def test_price_dates_are_the_same_in_every_customer_text():
+    """The website's price story, word for word, in the texts that ship."""
+    from wayfinder.config import DEFAULT_CONFIG
+
+    story = (
+        f"{DEFAULT_CONFIG['premium_price']} until 30 June 2027, "
+        f"then {DEFAULT_CONFIG['premium_price_regular']} from 1 July 2027"
+    )
+    for path in (FLATPAK_METAINFO, REPO / "README.md", REPO / "WEBSITE_COPY_BRIEF.md"):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert story in text, path.name
+        assert "31 December 2026" not in text, path.name
+        assert "1 January 2027" not in text, path.name
+
+
 def test_pyinstaller_spec_keeps_linux_tray_dbus_integrations_optional():
     spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")
 

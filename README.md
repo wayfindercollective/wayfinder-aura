@@ -70,7 +70,7 @@ does not regress the Linux app.
 The free tier is a focused, usable local dictation experience — not a timed or
 watermarked demo. Ultra adds speed, model choice, long-form tools, and styles.
 
-| | Free | Ultra ($60 one-time — **$29.99 launch price**) |
+| | Free | Ultra (one-time: **$29.99 until 30 June 2027**, then $60) |
 |---|---|---|
 | Base/Base.en transcription on CPU | ✅ | ✅ |
 | GPU acceleration (Vulkan) | — | ✅ |
@@ -86,8 +86,8 @@ watermarked demo. Ultra adds speed, model choice, long-form tools, and styles.
 | Custom vocabulary | — | ✅ |
 | Audio preprocessing | ✅ | ✅ |
 
-Ultra is a one-time purchase — no subscription, ever. It's $60, and **$29.99
-during launch**. Hit **Get Ultra** in the app, enter your license key, done.
+Ultra is a one-time purchase — no subscription, ever. It costs **$29.99 until
+30 June 2027, then $60 from 1 July 2027**. Hit **Get Ultra** in the app, enter your license key, done.
 Keys activate online once and keep working offline.
 
 ## Install
