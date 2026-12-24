@@ -153,9 +153,9 @@ class LicenseInfo:
     features: Optional[list] = None
     # Raw bearer token for CDN downloads (never log this).
     token: Optional[str] = None
-    # The token needed an online refresh that this read skipped (macOS offline-first
-    # startup). Grants nothing; callers defer destructive settings repairs until the
-    # online refresh has run.
+    # The license could not be decided: the token needed an online refresh that this
+    # read skipped (macOS offline-first startup) or that failed. Grants nothing;
+    # callers leave the saved settings alone until there is an answer.
     refresh_deferred: bool = False
     error_code: Optional[str] = None
     replaced_device: bool = False
@@ -439,6 +439,7 @@ def activate_online(key: str, machine_id: str, *, mode: str):
                     is_valid=False,
                     is_premium=False,
                     error_message="License server returned no signed token",
+                    refresh_deferred=True,
                 ),
                 None,
                 True,
@@ -450,6 +451,7 @@ def activate_online(key: str, machine_id: str, *, mode: str):
                     is_valid=False,
                     is_premium=False,
                     error_message="License token failed verification",
+                    refresh_deferred=True,
                 ),
                 None,
                 True,
@@ -466,6 +468,7 @@ def activate_online(key: str, machine_id: str, *, mode: str):
                     is_valid=False,
                     is_premium=False,
                     error_message="License token missing v2 feature entitlements",
+                    refresh_deferred=True,
                 ),
                 None,
                 True,
@@ -509,7 +512,8 @@ def load_stored_license(*, refresh_online: bool = True) -> LicenseInfo:
     try:
         data = json.loads(license_path.read_text())
     except Exception as e:
-        return LicenseInfo(is_valid=False, is_premium=False, error_message=f"Error loading license: {e}")
+        return LicenseInfo(is_valid=False, is_premium=False, refresh_deferred=True,
+                           error_message=f"Error loading license: {e}")
 
     key = data.get("license_key", "")
     machine_id = data.get("machine_id") or get_machine_id()
@@ -551,7 +555,8 @@ def load_stored_license(*, refresh_online: bool = True) -> LicenseInfo:
                     pass
             return info  # server says invalid (revoked/refunded/limit) — premium off
         # unreachable: fall back to the cached token below
-    refresh_deferred = bool(needs_refresh and key and not refresh_online)
+    # Only reached without an answer from the server.
+    refresh_deferred = bool(needs_refresh and key)
 
     if payload is not None:
         try:
@@ -736,9 +741,9 @@ class FeatureGate:
 
     @property
     def refresh_pending(self) -> bool:
-        """True when an offline-only read skipped a needed online refresh.
+        """True when a needed online refresh was skipped or got no answer.
 
-        Premium stays off; only destructive settings repairs wait for the refresh.
+        Premium stays off; only destructive settings repairs wait for the answer.
         """
         return bool(self._license_info and self._license_info.refresh_deferred)
 

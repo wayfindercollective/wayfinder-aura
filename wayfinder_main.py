@@ -5461,8 +5461,9 @@ class WayfinderApp(ctk.CTk):
         # repair before GPU environment setup; this second pass is defense in depth
         # for alternate entry points and license changes between those phases.
         from wayfinder.config import enforce_license_config
-        # macOS: an offline-first read that skipped a needed refresh repairs
-        # nothing yet; _refresh_license_background re-runs this after first paint.
+        # A license that could not be checked repairs nothing: Ultra stays off and
+        # the settings wait for an answer. macOS reads offline first and re-runs
+        # this in _refresh_license_background after first paint.
         _entitlement_repairs = (
             []
             if self.feature_gate.refresh_pending
@@ -5909,7 +5910,11 @@ class WayfinderApp(ctk.CTk):
                     self.feature_gate = gate
                     from wayfinder.config import enforce_license_config
 
-                    repaired = enforce_license_config(self.config, gate)
+                    # No answer (offline, or the server is down) costs no settings.
+                    repaired = (
+                        [] if gate.refresh_pending
+                        else enforce_license_config(self.config, gate)
+                    )
                     if repaired:
                         try:
                             save_config(self.config)
