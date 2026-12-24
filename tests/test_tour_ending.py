@@ -1,7 +1,9 @@
-"""The welcome tour ends honestly: a missing speech model is said."""
+"""The welcome tour ends honestly: no speech model or no typing tool is said."""
 
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
+
+import pytest
 
 import wayfinder_main as wm
 from wayfinder.ui import welcome
@@ -67,3 +69,25 @@ def test_skipping_the_tour_with_a_model_shows_nothing(monkeypatch):
     app = _app(model=True)
     _skip_tour(app, monkeypatch)
     assert not app.setup_cue_banner.shown
+
+
+@pytest.mark.parametrize("wayland, tool, named", [
+    (False, "none", True), (False, "xdotool", False), (True, "none", False),
+])
+def test_last_step_names_xdotool_only_when_x11_has_no_typing_tool(monkeypatch, wayland, tool, named):
+    from wayfinder.utils import platform
+
+    monkeypatch.setattr(welcome.sys, "platform", "linux")
+    monkeypatch.setattr(platform, "is_wayland", lambda: wayland)
+    monkeypatch.setattr(platform, "get_text_injector", lambda: tool)
+    pane = welcome.WelcomePane.__new__(welcome.WelcomePane)
+    pane.app = SimpleNamespace(config={})
+    pane._ctk = SimpleNamespace(BooleanVar=MagicMock(), CTkSwitch=MagicMock())
+    pane._body_label = MagicMock()
+    pane._status_label = MagicMock()
+    pane._continue_button = MagicMock()
+
+    pane._render_preferences(None)
+
+    said = " ".join(str(call.args[1]) for call in pane._status_label.call_args_list)
+    assert ("Install xdotool" in said) is named

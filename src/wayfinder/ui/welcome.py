@@ -1174,7 +1174,25 @@ class WelcomePane:
             "You can change this in Settings → System.",
             muted=True, pady=(SPACING["sm"], 0),
         )
+        if self._typing_tool_missing():
+            # Nothing is typed during the tour, so this would first show as a
+            # failed dictation in the user's own app.
+            self._status_label(
+                body,
+                "One thing left: Aura needs the small program xdotool to type into "
+                "your apps. Install xdotool with your software manager.",
+                COLORS["accent_yellow"], pady=(SPACING["md"], 0),
+            )
         self._continue_button(body, "done", gold=True)
+
+    @staticmethod
+    def _typing_tool_missing() -> bool:
+        """An X11 desktop with nothing installed that can type."""
+        if not sys.platform.startswith("linux"):
+            return False
+        from wayfinder.utils.platform import get_text_injector, is_wayland
+
+        return not is_wayland() and get_text_injector() == "none"
 
     def _on_auto_enter_choice(self) -> None:
         enabled = bool(self._auto_enter_choice_var.get())
