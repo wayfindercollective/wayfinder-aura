@@ -118,8 +118,9 @@ def shortcut_notice(problem: str | None) -> ShortcutNotice | None:
         )
     if problem == REFUSED:
         return ShortcutNotice(
-            "Your desktop has not given Aura a shortcut yet. Close Aura, open it again "
-            "and allow the shortcut when your desktop asks.")
+            "Your desktop has not given Aura a shortcut yet. Close Aura and open it again. "
+            "If your desktop doesn't ask then, choose a key for “Toggle voice recording” "
+            "in its keyboard shortcut settings.")
     if problem == NO_KEY:
         return ShortcutNotice(
             "Your desktop has not given Aura's shortcut a key yet. Choose one for "

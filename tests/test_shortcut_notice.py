@@ -132,7 +132,9 @@ def test_a_refused_or_keyless_desktop_shortcut_is_explained():
     assert app._shortcut_notice() is None          # the dialog is still open
     app._on_portal_notice("refused")
     app._refresh_shortcut_notice()
-    assert "allow the shortcut" in app._shortcut_notice().text
+    refused = app._shortcut_notice().text
+    # KDE never asks a second time: its settings are the way back.
+    assert "open it again" in refused and "Toggle voice recording" in refused
     keyless = _app("portal", _portal_triggers={"style-toggle": "Ctrl+Alt+Return"})
     assert "Toggle voice recording" in keyless._shortcut_notice().text
     assert _app("portal", _portal_triggers={"record-toggle": "F3"})._shortcut_notice() is None
