@@ -315,18 +315,44 @@ def _foreground_is_own_process() -> bool:
     return pid.value == os.getpid()
 
 
+# The taskbar and the little window behind its arrow (Windows 11, then 10). They
+# stay in front after a click on Aura's tray icon and take no text.
+_TRAY_WINDOW_CLASSES = frozenset({
+    "Shell_TrayWnd", "Shell_SecondaryTrayWnd",
+    "TopLevelWindowForOverflowXamlIsland", "NotifyIconOverflowWindow",
+})
+
+
+def _foreground_is_tray() -> bool:
+    """True when the taskbar or the window with the hidden icons is in front."""
+    if _user32 is None:
+        return False
+    hwnd = _user32.GetForegroundWindow()
+    if not hwnd:
+        return False
+    cls = ctypes.create_unicode_buffer(128)
+    _user32.GetClassNameW(hwnd, cls, 128)
+    return cls.value in _TRAY_WINDOW_CLASSES
+
+
 def _refuse_own_window(text: str) -> None:
     """The Mac's self-target check: a global hotkey pressed while Aura itself
     is in front would paste into Aura and report success though nothing reached
-    the intended app. Keep the text on the clipboard and say so instead."""
-    if not _foreground_is_own_process():
+    the intended app. The same goes for the tray, in front after a dictation is
+    stopped from Aura's icon there. Keep the text on the clipboard and say so
+    instead."""
+    if _foreground_is_own_process():
+        front = "Wayfinder Aura"
+    elif _foreground_is_tray():
+        front = "The taskbar"
+    else:
         return
     _refuse_if_cancelled()   # not a retired dictation's text (Sol mac r12)
     copied = _clipboard_set_windows(text, transient=True)
     where = ("on the clipboard — click a text field in another app and press Ctrl+V"
              if copied else "on the Dictate tab (press Copy)")
     raise InjectionError(
-        "Wayfinder Aura was frontmost, so there was no external paste target. "
+        f"{front} was frontmost, so there was no external paste target. "
         f"Your text is {where}."
     )
 

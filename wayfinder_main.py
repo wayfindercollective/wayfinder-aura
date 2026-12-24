@@ -26948,7 +26948,7 @@ class WayfinderApp(ctk.CTk):
             return re.sub(r"^(Injection|Transcription|Processing): ", "", message.strip())
         if has("no speech"):
             return "No speech detected — try again, a bit closer to the mic."
-        if has("wayfinder aura was frontmost"):
+        if has("was frontmost"):
             return message.split("Injection: ", 1)[-1]
         if has("inject", "ydotool", "wtype", "type"):
             if IS_MACOS:

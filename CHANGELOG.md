@@ -84,6 +84,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **Mac and Windows: text Aura leaves on the clipboard stays private.** When a
   paste can't finish, or on Windows when Aura itself is in front, your text no
   longer shows up in clipboard history or on your other devices.
+- **Windows: a dictation stopped from the tray is no longer lost.** With Aura's
+  icon behind the taskbar's arrow, the text went into that little window while
+  Aura said it was inserted. Now it stays on the clipboard, and Aura says so.
 - **Clear in History also empties the log file.** It used to clear only the
   screen.
 - **Mac and Windows: dictations longer than 30 seconds no longer lose

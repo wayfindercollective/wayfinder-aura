@@ -1174,6 +1174,39 @@ def test_dictation_is_not_pasted_into_aura_itself(monkeypatch):
     assert os.getpid() > 0
 
 
+def test_a_dictation_stopped_from_the_tray_stays_on_the_clipboard(monkeypatch):
+    """The window behind the tray's arrow is still in front then: the paste went
+    into it, the text was lost, and Aura said "Text inserted"."""
+    import ctypes
+
+    import wayfinder_main
+    from wayfinder.core import injector_windows as w
+    from wayfinder.core.injector import InjectionError
+
+    front, writes = ["TopLevelWindowForOverflowXamlIsland"], []
+
+    class User32:
+        def GetForegroundWindow(self):
+            return 1
+
+        def GetClassNameW(self, _hwnd, buf, _n):
+            buf.value = front[0]
+
+    monkeypatch.setattr(w, "_user32", User32())
+    monkeypatch.setattr(w, "ctypes", ctypes, raising=False)
+    monkeypatch.setattr(w, "_foreground_is_own_process", lambda: False)
+    monkeypatch.setattr(w, "_clipboard_set_windows",
+                        lambda text, transient=False: writes.append((text, transient)) or True)
+    with pytest.raises(InjectionError, match="taskbar was frontmost.*press Ctrl\\+V") as err:
+        w._refuse_own_window("from the tray")
+    assert writes == [("from the tray", True)]
+    shown = wayfinder_main.WayfinderApp._error_guidance(SimpleNamespace(config={}), f"Injection: {err.value}")
+    assert shown == str(err.value)
+    front[0] = "Notepad"
+    w._refuse_own_window("into Notepad")
+    assert len(writes) == 1
+
+
 def test_text_left_on_the_clipboard_is_kept_out_of_history_and_sync(monkeypatch):
     """Aura in front, or a paste that hung: the dictation stays on the
     clipboard, marked so Win+V history and other devices skip it."""
@@ -2191,6 +2224,9 @@ class _FakeWindows:
 
     def GetForegroundWindow(self):
         return self.foreground
+
+    def GetClassNameW(self, _hwnd, buf, _n):
+        buf.value = "Notepad"
 
     def MapVirtualKeyW(self, vk, _map):
         return vk   # a fake scan code: good enough to tell keys apart
