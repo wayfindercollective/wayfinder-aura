@@ -5344,6 +5344,19 @@ class InlineOptionMenu(ctk.CTkOptionMenu):
     z-order bug at its root: the list can no longer be a WM-stacked tk.Menu.
     """
 
+    def _draw(self, no_color_updates=False):
+        # CTk ends every draw with update_idletasks(), which lays out the whole
+        # window. For a menu nobody can see yet (Settings built in the
+        # background) that held the first key press for 4 s on a Steam Deck.
+        if self.winfo_viewable():
+            super()._draw(no_color_updates)
+            return
+        self._canvas.update_idletasks = lambda: None
+        try:
+            super()._draw(no_color_updates)
+        finally:
+            del self._canvas.update_idletasks
+
     def _open_dropdown_menu(self):
         opener = getattr(self.winfo_toplevel(), "_open_dropdown_panel", None)
         if opener is None:
