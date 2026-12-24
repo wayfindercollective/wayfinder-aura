@@ -12,37 +12,42 @@ from wayfinder_main import AppState, WayfinderApp
 
 
 @pytest.fixture
-def calls(monkeypatch):
-    sent = []
+def buses(monkeypatch):
+    opened = []
 
     class Bus:
-        def get_unique_name(self):
-            return ":1.42"
+        def __init__(self):
+            self.sent, self.closed = {}, False
+            opened.append(self)
 
-        def call(self, _dest, path, _iface, method, args, *_rest):
-            sent.append((method, path, args))
+        def call(self, dest, _path, _iface, method, args, *_rest):
+            self.sent[dest] = (method, args)
 
-    gio = SimpleNamespace(bus_get_sync=lambda *_a: Bus(), BusType=SimpleNamespace(SESSION=2),
-                          DBusCallFlags=SimpleNamespace(NONE=0))
+        def close_sync(self, _cancellable):
+            self.closed = True
+
     glib = SimpleNamespace(Variant=lambda fmt, value: value)
     repo = types.ModuleType("gi.repository")
-    repo.Gio, repo.GLib = gio, glib
+    repo.Gio, repo.GLib = MagicMock(), glib
     monkeypatch.setitem(sys.modules, "gi", types.ModuleType("gi"))
     monkeypatch.setitem(sys.modules, "gi.repository", repo)
+    monkeypatch.setattr(linux_idle, "_connect", lambda _gio: Bus())
     monkeypatch.setattr(linux_idle, "_held", None)
-    return sent
+    return opened
 
 
-def test_the_screen_lock_is_held_off_for_the_whole_dictation(monkeypatch, calls):
+def test_the_screen_lock_is_held_off_for_the_whole_dictation(monkeypatch, buses):
     monkeypatch.setattr(wayfinder_main, "IS_MACOS", False)
     monkeypatch.setattr(wayfinder_main, "IS_WINDOWS", False)
     app = MagicMock(app_state=AppState.IDLE, _game_mode=False)
     for state in (AppState.RECORDING, AppState.PROCESSING):
         WayfinderApp.update_state(app, state)
-    assert [c[0] for c in calls] == ["Inhibit"], "one hold, kept until the text is typed"
-    _parent, flags, options = calls[0][2]
-    assert flags == 8   # idle: the screen stays unlocked, sleep by hand still works
+    assert len(buses) == 1 and not buses[0].closed, "one hold, kept until the text is typed"
+    # The portal for the Flatpak, the screen saver for GNOME, whose portal
+    # ignores a program without an app id (an AppImage).
+    method, args = buses[0].sent["org.freedesktop.portal.Desktop"]
+    assert method == "Inhibit" and args[1] == 8   # idle only: locking by hand still works
+    assert buses[0].sent["org.freedesktop.ScreenSaver"][0] == "Inhibit"
     WayfinderApp.update_state(app, AppState.IDLE)
     WayfinderApp.update_state(app, AppState.IDLE)
-    assert [c[0] for c in calls] == ["Inhibit", "Close"]
-    assert calls[1][1].endswith("/request/1_42/" + options["handle_token"])
+    assert len(buses) == 1 and buses[0].closed

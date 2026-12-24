@@ -22,9 +22,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   front.** Now and then a tap of Right Alt did nothing until another key was
   pressed, often in the welcome tour.
 - **Linux: the screen no longer locks in the middle of a long dictation.** Nobody
-  touches the keyboard while speaking, so Bazzite locked after five minutes and
-  the text was typed into the password field of the lock screen. The screen now
-  stays unlocked until the text has arrived.
+  touches the keyboard while speaking, so the desktop locked after five minutes.
+  The text was then typed into the password field of the lock screen (KDE), or
+  not at all (GNOME). The screen now stays unlocked until the text has arrived.
 - **Linux on KDE: Insert, Delete, Home, End, Page Up and Page Down are shown as
   your shortcut.** If you chose one of them in KDE's settings, Aura went on
   showing its own default, which did nothing.
