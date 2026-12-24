@@ -26,7 +26,7 @@ def test_help_explains_the_complete_supported_trigger_path():
         "Desktop Mode",
         "keyboard key",
         "Insert",
-        "Detect",
+        "Hotkey button",
     )
     for phrase in required_copy:
         assert phrase in STEAM_DECK_BUTTON_HELP_BODY

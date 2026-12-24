@@ -9,6 +9,29 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Linux: Aura now tells you when the shortcut cannot work yet.** On many
+  desktops a new user pressed the shortcut and nothing happened, with no word
+  why. The welcome tour and the Dictate tab now name the reason and the one
+  step that fixes it on your desktop, with the command ready to copy. They
+  also stop showing a key that your desktop never gave to Aura.
+- **Linux on X11: the shortcut works in two more cases.** A plugged-in game
+  controller no longer makes Aura listen in the wrong place, and running Aura
+  from source without the evdev package no longer leaves you without a
+  shortcut.
+- **Flatpak: Settings no longer offers shortcut changes that do nothing.** Your
+  desktop owns the shortcut there, so Settings says where to change it.
+- **Steam Deck: the back-button help is back.** The card is in Settings again,
+  its text is no longer cut off, and the installer names the Game Mode switch
+  that lasts.
+- **Error messages name the real problem.** A microphone or speech engine
+  failure on your computer was sometimes reported as no internet, a busy cloud
+  service or a missing model.
+- **Linux: the welcome tour ends honestly.** If you close it before the speech
+  model is downloaded, the Dictate tab shows a Finish Setup button that takes
+  you back to the download. On X11 without xdotool, the last step tells you to
+  install it.
+- **Directions to a setting lead somewhere.** Messages used the names of an
+  older Settings page. They now match the page you see.
 - **Mac and Windows: dictations longer than 30 seconds no longer lose
   words.** With Chunk Processing off (always the case on the free tier), a
   long dictation goes to Whisper in one piece. Whisper hears it 30 seconds

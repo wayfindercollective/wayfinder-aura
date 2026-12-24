@@ -103,9 +103,9 @@ class TestListenerWiring:
 
     def test_registered_log_reports_the_actual_trigger(self, dbus_src):
         # Logging the REQUESTED trigger as though it were the binding was
-        # half of the lie.
+        # half of the lie; with no key reported, say so.
         body = dbus_src.split("Shortcut registered", 1)[1][:200]
-        assert "actual or spec.trigger" in body
+        assert "actual or 'none" in body and "spec.trigger" not in body
 
     def test_shortcuts_changed_is_subscribed_and_session_filtered(self, dbus_src):
         assert '"ShortcutsChanged"' in dbus_src
@@ -231,6 +231,19 @@ class TestUIWiring:
             "text": "Change in Desktop Shortcuts",
             "state": "normal",
         }
+
+    def test_the_settings_page_in_use_shows_and_locks_the_desktop_binding(self):
+        """Headless half of test_a_desktop_owned_shortcut_cannot_be_changed_here."""
+        main = pytest.importorskip("wayfinder_main")
+        refreshed = []
+        app = SimpleNamespace(
+            _portal_listener_started=True, _portal_triggers={"record-toggle": "F3"},
+            _basic_settings_view=SimpleNamespace(refresh=lambda: refreshed.append(True)))
+        main.WayfinderApp._update_portal_binding_captions(app)
+        assert refreshed == [True]
+        caption = main.WayfinderApp._portal_binding_caption
+        assert caption(app, "record-toggle") == "🖥 Desktop binding: F3"
+        assert caption(SimpleNamespace(), "record-toggle") is None
 
     def test_portal_worker_uses_standard_configure_shortcuts_method(self, dbus_src):
         assert '"ConfigureShortcuts"' in dbus_src

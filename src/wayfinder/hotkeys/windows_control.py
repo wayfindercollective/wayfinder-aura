@@ -73,6 +73,9 @@ def dispatch(verb: str, event_queue: Queue, log: Callable[[str], None]) -> Optio
     if verb == "toggle":
         log("🎯 Toggle received via control channel")
         event_queue.put((EventType.HOTKEY_PRESSED, None))
+    elif verb == "tray-toggle":
+        log("🎯 Toggle received from the tray")
+        event_queue.put((EventType.HOTKEY_PRESSED, "tray"))
     elif verb == "style":
         log("✎ Style toggle received via control channel")
         event_queue.put((EventType.STYLE_TOGGLE, None))

@@ -124,6 +124,7 @@ class TestWelcomeAutoEnter:
         pane._ctk = SimpleNamespace(BooleanVar=MagicMock(), CTkSwitch=MagicMock())
         pane._body_label = MagicMock()
         pane._continue_button = MagicMock()
+        pane._typing_tool_missing = lambda: False  # not the test machine's own tools
 
         pane._render_preferences(None)
 

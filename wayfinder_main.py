@@ -356,18 +356,20 @@ def _format_model_path_notice(notice: dict) -> tuple[str, bool]:
         return f"📦 {name} moved to persistent model storage ({where})", False
     if key == "llama_cpp_model_path":
         return (
-            f"⚠ Cleanup model {name} is missing from disk — download it again in "
-            "Settings → Post-Processing → LLM Model."
+            f"⚠ Cleanup model {name} is missing from disk. To download it again, "
+            "turn on “Show advanced settings”, then Settings → Models & Processing."
         ), True
     if replacement:
         return (
             f"⚠ Speech model {name} is missing from disk — using "
-            f"{_model_display_name(replacement)} for now. Download it again in "
-            "Settings → Whisper Models."
+            f"{_model_display_name(replacement)} for now. To download it again, "
+            "turn on “Show advanced settings”, then Settings → Models & Processing → "
+            "Whisper model catalog."
         ), True
     return (
-        f"⚠ Speech model {name} is missing from disk — download it again in "
-        "Settings → Whisper Models."
+        f"⚠ Speech model {name} is missing from disk. To download it again, "
+        "turn on “Show advanced settings”, then Settings → Models & Processing → "
+        "Whisper model catalog."
     ), True
 
 
@@ -2742,6 +2744,7 @@ def _macos_default_input_index() -> int | None:
 
 # Single source of truth for EventType — shared with hotkey listeners
 from wayfinder.hotkeys.types import EventType
+from wayfinder.hotkeys import readiness
 from wayfinder.hotkeys.detect_gate import detect_availability, evdev_capture_usable
 from wayfinder.ui.tab_gates import feature_for_tab, locked_tabs
 from wayfinder.ui.clipboard import attach_secret_paste
@@ -3501,8 +3504,8 @@ def hotkey_listener(
                         regrab_retries -= 1
                         if regrab_retries == 0:
                             log("⚠️ Couldn't re-grab the device after Game Mode — pick it again "
-                                "in Settings → Advanced → System → Hotkey Devices if its keys leak to "
-                                "other apps")
+                                "in Settings → Hotkey & System → Hotkey input device (with “Show "
+                                "advanced settings” on) if its keys leak to other apps")
 
             # No devices: wait (honoring shutdown) and rescan instead of dying — a slept
             # wireless keyboard or USB re-enumeration then recovers automatically.
@@ -5581,6 +5584,7 @@ class WayfinderApp(ctk.CTk):
             self.log(f"⚠ Game Mode detection failed ({e}) — assuming Desktop")
         # Active only when we're IN Game Mode AND the user enabled Game Mode dictation.
         self._game_mode = self._game_mode_session and self.config.get("game_mode_dictation", False)
+        self._refresh_shortcut_notice()  # before the overlay asks for a cancel key
         if self._game_mode:
             try:
                 from wayfinder.feedback import audio as _audio
@@ -8630,6 +8634,13 @@ class WayfinderApp(ctk.CTk):
             command=self._hide_error_banner,
         ).pack(side="right", padx=(SPACING["sm"], 0))
 
+        # (A2) Linux: the shortcut cannot work yet, with the step that fixes it
+        # (see _refresh_shortcut_notice). Filled when shown: the text and the
+        # command depend on the desktop.
+        self.shortcut_notice_banner = ctk.CTkFrame(
+            scroll, fg_color=COLORS["warning_bg"], corner_radius=RADIUS["sm"],
+        )
+
         # (B) macOS Accessibility + Input Monitoring guidance.
         self.macos_permission_banner = ctk.CTkFrame(
             scroll, fg_color=COLORS["warning_bg"], corner_radius=RADIUS["sm"],
@@ -8674,7 +8685,7 @@ class WayfinderApp(ctk.CTk):
         _sc_inner.pack(fill="x", padx=SPACING["md"], pady=SPACING["sm"])
         ctk.CTkLabel(
             _sc_inner,
-            text="No speech model yet — finish setup to download one before dictating.",
+            text="No speech model yet. Finish setup to download one before dictating.",
             font=(self.font_body[0], self.font_sizes["small"]),
             text_color=COLORS["accent_yellow"],
             wraplength=320,
@@ -8962,6 +8973,8 @@ class WayfinderApp(ctk.CTk):
             except Exception:
                 pass
 
+        self._refresh_shortcut_notice()
+
         # (D) Surface the "download a model" cue at startup once the tab exists.
         try:
             self._maybe_show_setup_cue()
@@ -8988,6 +9001,8 @@ class WayfinderApp(ctk.CTk):
                 model = key
                 break
         mode = "Local" if self.config.get("processing_mode", "local") == "local" else "Remote"
+        if getattr(self, "_shortcut_problem", None):
+            return f"{model}  ·  {mode}"  # name no key that cannot work
         try:
             hotkey = self.get_hotkey_display()
         except Exception:
@@ -9178,7 +9193,7 @@ class WayfinderApp(ctk.CTk):
             "bold",
         ))
         self.status_label.pack(pady=(SPACING["xs"], 0))
-        self._hero_hotkey_chip.pack(pady=(2, 0))
+        self._place_hotkey_chip()
         for name in ("_dictate_frame", "_dictate_scroll", "_style_frame", "_style_scroll"):
             widget = getattr(self, name, None)
             if widget is not None:
@@ -12109,7 +12124,7 @@ class WayfinderApp(ctk.CTk):
                 if compat.get("effective_intensity") != compat.get("requested_intensity"):
                     self.log(
                         "🎭 …but the current LLM model is too small for caricature. "
-                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Post-Processing — "
+                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Models & Processing — "
                         "or use Cloud AI (Ultra) for the best results."
                     )
             except Exception:
@@ -12590,7 +12605,7 @@ class WayfinderApp(ctk.CTk):
                 if compat.get("effective_intensity") != compat.get("requested_intensity"):
                     self.log(
                         "💪 …but the current LLM model is too small for strong mode. "
-                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Post-Processing — "
+                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Models & Processing — "
                         "or use Cloud AI (Ultra) for the best results."
                     )
             except Exception:
@@ -13048,7 +13063,8 @@ class WayfinderApp(ctk.CTk):
                      "typing tools; turn 'Type into every app' off and on to retry")
             self._show_error_banner(
                 "Typing into every app is unavailable right now, so text may reach X11 "
-                "apps only. Turn Settings → Advanced → System → Type into every app off and on to retry.")
+                "apps only. To retry, turn on “Show advanced settings”, then switch Settings → "
+                "Hotkey & System → Type into every app off and on.")
             return
         # A restarted portal took the session down with it; a session the
         # desktop (or the user, revoking it) ended stays ended.
@@ -13059,7 +13075,8 @@ class WayfinderApp(ctk.CTk):
                  "Aura restarts")
         self._show_error_banner(
             "Your desktop ended Aura's typing session, so text may reach X11 apps only. "
-            "Turn Settings → Advanced → System → Type into every app off and on to start it again.")
+            "To start it again, turn on “Show advanced settings”, then switch Settings → "
+            "Hotkey & System → Type into every app off and on.")
 
     @staticmethod
     def _portal_failure_retryable(detail: str) -> bool:
@@ -13133,7 +13150,8 @@ class WayfinderApp(ctk.CTk):
                 pass
         self._show_error_banner(
             "Aura types into X11 apps and games only: the desktop's remote-control request "
-            "was declined. Turn on Settings → Advanced → System → Type into every app to be asked again.")
+            "was declined. To be asked again, turn on “Show advanced settings”, then Settings → "
+            "Hotkey & System → Type into every app.")
 
     def _on_portal_typing_toggled(self) -> None:
         """Settings switch: type through the desktop portal (Wayland)."""
@@ -13361,9 +13379,11 @@ class WayfinderApp(ctk.CTk):
 
         # Keep the copy readable on the Deck's 1280x800 panel and in a narrow
         # settings window; CTk's fixed wraplength otherwise overflows at scale.
+        # (CTk binds its inner canvas, so event.widget is never the card itself.)
         def _rewrap(event, label=body):
-            if event.widget is card and event.width > 40:
-                label.configure(wraplength=max(240, event.width - 28))
+            if event.width > 40:
+                width = event.width / card._get_widget_scaling()
+                label.configure(wraplength=max(240, int(width) - 28))
 
         card.bind("<Configure>", _rewrap)
 
@@ -14619,7 +14639,7 @@ class WayfinderApp(ctk.CTk):
                     self.log(
                         f"⚠ Large v3 Turbo Q5 download: {message}. Stopped trying after "
                         f"{ULTRA_MODEL_MAX_FAILURES} failed attempts. "
-                        "Get it any time in Settings ▸ Whisper Model."
+                        "Get it any time in Settings → Premium model."
                     )
                     return
                 self.log(
@@ -14627,7 +14647,7 @@ class WayfinderApp(ctk.CTk):
                     + (
                         "Aura tries again next time you open it."
                         if self.config.get(ULTRA_MODEL_PENDING_KEY)
-                        else "Get it any time in Settings ▸ Whisper Model."
+                        else "Get it any time in Settings → Premium model."
                     )
                 )
 
@@ -16680,6 +16700,7 @@ class WayfinderApp(ctk.CTk):
                 ):
                     self.log("🔄 Global hotkey listener stopped - restarting...")
                     self._start_pynput_listener()
+                self._refresh_shortcut_notice()
             except Exception as e:
                 self.log(f"⚠️ Hotkey supervisor error: {e}")
             # Re-check every 10 seconds (Rule #1: >=100ms, no busy polling)
@@ -17869,6 +17890,129 @@ class WayfinderApp(ctk.CTk):
             except Exception:
                 pass
 
+    # === Linux: "your shortcut can't work yet" (Dictate banner + tour) ===
+    def _find_shortcut_problem(self) -> str | None:
+        """Why the record shortcut cannot reach Aura (a readiness reason), or None.
+
+        None too while the desktop has not answered the shortcut request yet."""
+        if not _IS_LINUX or getattr(self, "_game_mode", False):
+            return None
+        backend = getattr(self, "_hotkey_backend", None)
+        if backend == "unavailable":
+            return readiness.DESKTOP_SHORTCUT
+        if backend == "portal":
+            triggers = getattr(self, "_portal_triggers", None)
+            if triggers is None or triggers.get("record-toggle"):
+                return None
+            return readiness.REFUSED if getattr(self, "_portal_refused", False) else readiness.NO_KEY
+        if backend != "evdev" or self._compositor_owns_hotkeys():
+            return None
+        if not HAS_EVDEV:
+            return readiness.EVDEV_MISSING
+        if readiness.keyboard_access_blocked():
+            import getpass
+            return readiness.input_access_problem(getpass.getuser())
+        return None
+
+    def _shortcut_notice(self):
+        """The ShortcutNotice to show, or None. Nothing once a shortcut has
+        reached Aura another way (a desktop shortcut that runs --toggle)."""
+        if self.config.get("external_shortcut_heard", False):
+            return None
+        return readiness.shortcut_notice(getattr(self, "_shortcut_problem", None))
+
+    def _refresh_shortcut_notice(self) -> None:
+        """Tk thread: look again, and update the banner, the tour and the cancel hint."""
+        try:
+            problem = self._find_shortcut_problem()
+        except Exception as e:
+            self.log(f"⚠ Shortcut check: {e}")
+            return
+        changed = problem != getattr(self, "_shortcut_problem", None)
+        self._shortcut_problem = problem
+        self._update_shortcut_banner()
+        if not changed:
+            return
+        self._place_hotkey_chip()
+        self._refresh_dictate_setup_chip()
+        controller = getattr(self, "overlay_controller", None)
+        if controller is not None:
+            try:
+                controller.set_cancel_hint(self._cancel_hotkey_display() or "")
+            except Exception:
+                pass
+        pane = getattr(self, "_welcome_pane", None)
+        if pane is not None:
+            pane.refresh_shortcut_notice()
+
+    def _place_hotkey_chip(self) -> None:
+        """The key under the microphone button, only while that key can work."""
+        chip = getattr(self, "_hero_hotkey_chip", None)
+        if chip is None:
+            return
+        if getattr(self, "_shortcut_problem", None):
+            chip.pack_forget()
+        else:
+            chip.pack(pady=(2, 0))
+
+    def _update_shortcut_banner(self) -> None:
+        banner = getattr(self, "shortcut_notice_banner", None)
+        if banner is None:
+            return
+        notice = self._shortcut_notice()
+        if (notice is not None
+                and self.config.get("shortcut_notice_dismissed") == self._shortcut_problem):
+            notice = None
+        if notice == getattr(self, "_shortcut_banner_shown", None):
+            return
+        self._shortcut_banner_shown = notice
+        for child in banner.winfo_children():
+            child.destroy()
+        if notice is None:
+            banner.pack_forget()
+            return
+        from wayfinder.ui.command_row import build_command_row
+
+        top = ctk.CTkFrame(banner, fg_color="transparent")
+        top.pack(fill="x", padx=SPACING["md"], pady=SPACING["sm"])
+        ctk.CTkButton(
+            top, text="Dismiss",
+            font=(self.font_body[0], self.font_sizes["small"]),
+            height=28, width=80, corner_radius=RADIUS["xs"],
+            fg_color=COLORS["bg_hover"], hover_color=COLORS["bg_elevated"],
+            text_color=COLORS["text_secondary"],
+            command=self._dismiss_shortcut_notice,
+        ).pack(side="right", padx=(SPACING["sm"], 0))
+        ctk.CTkLabel(
+            top, text=f"{notice.text} Until then, use the microphone button.",
+            font=(self.font_body[0], self.font_sizes["small"]),
+            text_color=COLORS["accent_yellow"], wraplength=340,
+            justify="left", anchor="w",
+        ).pack(side="left", fill="x", expand=True)
+        if notice.command:
+            build_command_row(banner, notice.command).pack(
+                fill="x", padx=SPACING["md"], pady=(0, SPACING["sm"]))
+        banner.pack(fill="x", pady=(0, SPACING["md"]),
+                    before=getattr(self, "_dictate_banner_anchor", None))
+
+    def _dismiss_shortcut_notice(self) -> None:
+        """Dismiss hides this reason for good; another reason shows again."""
+        self.config["shortcut_notice_dismissed"] = self._shortcut_problem
+        save_config(self.config)
+        self._update_shortcut_banner()
+
+    def _external_shortcut_heard(self) -> None:
+        """A press arrived although Aura's own shortcut cannot: the user set up a
+        desktop shortcut (or bound the key where the desktop does not name it)."""
+        if self.config.get("external_shortcut_heard", False):
+            return
+        self.config["external_shortcut_heard"] = True
+        save_config(self.config)
+        self._update_shortcut_banner()
+        pane = getattr(self, "_welcome_pane", None)
+        if pane is not None:
+            pane.refresh_shortcut_notice()
+
     def _surface_model_path_notices(self) -> None:
         """Log load_config()'s model-path notices; show problems on the Dictate tab.
 
@@ -18269,9 +18413,12 @@ class WayfinderApp(ctk.CTk):
         return False
 
     def _maybe_show_setup_cue(self) -> None:
-        """Show the persistent setup cue when setup is done but no model exists."""
-        if not self.config.get("setup_completed", False):
-            return  # first-run wizard still owns model download
+        """Show the persistent setup cue when no model exists and nothing else
+        is offering one: setup is done, or the welcome tour was closed without it."""
+        if getattr(self, "_welcome_active", False) or not (
+                self.config.get("setup_completed", False)
+                or self.config.get("welcome_completed", False)):
+            return  # the first-run flow still owns the model download
         if self._has_usable_whisper_model():
             self._hide_setup_cue()
             return
@@ -18354,7 +18501,15 @@ class WayfinderApp(ctk.CTk):
         return True
 
     def _open_setup_from_cue(self) -> None:
-        """Jump from the setup cue into the whisper-model download settings."""
+        """Jump from the setup cue to the speech-model download."""
+        if not self.config.get("setup_completed", False):
+            # The tour was closed before its download step finished: go back to it.
+            self.show_first_run_model_setup()
+            pane = getattr(self, "_welcome_pane", None)
+            if pane is not None and "model" in pane.flow.steps:
+                pane.flow.goto("model")
+                pane._render_step()
+            return
         try:
             self._switch_tab("settings")
             if getattr(self, "_workspace", None) is not None and basic_mode_enabled(self.config):
@@ -20018,8 +20173,8 @@ class WayfinderApp(ctk.CTk):
         no backend, or KDE owns the record key and evdev was skipped.
         """
         backend = getattr(self, "_hotkey_backend", None)
-        if backend == "unavailable":
-            return None  # no listener at all
+        if backend == "unavailable" or getattr(self, "_shortcut_problem", None):
+            return None  # no listener at all, or one that hears no keyboard
         if backend == "evdev":
             # KDE owns the record key (evdev skipped) or evdev is missing:
             # nothing outside this window hears Esc, so promise nothing.
@@ -20136,8 +20291,10 @@ class WayfinderApp(ctk.CTk):
             is_flatpak=IS_FLATPAK,
             # Usable, not merely importable: the Flatpak bundles evdev but has
             # no /dev/input, so HAS_EVDEV alone would short-circuit this True
-            # and arm Detect against nothing.
-            evdev_usable=evdev_capture_usable(evdev.list_devices if HAS_EVDEV else None),
+            # and arm Detect against nothing. Same for a game controller, the
+            # only device readable without the 'input' group.
+            evdev_usable=(evdev_capture_usable(evdev.list_devices if HAS_EVDEV else None)
+                          and not readiness.keyboard_access_blocked()),
             pynput_started=bool(getattr(self, "_pynput_listener_started", False)),
         )
         # No global listener (Wayland Flatpak: no /dev/input, pynput needs
@@ -20219,10 +20376,11 @@ class WayfinderApp(ctk.CTk):
         requests all tell the truth); one that doesn't parse is still shown
         verbatim in the desktop-binding caption.
         """
-        if not isinstance(triggers, dict) or not triggers:
+        if not isinstance(triggers, dict):
             return
         from wayfinder.hotkeys.dbus import parse_trigger_description
         self._portal_triggers = dict(triggers)
+        self._portal_refused = False
         controller = getattr(self, "overlay_controller", None)
         if controller is not None:
             try:
@@ -20272,12 +20430,34 @@ class WayfinderApp(ctk.CTk):
                 self._refresh_record_hotkey_surfaces()
         self._update_portal_binding_captions()
 
+    def _on_portal_notice(self, kind) -> None:
+        """The desktop did not accept the shortcut request (cancelled or failed),
+        or could not open its own shortcut editor."""
+        if kind == "refused":
+            self._portal_triggers = {}
+            self._portal_refused = True
+        elif kind == "no-editor":
+            self._portal_editor_missing = True
+        self._update_portal_binding_captions()
+
+    def _portal_binding_caption(self, shortcut_id: str) -> str | None:
+        """What Settings says about a shortcut the desktop owns; None when Aura
+        itself listens and its own controls apply."""
+        triggers = getattr(self, "_portal_triggers", None) or {}
+        if not (triggers or getattr(self, "_portal_listener_started", False)):
+            return None
+        desc = triggers.get(shortcut_id)
+        text = (f"🖥 Desktop binding: {desc}" if desc else
+                "🖥 Your desktop manages this global shortcut")
+        if getattr(self, "_portal_editor_missing", False):
+            text += ". Change it in your desktop's keyboard shortcut settings."
+        return text
+
     def _update_portal_binding_captions(self) -> None:
         """Show the compositor's live binding and lock inert local controls."""
-        triggers = getattr(self, "_portal_triggers", None) or {}
-        portal_active = bool(
-            triggers or getattr(self, "_portal_listener_started", False)
-        )
+        view = getattr(self, "_basic_settings_view", None)
+        if view is not None:
+            view.refresh()
         for shortcut_id, caption_attr, dropdown_attr, checks_attr, button_attr in (
             (
                 "record-toggle", "_portal_caption_record", "hotkey_dropdown",
@@ -20291,12 +20471,10 @@ class WayfinderApp(ctk.CTk):
             label = getattr(self, caption_attr, None)
             if label is None:
                 continue
-            desc = triggers.get(shortcut_id)
+            caption = WayfinderApp._portal_binding_caption(self, shortcut_id)
             try:
-                if portal_active:
-                    label.configure(
-                        text=(f"🖥 Desktop binding: {desc}" if desc else
-                              "🖥 Your desktop manages this global shortcut"))
+                if caption is not None:
+                    label.configure(text=caption)
                     if not label.winfo_manager():
                         label.pack(anchor="w", padx=16, pady=(0, 6))
                     dropdown = getattr(self, dropdown_attr, None)
@@ -24420,21 +24598,19 @@ class WayfinderApp(ctk.CTk):
         return kde_binding_matches_config(active, config_code, config_mods)
 
     @staticmethod
+    def _x11_session() -> bool:
+        return (os.environ.get("XDG_SESSION_TYPE", "").lower() != "wayland"
+                and bool(os.environ.get("DISPLAY")))
+
+    @staticmethod
     def _x11_without_input_devices() -> bool:
-        """An X11 session where no /dev/input device is readable (the user is not
-        in the 'input' group): evdev would hear nothing, while X11's XRecord
-        (pynput) needs no group."""
-        if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or not os.environ.get("DISPLAY"):
-            return False
-        import glob
-        events = glob.glob("/dev/input/event*")
-        return bool(events) and not any(os.access(path, os.R_OK) for path in events)
+        """An X11 session where no keyboard is readable (the user is not in the
+        'input' group; a plugged-in controller may still be readable): evdev
+        would hear no key, while X11's XRecord (pynput) needs no group."""
+        return WayfinderApp._x11_session() and readiness.keyboard_access_blocked()
 
     def _start_evdev_listener(self):
         """Start (or restart) the evdev hotkey listener thread, cleanly stopping any prior one."""
-        if not HAS_EVDEV:
-            self.log("⚠️ evdev not installed — hotkeys limited to socket/D-Bus methods")
-            return
         # Defer to the compositor when KDE owns the record hotkey: binding it here
         # too would double-fire and, worse, leak the key (F3) to the focused window
         # because a passive evdev read can't consume it — that's the dictation
@@ -24459,16 +24635,21 @@ class WayfinderApp(ctk.CTk):
                 self.log("⌨️ KDE owns the shortcut: X11 listener stopped")
             return
 
-        if self._x11_without_input_devices():
+        if (not HAS_EVDEV and self._x11_session()) or self._x11_without_input_devices():
+            # A source install without evdev (requirements.txt leaves it out), or
             # AppImage/source on X11 without the 'input' group: the record
             # shortcut was dead (only a log line said why). XRecord works.
             # Checked after KDE ownership: a KDE-bound shortcut already reaches
             # Aura through the socket, and a second listener would toggle twice.
             if not getattr(self, "_pynput_listener_started", False):
-                self.log("🖥️ X11 — input devices are not readable (not in the 'input' "
-                         "group); using the X11 global listener instead")
+                why = ("input devices are not readable (not in the 'input' group)"
+                       if HAS_EVDEV else "evdev not installed")
+                self.log(f"🖥️ X11 — {why}; using the X11 global listener instead")
                 self._hotkey_backend = "pynput"
                 self._start_pynput_listener()
+            return
+        if not HAS_EVDEV:
+            self.log("⚠️ evdev not installed — hotkeys limited to socket/D-Bus methods")
             return
 
         hotkey_key = self.config.get("hotkey_key", 67)
@@ -24820,6 +25001,8 @@ class WayfinderApp(ctk.CTk):
                 if started_by_hold and self.app_state == AppState.RECORDING:
                     self.stop_recording_and_process()
                 return
+            if data != "tray" and getattr(self, "_shortcut_problem", None):
+                self._external_shortcut_heard()
             was_recording = self.app_state == AppState.RECORDING
             self.on_hotkey()
             if data == "hold_start":
@@ -24832,6 +25015,10 @@ class WayfinderApp(ctk.CTk):
             self._apply_captured_hotkey(data)
         elif event_type == EventType.PORTAL_TRIGGERS:
             self._on_portal_triggers(data)
+            self._refresh_shortcut_notice()
+        elif event_type == EventType.PORTAL_NOTICE:
+            self._on_portal_notice(data)
+            self._refresh_shortcut_notice()
         elif event_type == EventType.SHOW_WINDOW:
             self.show_from_tray()
         elif event_type == EventType.HIDE_WINDOW:
@@ -25094,9 +25281,10 @@ class WayfinderApp(ctk.CTk):
                     _model_ok = True  # never let the guard itself break recording
                 if not _model_ok:
                     self.log("⚠ No usable Whisper model installed — recording refused")
+                    self._maybe_show_setup_cue()
                     self._show_error_banner(
-                        "No speech model installed — open Settings → Whisper Models "
-                        "and download the Free Base model."
+                        "No speech model yet. Press Finish Setup on the Dictate tab "
+                        "to download the free one."
                     )
                     return
 
@@ -25723,12 +25911,12 @@ class WayfinderApp(ctk.CTk):
         if digital_silence:
             mic = f"Your mic “{name}”" if name else "Your mic"
             return (f"{mic} sent no sound at all — it may be muted or switched off "
-                    "(Settings → Audio)")
+                    "(Settings → Microphone)")
         if name:
             return (f"No speech detected from “{name}” — check the mic's mute/gain, "
-                    "reduce steady background noise, or pick another in Settings → Audio")
+                    "reduce steady background noise, or pick another in Settings → Microphone")
         return ("No speech detected — check mic mute/gain, the selected device, "
-                "or steady background noise (Settings → Audio)")
+                "or steady background noise (Settings → Microphone)")
 
     def _stop_chunked_recording(self, gen=None):
         """Stop chunked recording and process all chunks."""
@@ -26532,6 +26720,13 @@ class WayfinderApp(ctk.CTk):
         # failure via "type"), so classify them first.
         if has("sent no sound at all"):
             return message.strip()
+        # The microphone failed to open: its raw text can say "connection" or
+        # "rate" without any network being involved.
+        if m.startswith("microphone:"):
+            if has("restart"):  # already written for the user
+                return message.split(":", 1)[1].strip()
+            from wayfinder.ui.welcome import microphone_error_guidance
+            return microphone_error_guidance(message)
         if has("no speech"):
             return "No speech detected — try again, a bit closer to the mic."
         if has("wayfinder aura was frontmost"):
@@ -26551,14 +26746,24 @@ class WayfinderApp(ctk.CTk):
                    "no text injection tool"):
                 return message.split("Injection: ", 1)[-1]
             return ("Couldn't type the text — click into a text box and try again. On Wayland, "
-                    "check Settings → Advanced → System → Type into every app.")
-        if has("api key", "401", "unauthorized"):
-            return "Cloud API key issue — re-check it in Settings."
-        if has("rate", "429"):
-            return "Cloud service is rate-limited — try again shortly."
-        if has("network", "connection", "timeout", "internet"):
-            return "No internet — can't reach the cloud service."
-        if has("model", "not found"):
+                    "turn on “Show advanced settings” and check Settings → Hotkey & System → "
+                    "Type into every app.")
+        config = getattr(self, "config", None) or {}
+        if (has("cloud", "api key") or config.get("processing_mode") == "remote"
+                or config.get("transcription_backend") in ("groq_whisper", "openai_whisper")):
+            if has("api key", "401", "unauthorized"):
+                return "Cloud API key issue — re-check it in Settings."
+            if has("rate", "429"):
+                return "Cloud service is rate-limited — try again shortly."
+            if has("network", "connection", "timeout", "internet"):
+                return "No internet — can't reach the cloud service."
+        elif has("connection", "timeout", "timed out"):
+            return ("Aura's speech engine stopped answering. Try again, or restart Aura "
+                    "if it keeps happening.")
+        if has("binary not found", "could not execute"):
+            return ("Aura's speech engine is missing. Install Aura again, or build "
+                    "whisper.cpp if you run Aura from source.")
+        if has("model"):
             return "No speech model yet — finish setup to download one."
         return (message or "").strip()
 

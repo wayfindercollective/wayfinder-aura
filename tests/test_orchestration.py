@@ -617,7 +617,7 @@ class TestStopSimplePath:
         app.stop_recording_and_process()
         assert transcribed["called"] is False
         assert app.recorder.cleaned is True
-        # The silence message names the device / points at Settings → Audio.
+        # The silence message names the device / points at Settings → Microphone.
         assert any("audio" in m.lower() or "mic" in m.lower() for m in app.logs)
 
 
@@ -2260,7 +2260,7 @@ class TestSilentMicMessage:
         self._stop(app, recorder, chunked)
 
         expected = ("Your mic “Wireless Stereo Headset” sent no sound at all — "
-                    "it may be muted or switched off (Settings → Audio)")
+                    "it may be muted or switched off (Settings → Microphone)")
         assert self.transcribed == []
         assert f"⚠ {expected}" in app.logs
         assert self.banners == [expected]
@@ -2456,7 +2456,7 @@ class TestSilentMicMessage:
         self._stop(app, self._recorder_from_wav(_all_zero_wav(tmp_path), False), False)
 
         assert self.banners == ["Your mic sent no sound at all — it may be muted or "
-                                "switched off (Settings → Audio)"]
+                                "switched off (Settings → Microphone)"]
 
     def test_blocked_mac_microphone_still_gets_the_permission_message(
         self, app, tmp_path, monkeypatch
@@ -2476,9 +2476,9 @@ class TestSilentMicMessage:
 
     @pytest.mark.parametrize("message", [
         "No speech detected from “USB Type-C Headset” — check the mic's mute/gain, "
-        "reduce steady background noise, or pick another in Settings → Audio",
+        "reduce steady background noise, or pick another in Settings → Microphone",
         "Your mic “USB Type-C Headset” sent no sound at all — it may be muted or "
-        "switched off (Settings → Audio)",
+        "switched off (Settings → Microphone)",
     ])
     def test_device_name_never_reads_as_a_paste_failure(self, message):
         guidance = WApp._error_guidance(None, message)
