@@ -32,6 +32,44 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   install it.
 - **Directions to a setting lead somewhere.** Messages used the names of an
   older Settings page. They now match the page you see.
+- **Long dictations get the time they need.** On a slower computer, a dictation
+  of several minutes could run into a fixed time limit and be lost. The limit
+  now grows with the length of the recording.
+- **What Aura already heard is kept.** If one part of a long dictation gets
+  stuck, the parts that were done are now on the Dictate tab. If a part
+  couldn't be transcribed, Aura says so instead of leaving a silent gap.
+- **Aura notices when the microphone goes away.** If a headset dies while you
+  dictate, Aura stops after 3 seconds, types what it heard and tells you.
+- **A full disk is named.** Aura used to say "No speech detected". Now it says
+  the disk is full, and it warns you before a dictation when space is low.
+- **Linux: typing stops when you switch windows.** The rest of a long dictation
+  no longer lands in another chat or terminal. The full text is on the Dictate
+  tab. This does not work yet with "Type into every app" on Wayland, or with
+  Wayland apps where Aura can't see which window is in front. There it types
+  on as before.
+- **Messages point to the right place for your text.** They said "History",
+  which holds only the first few words. The full text is on the Dictate tab.
+- **Cleanup no longer deletes real words.** "Turn right." was typed as "Turn ."
+  Aura now removes a sound like "um" or "er" only where it is a filler, and
+  leaves words such as "the ER" and "6 mm" alone.
+- **Aura listens in the language you chose.** With a multilingual speech model,
+  Aura still listened in English, so German came out as English. Now it uses
+  your language, or detects it if you chose that.
+- **Names keep their capitals.** "iPhone", "McDonald" and "O'Brien" are typed the
+  way they are written, also at the start of a sentence.
+- **Your Ultra settings survive a license check without an answer.** When Aura
+  couldn't reach the license server, it could put your settings back to Free. Now
+  they stay as you left them, and Aura dictates with the Base model until it can
+  check again.
+- **Aura says when a processor is too old.** The AppImage and the Flatpak need
+  AVX2. Without it, dictation failed with an empty message.
+- **The price and store links are always current.** An updated Aura could go on
+  showing an old saved price.
+- **Mac and Windows: text Aura leaves on the clipboard stays private.** When a
+  paste can't finish, or on Windows when Aura itself is in front, your text no
+  longer shows up in clipboard history or on your other devices.
+- **Clear in History also empties the log file.** It used to clear only the
+  screen.
 - **Mac and Windows: dictations longer than 30 seconds no longer lose
   words.** With Chunk Processing off (always the case on the free tier), a
   long dictation goes to Whisper in one piece. Whisper hears it 30 seconds
@@ -81,26 +119,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   sometimes added "Explanation: …" or "Note: …" about its answer, and Aura
   typed that too. Now, when the answer carries a note or label, Aura types
   your words instead.
-- **Long dictations get the time they need.** On a slower computer, a dictation
-  of several minutes could run into a fixed time limit and be lost. The limit
-  now grows with the length of the recording.
-- **What Aura already heard is kept.** If one part of a long dictation gets
-  stuck, the parts that were done are now on the Dictate tab. If a part
-  couldn't be transcribed, Aura says so instead of leaving a silent gap.
-- **Aura notices when the microphone goes away.** If a headset dies while you
-  dictate, Aura stops after 3 seconds, types what it heard and tells you.
-- **A full disk is named.** Aura used to say "No speech detected". Now it says
-  the disk is full, and it warns you before a dictation when space is low.
-- **Linux: typing stops when you switch windows.** The rest of a long dictation
-  no longer lands in another chat or terminal. The full text is on the Dictate
-  tab. This does not work yet with "Type into every app" on Wayland, or with
-  Wayland apps where Aura can't see which window is in front. There it types
-  on as before.
-- **Messages point to the right place for your text.** They said "History",
-  which holds only the first few words. The full text is on the Dictate tab.
 
 ### Changed
 
+- **One less connection.** Aura no longer contacts Hugging Face every week to
+  look for model updates.
+- **Plainer words about what leaves your computer.** The Beta choice says it
+  sends crash reports, and the Groq panel says your recordings go to Groq. The
+  privacy page, support page and README now match what the app does, and the
+  Ubuntu guide is shorter.
 - **Gemma 3 1B cleans up faster and more often.** Aura now talks to Gemma in
   the chat format it was trained on. In testing, typical cleanup time fell
   from 1.8 s to 1.2 s, and it fixed more dictations instead of handing them
