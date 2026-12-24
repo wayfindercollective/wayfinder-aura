@@ -1394,6 +1394,9 @@ class WelcomePane:
     def _finish_model_download(self, path) -> None:
         if self._destroyed or not self.flow.complete_model_download():
             return
+        if self._model_choice == "base" and self.app.config.get("language", "en") == "en":
+            # "Multilingual" means what it means in Settings: hear any language.
+            self.app.config["language"] = "auto"
         try:
             self.app._on_whisper_model_ready(path)
         except Exception as exc:

@@ -65,7 +65,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   such as "the ER" and "6 mm" alone.
 - **Aura listens in the language you chose.** With a multilingual speech model,
   Aura still listened in English, so German came out as English. Now it uses
-  your language, or detects it if you chose that.
+  your language, or detects it if you chose that. "Multilingual" in the welcome
+  tour now does the same.
 - **Names keep their capitals.** "iPhone", "McDonald" and "O'Brien" are typed the
   way they are written, also at the start of a sentence.
 - **Your Ultra settings survive a license check without an answer.** When Aura

@@ -427,3 +427,22 @@ def test_welcome_names_the_computer_per_platform(monkeypatch, platform_name, nou
     from wayfinder.ui import welcome
     monkeypatch.setattr(welcome.sys, "platform", platform_name)
     assert welcome._device_noun() == noun
+
+
+@pytest.mark.parametrize(("picked", "language", "expected"), [
+    ("base", "en", "auto"), ("base", "de", "de"), ("base.en", "en", "en"),
+])
+def test_multilingual_in_the_tour_hears_other_languages(picked, language, expected):
+    """It kept "en", so a new user's German was typed as English."""
+    from wayfinder.ui.welcome import WelcomePane
+
+    pane = WelcomePane.__new__(WelcomePane)
+    config, saved = {"language": language}, []
+    pane.app = SimpleNamespace(
+        config=config, _on_whisper_model_ready=lambda _path: saved.append(config["language"]))
+    pane.flow = MagicMock()
+    pane._destroyed, pane._model_choice, pane._render_step = False, picked, MagicMock()
+
+    pane._finish_model_download("/models/ggml.bin")
+
+    assert saved == [expected]
