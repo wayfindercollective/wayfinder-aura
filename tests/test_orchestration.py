@@ -1388,6 +1388,45 @@ class TestLostMicrophone:
         assert app.banners == []
 
 
+class TestResetDuringALongRequest:
+    """The old request kept the only worker, so the next dictation timed out unheard."""
+
+    def test_the_next_dictation_does_not_wait_for_it(self, app, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+
+        old_request, heard = threading.Event(), threading.Event()
+        calls = []
+
+        def transcribe(*_a, **_k):
+            calls.append(True)
+            if len(calls) == 1:
+                old_request.wait(10)
+                return "old words"
+            heard.set()
+            return "new words"
+
+        monkeypatch.setattr(wayfinder_main, "transcribe_with_config", transcribe)
+        app.warm_mic.close = lambda: None
+        app.overlay_controller._stop_audio_polling = lambda: None
+        app.overlay_controller.refresh = lambda: True
+        first_worker = app.executor = ThreadPoolExecutor(max_workers=1)
+        try:
+            app.start_recording()
+            app.stop_recording_and_process()
+            app._do_force_reset()
+            assert app.app_state == AppState.IDLE
+            app.start_recording()
+            app.stop_recording_and_process()
+            assert heard.wait(5), "the new dictation waits behind the abandoned one"
+        finally:
+            old_request.set()
+            first_worker.shutdown()
+            app.executor.shutdown()
+        app.executor = SyncExecutor()   # for the typing
+        app.pump_events()
+        assert app.last_transcription == "new words"
+
+
 class TestFullDisk:
     """A full disk was reported as "No speech detected"."""
 

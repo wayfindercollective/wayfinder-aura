@@ -26842,6 +26842,10 @@ class WayfinderApp(ctk.CTk):
         self.session_generation += 1
         _abandon_transcription_requests()
         self.log("🧹 Reset — returning to idle")
+        if self.app_state == AppState.PROCESSING:
+            # The request in flight can hold the one worker for minutes after a long
+            # recording; the next dictation must not queue behind it.
+            self.executor = ThreadPoolExecutor(max_workers=1)
 
         # Cancel any pending delayed overlay reset / recording duration timer.
         for attr in ("_finish_injection_job", "_duration_update_job"):
