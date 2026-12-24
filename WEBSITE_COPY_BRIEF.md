@@ -49,12 +49,12 @@ Public product name for the paid tier: **Ultra** only.
 | Large models (medium, large-v3-turbo) | — | ✅ |
 | Faster-Whisper backend | — | ✅ |
 | Cloud transcription (your keys) | — | ✅ |
-| Unlimited-length chunked recording | — | ✅ |
+| Long dictations processed in chunks while you talk | — | ✅ |
 | Tone presets & voice profiles | — | ✅ |
 | Custom vocabulary | — | ✅ |
 | Accuracy controls & audio preprocessing | ✅ | ✅ |
 
-Ultra is one-time — no subscription: **$29.99 until 30 June 2027, then $60 from 1 July 2027**. Activate a key in-app; works offline after activation.
+Ultra is one-time — no subscription: **$29.99 until 30 June 2027, then $60 from 1 July 2027**. Activate a key in-app; works offline for a limited time between license checks.
 
 ## Defaults to advertise
 

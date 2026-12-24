@@ -535,8 +535,8 @@ def test_support_documents_activation_slot_recovery_without_full_key_disclosure(
     support = (REPO / "SUPPORT.md").read_text(encoding="utf-8")
     normalized = " ".join(support.split())
 
-    assert "up to three activated devices" in normalized
-    assert "does not release a server activation slot" in normalized
+    assert "up to five activated devices" in normalized  # LICENSE-SERVICE-CONTRACT.md
+    assert "Aura then says whether the slot was freed" in normalized
     assert "support@wayfindercoaching.net" in normalized
     assert "last four characters" in normalized
     assert "Never post your purchase email or full license key" in normalized
@@ -628,6 +628,21 @@ def test_ubuntu_guide_never_sends_a_download_user_to_a_compiler():
     # Free runs on the processor, so the plain build comes before the GPU one.
     assert source.index("cmake -B build\n") < source.index("-DGGML_VULKAN=ON")
     assert "3090" not in guide
+
+
+def test_documents_do_not_promise_more_than_the_app_does():
+    texts = {
+        name: " ".join((REPO / name).read_text(encoding="utf-8").split())
+        for name in ("README.md", "WEBSITE_COPY_BRIEF.md", "docs/STOREFRONT-MARKETING-HANDOFF.md",
+                     f"flatpak/{APP_ID}.metainfo.xml")
+    }
+    for name, text in texts.items():
+        for claim in ("keep working offline", "works offline after activation",
+                      "Activate online once", "nlimited-length", "nstant paste",
+                      "without rewriting it", "in any game"):
+            assert claim not in text, (name, claim)
+    # The signed license expires and is renewed online (license.load_stored_license).
+    assert "Ultra then works offline for a limited time" in texts["README.md"]
 
 
 def test_pyinstaller_spec_keeps_linux_tray_dbus_integrations_optional():

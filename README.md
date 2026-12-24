@@ -64,7 +64,7 @@ does not regress the Linux app.
 | 🖥️ **Glassmorphic overlay** | Always-visible recording status, designed for Wayland |
 | 🎧 **Smart mic handling** | Picker shows exactly the mics your OS sees; selections survive device renumbering |
 | 🕹️ **Steam Deck workflow** | Trigger dictation from a back button with the bundled host helper |
-| 📋 **Flexible output** | Instant paste or simulated typing at your preferred speed |
+| 📋 **Flexible output** | Typed at your cursor at the speed you choose |
 
 ## Free vs Ultra
 
@@ -82,14 +82,15 @@ watermarked demo. Ultra adds speed, model choice, long-form tools, and styles.
 | Large models (medium, large-v3-turbo) — GPU-accelerated too | — | ✅ |
 | Faster-Whisper backend (CTranslate2) | — | ✅ |
 | Cloud transcription (Groq / OpenAI, your keys) | — | ✅ |
-| Unlimited-length chunked recording | — | ✅ |
+| Long dictations processed in chunks while you talk | — | ✅ |
 | Tone presets & voice profiles | — | ✅ |
 | Custom vocabulary | — | ✅ |
 | Audio preprocessing | ✅ | ✅ |
 
 Ultra is a one-time purchase — no subscription, ever. It costs **$29.99 until
 30 June 2027, then $60 from 1 July 2027**. Hit **Get Ultra** in the app, enter your license key, done.
-Keys activate online once and keep working offline.
+Keys activate online. Ultra then works offline for a limited time, and Aura
+renews the license when it can reach the activation server.
 
 ## Install
 
@@ -238,8 +239,8 @@ most machines, and hotkeys are fully rebindable in Settings.
 
 ## Output styles (Ultra)
 
-Normal needs no model; the other styles use the local LLM to guide your
-transcript without rewriting it:
+Normal needs no model. The other styles reword your transcript with a local
+language model, and need Qwen3 4B (a 2.5 GB download):
 
 - **Normal** — instantly removes um/uh and doubled small words, no model needed.
 - **Professional** — clean, business-appropriate phrasing.
@@ -254,7 +255,7 @@ third one. Try typing something on the Style tab.)
 
 Wayfinder Aura runs on SteamOS with a CPU-tuned build that avoids the APU's
 instruction-set pitfalls. Bind a back button (R4 works great) to toggle
-dictation from Game Mode. Voice-to-chat in any game, no keyboard needed.
+dictation from Game Mode.
 
 For a fresh Deck, use the GitHub Flatpak plus the rootless host-helper
 installer from Desktop Mode:

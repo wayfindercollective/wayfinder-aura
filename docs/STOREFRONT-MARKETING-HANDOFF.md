@@ -141,18 +141,18 @@ Public tier name: **Ultra only** (not “Premium” in user-facing copy).
 | Base/Base.en speech model | Tiny, Small, Medium, Turbo, and Large speech models |
 | um/uh removal, no AI model | Local cleanup models that tidy punctuation and match a tone |
 | Overlay + tray | Faster-Whisper backend |
-| Instant paste / typing | Cloud transcription + cleanup with **user’s** API keys |
-| | Chunked / unlimited-length recording |
+| Text typed at your cursor | Cloud transcription + cleanup with **user’s** API keys |
+| | Long dictations processed in chunks while you talk |
 | | Tone presets & voice profiles |
 | | Custom vocabulary |
 
 **Pricing story (must stay consistent with the app)**
 
-- Regular: **$60** one-time  
-- Launch: **$29.99** one-time  
+- Regular: **$60** one-time, from 1 July 2027  
+- Launch: **$29.99** one-time, until 30 June 2027  
 - Checkout currently charges **$29.99 + $0.90 fee = $30.89**  
 - No subscription  
-- Activate online once → works offline  
+- Activate online → works offline for a limited time between license checks  
 - In-app: **Get Ultra** / Buy Now → checkout; **More Info** → landing  
 
 ### Privacy claims (honest — do not oversell)
@@ -288,14 +288,14 @@ Keep the clean form. Add a compact left or sidebar block:
 - Faster GPU dictation on long sessions  
 - Large / turbo models  
 - Tone presets & custom vocabulary  
-- Unlimited-length recording  
+- Long dictations processed while you talk  
 - Optional cloud with *your* keys  
 
 **After you pay**
 1. Check email for license key  
 2. Open Wayfinder Aura  
 3. Settings → License → paste key  
-4. Ultra works offline after activation  
+4. Ultra works offline for a limited time between license checks  
 
 Show: `$29.99` launch · was `$60` (if claimed) · + processing fee as today · 7-day refund  
 
@@ -319,7 +319,7 @@ Show: `$29.99` launch · was `$60` (if claimed) · + processing fee as today · 
 - Large & turbo models for higher accuracy  
 - Tone presets (Professional, Casual, Dev, Personal)  
 - Custom vocabulary for names and jargon  
-- Unlimited-length / chunked recording  
+- Long dictations processed in chunks while you talk  
 - Optional cloud backends with **your** API keys  
 
 ### Free bullets

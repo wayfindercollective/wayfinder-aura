@@ -70,8 +70,8 @@ the focused game may also receive its normal right-stick-click action.
 
 ## How dictation gets triggered
 
-Fresh app installs use **Super+F2** for record toggle and **Super+F3** for
-style cycle. Existing legacy configs may still keep bare F3/F10, but the Steam
+Fresh app installs use **Ctrl+Alt+Space** for record toggle and
+**Ctrl+Alt+Enter** for style cycle. Existing legacy configs may still keep bare F3/F10, but the Steam
 Deck path should not depend on any in-sandbox keyboard listener. Controller
 and side-grid triggers go through the host-side daemon below, which sends
 commands directly to the app's Unix socket.
