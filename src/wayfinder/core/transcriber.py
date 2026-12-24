@@ -4215,6 +4215,17 @@ def dictating_english(config: dict) -> bool:
     return str(language or "en").lower() == "en"
 
 
+# Names with a capital inside: McDonald, O'Brien, MacBook, YouTube, d'Arc, iPhone.
+# Noise has a stray one: "WeLL", "MaiNE'S", "cAn't".
+_CAPS_NAME = re.compile(
+    r"(?:[A-Z][a-z]*(?:[A-Z][a-z]{2,})+|i(?:Phone|Pad|Cloud|Mac|OS|Tunes)|eBay|macOS)s?")
+_ELIDED_NAME = re.compile(r"\W*[dl]['\u2019][A-Z][a-z]{2,}\W*")
+
+
+def _is_caps_name(word: str, letters: str) -> bool:
+    return bool(_CAPS_NAME.fullmatch(letters) or _ELIDED_NAME.fullmatch(word))
+
+
 def normalize_whisper_caps(text: str, english: bool = True) -> str:
     """
     Fix random ALL CAPS and chaotic mixed-case words from Whisper.
@@ -4277,8 +4288,9 @@ def normalize_whisper_caps(text: str, english: bool = True) -> str:
             continue
 
         # Catch any remaining chaotic case (e.g., "mE", "WeLL", "cAn't", "MaiNE'S")
-        # Normal patterns: "hello" (lower), "Hello" (title) — anything else is Whisper noise
-        if not clean.islower() and not clean.istitle():
+        # Normal patterns: "hello" (lower), "Hello" (title), "McDonald" (a name) —
+        # anything else is Whisper noise
+        if not clean.islower() and not clean.istitle() and not _is_caps_name(word, clean):
             if is_sentence_start:
                 new_word = word[0].upper() + word[1:].lower()
             else:
@@ -4307,15 +4319,15 @@ def ensure_punctuation_postprocess(text: str) -> str:
     
     text = text.strip()
     
-    # Capitalize first letter
-    if text and text[0].islower():
+    # Capitalize first letter (not in a name written without one: "iPhone")
+    if text and text[0].islower() and not text[1:2].isupper():
         text = text[0].upper() + text[1:]
     
     # Capitalize after sentence-ending punctuation (. ! ?)
     def capitalize_after_punct(match):
         return match.group(1) + match.group(2).upper()
     
-    text = re.sub(r'([.!?]\s+)([a-z])', capitalize_after_punct, text)
+    text = re.sub(r'([.!?]\s+)([a-z])(?![A-Z])', capitalize_after_punct, text)
     
     # Ensure text ends with punctuation
     if text and text[-1] not in '.!?':
