@@ -356,18 +356,20 @@ def _format_model_path_notice(notice: dict) -> tuple[str, bool]:
         return f"📦 {name} moved to persistent model storage ({where})", False
     if key == "llama_cpp_model_path":
         return (
-            f"⚠ Cleanup model {name} is missing from disk — download it again in "
-            "Settings → Post-Processing → LLM Model."
+            f"⚠ Cleanup model {name} is missing from disk. To download it again, "
+            "turn on “Show advanced settings”, then Settings → Models & Processing."
         ), True
     if replacement:
         return (
             f"⚠ Speech model {name} is missing from disk — using "
-            f"{_model_display_name(replacement)} for now. Download it again in "
-            "Settings → Whisper Models."
+            f"{_model_display_name(replacement)} for now. To download it again, "
+            "turn on “Show advanced settings”, then Settings → Models & Processing → "
+            "Whisper model catalog."
         ), True
     return (
-        f"⚠ Speech model {name} is missing from disk — download it again in "
-        "Settings → Whisper Models."
+        f"⚠ Speech model {name} is missing from disk. To download it again, "
+        "turn on “Show advanced settings”, then Settings → Models & Processing → "
+        "Whisper model catalog."
     ), True
 
 
@@ -3502,8 +3504,8 @@ def hotkey_listener(
                         regrab_retries -= 1
                         if regrab_retries == 0:
                             log("⚠️ Couldn't re-grab the device after Game Mode — pick it again "
-                                "in Settings → Advanced → System → Hotkey Devices if its keys leak to "
-                                "other apps")
+                                "in Settings → Hotkey & System → Hotkey input device (with “Show "
+                                "advanced settings” on) if its keys leak to other apps")
 
             # No devices: wait (honoring shutdown) and rescan instead of dying — a slept
             # wireless keyboard or USB re-enumeration then recovers automatically.
@@ -12120,7 +12122,7 @@ class WayfinderApp(ctk.CTk):
                 if compat.get("effective_intensity") != compat.get("requested_intensity"):
                     self.log(
                         "🎭 …but the current LLM model is too small for caricature. "
-                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Post-Processing — "
+                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Models & Processing — "
                         "or use Cloud AI (Ultra) for the best results."
                     )
             except Exception:
@@ -12601,7 +12603,7 @@ class WayfinderApp(ctk.CTk):
                 if compat.get("effective_intensity") != compat.get("requested_intensity"):
                     self.log(
                         "💪 …but the current LLM model is too small for strong mode. "
-                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Post-Processing — "
+                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Models & Processing — "
                         "or use Cloud AI (Ultra) for the best results."
                     )
             except Exception:
@@ -13059,7 +13061,8 @@ class WayfinderApp(ctk.CTk):
                      "typing tools; turn 'Type into every app' off and on to retry")
             self._show_error_banner(
                 "Typing into every app is unavailable right now, so text may reach X11 "
-                "apps only. Turn Settings → Advanced → System → Type into every app off and on to retry.")
+                "apps only. To retry, turn on “Show advanced settings”, then switch Settings → "
+                "Hotkey & System → Type into every app off and on.")
             return
         # A restarted portal took the session down with it; a session the
         # desktop (or the user, revoking it) ended stays ended.
@@ -13070,7 +13073,8 @@ class WayfinderApp(ctk.CTk):
                  "Aura restarts")
         self._show_error_banner(
             "Your desktop ended Aura's typing session, so text may reach X11 apps only. "
-            "Turn Settings → Advanced → System → Type into every app off and on to start it again.")
+            "To start it again, turn on “Show advanced settings”, then switch Settings → "
+            "Hotkey & System → Type into every app off and on.")
 
     @staticmethod
     def _portal_failure_retryable(detail: str) -> bool:
@@ -13144,7 +13148,8 @@ class WayfinderApp(ctk.CTk):
                 pass
         self._show_error_banner(
             "Aura types into X11 apps and games only: the desktop's remote-control request "
-            "was declined. Turn on Settings → Advanced → System → Type into every app to be asked again.")
+            "was declined. To be asked again, turn on “Show advanced settings”, then Settings → "
+            "Hotkey & System → Type into every app.")
 
     def _on_portal_typing_toggled(self) -> None:
         """Settings switch: type through the desktop portal (Wayland)."""
@@ -14632,7 +14637,7 @@ class WayfinderApp(ctk.CTk):
                     self.log(
                         f"⚠ Large v3 Turbo Q5 download: {message}. Stopped trying after "
                         f"{ULTRA_MODEL_MAX_FAILURES} failed attempts. "
-                        "Get it any time in Settings ▸ Whisper Model."
+                        "Get it any time in Settings → Premium model."
                     )
                     return
                 self.log(
@@ -14640,7 +14645,7 @@ class WayfinderApp(ctk.CTk):
                     + (
                         "Aura tries again next time you open it."
                         if self.config.get(ULTRA_MODEL_PENDING_KEY)
-                        else "Get it any time in Settings ▸ Whisper Model."
+                        else "Get it any time in Settings → Premium model."
                     )
                 )
 
@@ -25892,12 +25897,12 @@ class WayfinderApp(ctk.CTk):
         if digital_silence:
             mic = f"Your mic “{name}”" if name else "Your mic"
             return (f"{mic} sent no sound at all — it may be muted or switched off "
-                    "(Settings → Audio)")
+                    "(Settings → Microphone)")
         if name:
             return (f"No speech detected from “{name}” — check the mic's mute/gain, "
-                    "reduce steady background noise, or pick another in Settings → Audio")
+                    "reduce steady background noise, or pick another in Settings → Microphone")
         return ("No speech detected — check mic mute/gain, the selected device, "
-                "or steady background noise (Settings → Audio)")
+                "or steady background noise (Settings → Microphone)")
 
     def _stop_chunked_recording(self, gen=None):
         """Stop chunked recording and process all chunks."""
@@ -26727,7 +26732,8 @@ class WayfinderApp(ctk.CTk):
                    "no text injection tool"):
                 return message.split("Injection: ", 1)[-1]
             return ("Couldn't type the text — click into a text box and try again. On Wayland, "
-                    "check Settings → Advanced → System → Type into every app.")
+                    "turn on “Show advanced settings” and check Settings → Hotkey & System → "
+                    "Type into every app.")
         config = getattr(self, "config", None) or {}
         if (has("cloud", "api key") or config.get("processing_mode") == "remote"
                 or config.get("transcription_backend") in ("groq_whisper", "openai_whisper")):

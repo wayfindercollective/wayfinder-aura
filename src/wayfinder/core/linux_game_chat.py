@@ -371,7 +371,8 @@ def _xdotool(*args: str, timeout: float = 10) -> None:
     except FileNotFoundError:
         err = InjectionError(
             "xdotool not found: install xdotool, or let Aura type through the desktop "
-            "(Settings → Advanced → System → Type into every app)")
+            "(turn on “Show advanced settings”, then Settings → Hotkey & System → "
+            "Type into every app)")
         err.proven_pre_delivery = True
         raise err from None
     except subprocess.TimeoutExpired:

@@ -107,7 +107,7 @@ Try these before filing an issue — they cover the most common problems.
 ### "No audio detected" after recording
 
 - Your mic is muted, or the wrong input device is selected.
-- Open **Settings → Audio** and pick your microphone, or choose
+- Open **Settings → Microphone** and pick your microphone, or choose
   **Auto-detect**.
 - The app stores your mic **by name**, so it survives PipeWire device
   renumbering. If you recently changed audio hardware, re-select it.
@@ -229,7 +229,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 
 ### UI is too small (e.g. 4K)
 
-- Press **Ctrl + Plus**, or open **Settings → Advanced → System → UI Scale**.
+- Press **Ctrl + Plus**, or turn on **Show advanced settings** and open
+  **Settings → Hotkey & System → UI scale**.
 
 ### Text typed into the wrong place (or nowhere) on Wayland
 
@@ -242,8 +243,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 - **Approve the portal prompt.** The first time, the desktop asks whether Aura
   may type in every app (the activity log says so, then shows
   “✓ Text injection: desktop portal”). If you declined, Aura says so on the Dictate tab and
-  turns **Settings → Advanced → System → Type into every app** off: turn it back on to be
-  asked again. KDE shows a
+  turns **Settings → Hotkey & System → Type into every app** off (turn on **Show advanced
+  settings** to see it): turn it back on to be asked again. KDE shows a
   “Remote Control” icon in the tray while Aura runs; that is the portal's own
   indicator. Without the approval the Flatpak types with xdotool, which
   reaches X11/XWayland apps and games only.
@@ -261,7 +262,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 - **Auto press Enter after dictation** is off by default. When enabled, it sends
   Enter after injection and can immediately submit chat messages, terminal
   commands, or AI prompts.
-- Disable it under **Settings → System** anywhere you need to review dictated
+- Disable it under **Settings → Hotkey & System** (turn on **Show advanced
+  settings** to see it) anywhere you need to review dictated
   text before submission.
 
 ### Overlay jumps when I hit record / “Listening…”

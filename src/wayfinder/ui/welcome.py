@@ -1171,7 +1171,8 @@ class WelcomePane:
         self._body_label(
             body,
             "Sends chat messages or adds a new line. "
-            "You can change this in Settings → System.",
+            "To change it later, turn on “Show advanced settings”, then "
+            "Settings → Hotkey & System.",
             muted=True, pady=(SPACING["sm"], 0),
         )
         if self._typing_tool_missing():

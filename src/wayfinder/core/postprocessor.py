@@ -756,7 +756,7 @@ def style_availability(config: dict, check_model_file: bool = True) -> Dict[str,
             if not config.get("post_processing_enabled", True):
                 reason = "Turn on Post-Processing in Settings to use styles."
             elif model_missing:
-                reason = "Download a cleanup model in Settings ▸ Post-Processing (Qwen3 4B for styles)."
+                reason = "Download a cleanup model in Settings → Models & Processing (Qwen3 4B for styles)."
             elif intensity == "strong" and not strong_ok:
                 reason = f"Strong needs a larger model than {pretty} (Qwen3 4B or cloud)."
             elif support and (tone, intensity) in support.get("unsupported", ()):

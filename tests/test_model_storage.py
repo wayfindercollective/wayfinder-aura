@@ -46,7 +46,7 @@ def test_missing_speech_model_is_logged_and_shown_on_dictate_tab(monkeypatch):
     assert len(logs) == 1
     assert "Large v3 Turbo Q5" in logs[0]
     assert "Base (English)" in logs[0]
-    assert "Whisper Models" in logs[0]
+    assert "Whisper model catalog" in logs[0]
     assert len(banners) == 1 and "Large v3 Turbo Q5" in banners[0]
     assert not banners[0].startswith("⚠")
 
@@ -63,7 +63,7 @@ def test_missing_cleanup_model_points_at_llm_setting(monkeypatch):
 
     wm.WayfinderApp._surface_model_path_notices(app)
 
-    assert "Gemma 3 1B" in logs[0] and "LLM Model" in logs[0]
+    assert "Gemma 3 1B" in logs[0] and "Models & Processing" in logs[0]
     assert banners and "Gemma 3 1B" in banners[0]
 
 
