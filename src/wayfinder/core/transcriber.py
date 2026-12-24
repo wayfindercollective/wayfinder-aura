@@ -4198,6 +4198,10 @@ _PRESERVE_CAPS = {
 }
 
 
+# Also everyday words: only capitals the engine wrote itself mean the acronym.
+_EVERYDAY_WORDS = frozenset({"us", "rest", "led", "ram", "dom"})
+
+
 def _fits_one_window(audio_path: str) -> bool:
     """Whether the recording fits the 30 s Whisper hears at once.
 
@@ -4276,6 +4280,10 @@ def normalize_whisper_caps(text: str, english: bool = True) -> str:
 
         # "the ER": in lowercase it is a filler sound, which cleanup removes.
         if english and clean == "ER":
+            result.append(word)
+            continue
+
+        if english and clean.lower() in _EVERYDAY_WORDS and (clean.islower() or clean.istitle()):
             result.append(word)
             continue
 

@@ -331,6 +331,14 @@ def test_stray_capitals_are_still_repaired(noise):
     assert T.normalize_whisper_caps(f"we met {noise} there") == f"we met {noise.lower()} there"
 
 
+def test_everyday_words_are_not_acronyms():
+    said = "They gave us the rest of the food, and she led the team. Rest now."
+    assert T.normalize_whisper_caps(said) == said
+    written = "The US army, an LED lamp, a REST API and more RAM."
+    assert T.normalize_whisper_caps(written) == written
+    assert T.normalize_whisper_caps("the api and the gpu") == "the API and the GPU"
+
+
 def test_common_word_terms_keep_the_texts_casing():
     assert T.snap_near_vocabulary("the main thing", TERMS) == "the main thing"
 
