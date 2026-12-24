@@ -59,8 +59,8 @@ shortcut in your desktop settings that runs
 
 - **Wayland session (Ubuntu's default GNOME, or KDE Plasma):** nothing to
   install. Aura types through the desktop's RemoteDesktop portal after you
-  approve its prompt once (verified on KDE Plasma; GNOME 45+, which Ubuntu
-  24.04 ships, is expected to work the same way but is not yet verified).
+  approve its prompt once (verified on KDE Plasma and on the GNOME that
+  Ubuntu 24.04 ships).
 - **X11 session:** the AppImage needs xdotool, which it does not include:
   `sudo apt install -y xdotool`. The Flatpak brings its own.
 - **ydotool is not an option on Ubuntu 22.04/24.04:** their `ydotool` package
