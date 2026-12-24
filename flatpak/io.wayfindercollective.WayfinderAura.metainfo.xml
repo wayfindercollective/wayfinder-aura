@@ -26,8 +26,8 @@
       speech-to-text transcription runs
       offline on your device with whisper.cpp. In local mode your voice never leaves your
       computer.
-      Optional cloud transcription backends are available if you choose to enable them, and the
-      app checks online for model updates (this can be turned off in config.json).
+      Optional cloud transcription backends are available if you choose to enable them. The app
+      goes online for its model list and to check for a new version; neither sends audio or text.
     </p>
     <p>
       Free tier includes Base/Base.en transcription on CPU, local minimal cleanup, hotkeys,

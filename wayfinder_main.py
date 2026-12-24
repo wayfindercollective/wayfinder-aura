@@ -16132,18 +16132,14 @@ class WayfinderApp(ctk.CTk):
                     self.log(f"💡 Start daemon: {_svc}")
     
     def _check_model_updates_background(self) -> None:
-        """Check for model updates in a background thread (non-blocking)."""
+        """Hint at a newer model than the one in use, from its file name; no network."""
         if not self.config.get("check_for_model_updates", True):
             return
 
         def _check():
             try:
-                from wayfinder.core.model_updates import check_for_updates, get_available_upgrades
+                from wayfinder.core.model_updates import get_available_upgrades
 
-                # Check for repo updates
-                results = check_for_updates()
-
-                # Also check if user could upgrade their current model
                 model_path = self.config.get("llama_cpp_model_path", "")
                 upgrade = get_available_upgrades(model_path)
 

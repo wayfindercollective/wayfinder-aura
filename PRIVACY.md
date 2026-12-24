@@ -96,14 +96,6 @@ or catch a refund/revocation.
 Removing a license also contacts the server, with your key, the same
 `machineId` and your signed license token, to free this computer's place.
 
-## Weekly model-update check
-
-By default the app checks online (the Hugging Face API) about **once a week**
-to see whether newer transcription/cleanup models are available, and offers them
-for download. This is a simple version check — no audio or transcript is
-involved. There is no switch for it in Settings; to turn it off, set
-`check_for_model_updates` to `false` in `config.json`.
-
 ## Crash reports (Beta: on; Stable: off)
 
 When Aura crashes or hits an error it didn't expect, it can send a crash
@@ -188,36 +180,34 @@ activity-log line naming the game when one is recognized.
 
 Wayfinder Aura contains no analytics or usage telemetry. It does not track how
 you use the app. The network activity is exactly the following; none of it
-carries your audio or transcripts unless you enable a cloud backend (item 6):
+carries your audio or transcripts unless you enable a cloud backend (item 5):
 
 1. **Model catalog, at every launch.** Aura fetches the list of downloadable
    models from the Wayfinder Models CDN and keeps a copy for 6 hours. The
    request carries no license data, audio, or text. There is no Settings
    switch for it.
-2. **Model-update check, weekly** (Hugging Face API). Off with
-   `check_for_model_updates: false` in `config.json`.
-3. **App-release check, daily** (GitHub Releases API), which shows an "Update
+2. **App-release check, daily** (GitHub Releases API), which shows an "Update
    available" banner. Off with `check_for_app_updates: false` in `config.json`.
    Pressing **Install Update** (or **Get Update**) downloads the new version
    from this repository's GitHub releases. On the Mac, Windows and the AppImage
    Aura checks it, installs it and restarts; otherwise (the Flatpak, or a
    failed check) it opens the downloaded file or the download link for you.
-4. **Model downloads, when you ask for them, and once at Ultra setup.** When
+3. **Model downloads, when you ask for them, and once at Ultra setup.** When
    Ultra is first set up with GPU acceleration on and the free Base model
    still selected, Aura downloads the Ultra speech model (Large v3 Turbo Q5)
    by itself. Models come from Hugging Face or the Wayfinder Models CDN,
    depending on the model. Ultra models are served only by the CDN, and those
    requests carry your signed license token as a `Bearer` header. The token is
    never sent to Hugging Face.
-5. **The feedback form, only when you press Send feedback.** It sends your
+4. **The feedback form, only when you press Send feedback.** It sends your
    message, your email address if you typed one, the app version, your plan
    (free or ultra), and your operating system description to the Wayfinder
    feedback service. Delivery is not guaranteed; if the form cannot send, it
    says so.
-6. **Cloud transcription/cleanup backends** (off by default; your own keys).
-7. **License activation** (only if you activate an Ultra license), as
+5. **Cloud transcription/cleanup backends** (off by default; your own keys).
+6. **License activation** (only if you activate an Ultra license), as
    described above.
-8. **Crash reports** (on for Beta, off for Stable; Settings → Advanced → System →
+7. **Crash reports** (on for Beta, off for Stable; Settings → Advanced → System →
    Send crash reports), as described above. They never carry audio or text.
 
 ## Questions

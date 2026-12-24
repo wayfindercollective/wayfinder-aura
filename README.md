@@ -34,11 +34,10 @@ does not regress the Linux app.
 
 - **Local by default.** Out of the box, speech-to-text runs locally — no audio
   uploads. Optional cleanup also runs locally when enabled. Cloud backends
-  (OpenAI/Groq/Anthropic) are opt-in and off by default. The app checks online
-  for model updates weekly (off via `check_for_model_updates` in `config.json`)
-  and fetches the model catalog at launch, checks GitHub for a new version once
-  a day, and contacts the activation server for a license. Beta builds send
-  crash reports unless you turn them off. [PRIVACY.md](PRIVACY.md) lists every
+  (OpenAI/Groq/Anthropic) are opt-in and off by default. The app
+  fetches the model catalog at launch, checks GitHub for a new version once a
+  day, and contacts the activation server for a license. Beta builds send crash
+  reports unless you turn them off. [PRIVACY.md](PRIVACY.md) lists every
   connection.
 - **Reliable where it counts.** Free runs the broadly compatible Base model on
   CPU. Ultra unlocks Vulkan acceleration on supported AMD, Intel, and NVIDIA

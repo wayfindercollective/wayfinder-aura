@@ -550,7 +550,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "openai_base_url": "",  # Custom base URL for OpenAI-compatible APIs (xAI Grok: "https://api.x.ai/v1")
     
     # Model update checking
-    "check_for_model_updates": True,  # Check HuggingFace for newer models on startup (once/day)
+    "check_for_model_updates": True,  # On startup, hint at a newer model than the one in use (no network)
     "dismissed_updates": [],  # List of update keys the user dismissed
 
     # App update checking

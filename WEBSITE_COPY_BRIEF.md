@@ -18,7 +18,7 @@ _Source of truth for public product copy. Keep in sync with `README.md` Free vs 
 ### 1. Local by default
 - Speech-to-text runs locally out of the box; optional AI cleanup also runs locally when enabled
 - No audio uploads unless you enable cloud backends and supply your own keys
-- Weekly model-update checks are toggleable; license activation contacts the server, and again from time to time to renew
+- The app fetches its model list at launch and checks for a new version daily; license activation contacts the server, and again from time to time to renew
 
 ### 2. Fast where it counts
 - Ultra unlocks Vulkan GPU acceleration (AMD / Intel / NVIDIA) with CPU auto-fallback
@@ -72,7 +72,7 @@ Ultra is one-time — no subscription: **$29.99 until 30 June 2027, then $60 fro
 Must prove the product in ~5 seconds:
 
 1. Hero still or GIF: record → process → text at cursor  
-2. Privacy claim with honest caveats (local default; optional cloud; model-update check; license activation)  
+2. Privacy claim with honest caveats (local default; optional cloud; model list and new-version check; license activation)  
 3. Price: one-time Ultra, $29.99 until 30 June 2027, then $60 from 1 July 2027  
 4. Install path (Flatpak when ready)  
 5. Screenshots from `screenshots/` (recording + overlay preferred)

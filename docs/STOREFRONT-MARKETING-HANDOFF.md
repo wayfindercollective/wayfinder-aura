@@ -160,12 +160,12 @@ Public tier name: **Ultra only** (not “Premium” in user-facing copy).
 Safe:
 
 - Local by default; no audio upload unless user enables cloud + provides keys  
-- Model-update check is optional / toggleable  
+- The model list and new-version check never carry audio or text  
 - License activation contacts server with key + machine id  
 
 Unsafe / avoid:
 
-- “100% offline forever / never contacts network” (activation + optional model updates)  
+- “100% offline forever / never contacts network” (activation, model list, new-version check)  
 - “Flathub available” until it actually is  
 - macOS/Windows as first-class Aura platforms until builds are real  
 
