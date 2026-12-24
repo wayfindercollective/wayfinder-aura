@@ -317,7 +317,7 @@ def test_lowercased_terms_get_their_spelling_back():
 
 @pytest.mark.parametrize("name", [
     "McDonald", "O'Brien", "iPhone", "iPhones", "MacBook", "YouTube", "d'Arc", "LeBron",
-    "PyTorch", "McDonald's,",
+    "PyTorch", "McDonald's,", "O'Brien's",
 ])
 def test_names_keep_their_inner_capital(name):
     assert T.normalize_whisper_caps(f"we met {name} there") == f"we met {name} there"
@@ -325,7 +325,8 @@ def test_names_keep_their_inner_capital(name):
         f"iPhone and {name}. iPhone too.")
 
 
-@pytest.mark.parametrize("noise", ["WeLL", "cAn't", "MaiNE'S", "OkaY", "CaN", "mE", "dICTATION", "lAst"])
+@pytest.mark.parametrize("noise", ["WeLL", "cAn't", "MaiNE'S", "OkaY", "CaN", "mE", "dICTATION", "lAst",
+                                   "THis", "WHat", "HEllo"])
 def test_stray_capitals_are_still_repaired(noise):
     assert T.normalize_whisper_caps(f"we met {noise} there") == f"we met {noise.lower()} there"
 

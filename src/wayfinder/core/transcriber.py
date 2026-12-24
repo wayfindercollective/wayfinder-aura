@@ -4216,10 +4216,10 @@ def dictating_english(config: dict) -> bool:
 
 
 # Names with a capital inside: McDonald, O'Brien, MacBook, YouTube, d'Arc, iPhone.
-# Noise has a stray one: "WeLL", "MaiNE'S", "cAn't".
+# Noise has a stray one: "WeLL", "MaiNE'S", "cAn't", "THis".
 _CAPS_NAME = re.compile(
-    r"(?:[A-Z][a-z]*(?:[A-Z][a-z]{2,})+|i(?:Phone|Pad|Cloud|Mac|OS|Tunes)|eBay|macOS)s?")
-_ELIDED_NAME = re.compile(r"\W*[dl]['\u2019][A-Z][a-z]{2,}\W*")
+    r"(?:[A-Z][a-z]+(?:[A-Z][a-z]{2,})+|i(?:Phone|Pad|Cloud|Mac|OS|Tunes)|eBay|macOS)s?")
+_ELIDED_NAME = re.compile(r"\W*(?:O|[dl])['\u2019][A-Z][a-z]{2,}(?:['\u2019]s)?\W*")
 
 
 def _is_caps_name(word: str, letters: str) -> bool:
