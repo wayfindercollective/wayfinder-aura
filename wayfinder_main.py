@@ -25168,6 +25168,7 @@ class WayfinderApp(ctk.CTk):
                 self._gpu_setup_notice_logged = False
             self.session_generation += 1
             gen = self.session_generation
+            self._close_lost_mic = False
             # Taken with the generation: each request of this dictation, a
             # re-heard chunk included, runs under it (Sol mac r6).
             tokens = getattr(self, "_request_tokens", None)
@@ -25669,12 +25670,10 @@ class WayfinderApp(ctk.CTk):
             self, self.session_generation,
             "Your microphone stopped sending sound. Aura typed what it heard until then.",
         )
+        # The next dictation opens a microphone afresh, not this dead stream. Closed
+        # only once this one is typed: a close that hangs restarts Aura on a Mac.
+        self._close_lost_mic = True
         self.stop_recording_and_process()
-        # The next dictation opens a microphone afresh, not this dead stream.
-        try:
-            self.warm_mic.close()
-        except Exception:
-            pass
 
     def _long_audio_extra_s(self) -> float:
         """What the processing timer gains for a recording longer than 30 s.
@@ -26667,6 +26666,12 @@ class WayfinderApp(ctk.CTk):
         # After a few failed retries, fall through and reset app state anyway — the overlay's
         # own watchdog / the health-check supervisor will recover the overlay separately.
         self.update_state(AppState.IDLE)
+        if getattr(self, "_close_lost_mic", False):
+            self._close_lost_mic = False
+            try:
+                self.warm_mic.close()
+            except Exception:
+                pass
         # Apply any overlay restart that was deferred during processing/inject so
         # a wedged child is still recovered — but only after focus-critical work.
         try:
@@ -26878,6 +26883,7 @@ class WayfinderApp(ctk.CTk):
 
         # Drop the warm capture stream too — a reset is a full clean slate. The next recording
         # re-warms it (one open's worth of latency, acceptable on this rare recovery path).
+        self._close_lost_mic = False
         try:
             if getattr(self, "warm_mic", None) is not None:
                 self.warm_mic.close()

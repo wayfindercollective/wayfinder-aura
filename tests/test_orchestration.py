@@ -1348,8 +1348,8 @@ class TestLostMicrophone:
         monkeypatch.setattr(wayfinder_main, "inject_text", lambda text, **_k: typed.append(text))
         monkeypatch.setattr(wayfinder_main, "transcribe_with_config",
                             lambda *_a, **_k: "what was heard")
-        closed = []
-        app.warm_mic.close = lambda: closed.append(True)
+        closed = []   # what was typed when the dead stream was closed
+        app.warm_mic.close = lambda: closed.append(list(typed))
         rec = FakeRecorder(duration=1.0)
         app.recorder = rec
         if chunked:
@@ -1366,12 +1366,13 @@ class TestLostMicrophone:
         assert app.app_state == AppState.RECORDING, "two quiet seconds are not a loss"
         self._tick(app, 1)
         assert rec.stopped and AppState.PROCESSING in app.states
+        assert closed == [], "a close that hangs restarts Aura on a Mac"
         app.pump_events()
         self._tick(app, 5)
         assert typed == ["what was heard"]
         assert app.states.count(AppState.PROCESSING) == 1
         assert app.banners == [self.NOTICE]
-        assert closed == [True]
+        assert closed == [["what was heard"]]
 
     @pytest.mark.parametrize("growth", [1.0, 0.0], ids=["silence", "nothing yet"])
     def test_a_quiet_or_slow_microphone_is_left_alone(self, app, growth):
