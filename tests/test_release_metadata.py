@@ -395,6 +395,16 @@ def test_appimage_carries_the_x11_shortcut():
     assert re.search(r"xvfb-run -a squashfs-root/AppRun \\\n\s+--linux-input-self-test", job)
 
 
+def test_appimage_carries_the_x11_recording_indicator():
+    """Qt's X11 plugin needs libxcb-cursor, which neither the build container nor
+    a stock Ubuntu has: the indicator died at every start on X11."""
+    job = _workflow_job_body("build-appimage")
+    install, smoke = job.split("Smoke-test AppImage contents")
+
+    assert "libxcb-cursor0" in re.sub(r"#.*", "", install)
+    assert 'grep -Fq "libxcb-cursor.so.0" /tmp/pyi-contents.txt' in smoke
+
+
 def test_appimage_uses_host_player_without_mixing_recording_libraries():
     """Playback crosses the bundle boundary via a host-clean process."""
     spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")

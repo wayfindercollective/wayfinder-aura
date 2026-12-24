@@ -19,6 +19,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   Ubuntu 24.04 it could not record at all.
 - **AppImage on X11: the shortcut works.** A part of the package was missing, so
   on X11 the AppImage only had a shortcut for accounts in the `input` group.
+- **AppImage on X11: the recording indicator shows up.** A library was missing
+  from the package, so on Ubuntu the indicator never appeared, and Aura was so
+  busy restarting it that the first words of a dictation could be lost.
 - **Linux on X11: the shortcut works in two more cases.** A plugged-in game
   controller no longer makes Aura listen in the wrong place, and running Aura
   from source without the evdev package no longer leaves you without a
