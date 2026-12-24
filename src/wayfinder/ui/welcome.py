@@ -1649,6 +1649,11 @@ class WelcomePane:
         except Exception:
             pass
         self._teardown()
+        # Skipped before the speech model was there: leave a way back to it.
+        try:
+            self.app._maybe_show_setup_cue()
+        except Exception:
+            pass
 
     def _teardown(self) -> None:
         self._destroyed = True

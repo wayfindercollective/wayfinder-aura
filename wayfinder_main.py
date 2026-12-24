@@ -8683,7 +8683,7 @@ class WayfinderApp(ctk.CTk):
         _sc_inner.pack(fill="x", padx=SPACING["md"], pady=SPACING["sm"])
         ctk.CTkLabel(
             _sc_inner,
-            text="No speech model yet — finish setup to download one before dictating.",
+            text="No speech model yet. Finish setup to download one before dictating.",
             font=(self.font_body[0], self.font_sizes["small"]),
             text_color=COLORS["accent_yellow"],
             wraplength=320,
@@ -18394,9 +18394,12 @@ class WayfinderApp(ctk.CTk):
         return False
 
     def _maybe_show_setup_cue(self) -> None:
-        """Show the persistent setup cue when setup is done but no model exists."""
-        if not self.config.get("setup_completed", False):
-            return  # first-run wizard still owns model download
+        """Show the persistent setup cue when no model exists and nothing else
+        is offering one: setup is done, or the welcome tour was closed without it."""
+        if getattr(self, "_welcome_active", False) or not (
+                self.config.get("setup_completed", False)
+                or self.config.get("welcome_completed", False)):
+            return  # the first-run flow still owns the model download
         if self._has_usable_whisper_model():
             self._hide_setup_cue()
             return
@@ -18479,7 +18482,15 @@ class WayfinderApp(ctk.CTk):
         return True
 
     def _open_setup_from_cue(self) -> None:
-        """Jump from the setup cue into the whisper-model download settings."""
+        """Jump from the setup cue to the speech-model download."""
+        if not self.config.get("setup_completed", False):
+            # The tour was closed before its download step finished: go back to it.
+            self.show_first_run_model_setup()
+            pane = getattr(self, "_welcome_pane", None)
+            if pane is not None and "model" in pane.flow.steps:
+                pane.flow.goto("model")
+                pane._render_step()
+            return
         try:
             self._switch_tab("settings")
             if getattr(self, "_workspace", None) is not None and basic_mode_enabled(self.config):
@@ -25251,9 +25262,10 @@ class WayfinderApp(ctk.CTk):
                     _model_ok = True  # never let the guard itself break recording
                 if not _model_ok:
                     self.log("⚠ No usable Whisper model installed — recording refused")
+                    self._maybe_show_setup_cue()
                     self._show_error_banner(
-                        "No speech model installed — open Settings → Whisper Models "
-                        "and download the Free Base model."
+                        "No speech model yet. Press Finish Setup on the Dictate tab "
+                        "to download the free one."
                     )
                     return
 
