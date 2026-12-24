@@ -24,6 +24,11 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **Windows: the shortcut works every time while Aura's own window is in
   front.** Now and then a tap of Right Alt did nothing until another key was
   pressed, often in the welcome tour.
+- **The first words after opening Aura are no longer cut off.** With "Show
+  advanced settings" on, Aura could be busy for about 4 seconds right after
+  opening, and a key press waited that long.
+- **"Tell us the rest" stays "Tell us the rest".** Everyday words such as us,
+  rest and led were typed in capitals, as if they were short forms.
 - **Linux: the screen no longer locks in the middle of a long dictation.** Nobody
   touches the keyboard while speaking, so the desktop locked after five minutes.
   The text was then typed into the password field of the lock screen (KDE), or
@@ -68,11 +73,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **What Aura already heard is kept.** If one part of a long dictation gets
   stuck, the parts that were done are now on the Dictate tab. If a part
   couldn't be transcribed, Aura says so instead of leaving a silent gap.
-- **Aura notices when the microphone goes away.** If a headset dies while you
+- **Aura notices when your only microphone goes away.** If it dies while you
   dictate, Aura stops after a few seconds, types what it heard and tells you.
-  Before, a Linux PC without a second microphone went on with the sound of its
-  own speakers. A Mac takes about 10 seconds to tell, and there a microphone
-  muted by its own button for that long ends the dictation too.
+  Before, a Linux PC went on with the sound of its own speakers. If there is a
+  second microphone, Linux switches to it and Aura records on. A Mac takes
+  about 10 seconds to tell, and there a microphone muted by its own button for
+  that long ends the dictation too.
 - **A full disk is named.** Aura used to say "No speech detected". Now it says
   the disk is full, and it warns you before a dictation when space is low.
 - **Linux: typing stops when you switch windows.** The rest of a long dictation
