@@ -24552,19 +24552,19 @@ class WayfinderApp(ctk.CTk):
         return kde_binding_matches_config(active, config_code, config_mods)
 
     @staticmethod
+    def _x11_session() -> bool:
+        return (os.environ.get("XDG_SESSION_TYPE", "").lower() != "wayland"
+                and bool(os.environ.get("DISPLAY")))
+
+    @staticmethod
     def _x11_without_input_devices() -> bool:
         """An X11 session where no keyboard is readable (the user is not in the
         'input' group; a plugged-in controller may still be readable): evdev
         would hear no key, while X11's XRecord (pynput) needs no group."""
-        if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or not os.environ.get("DISPLAY"):
-            return False
-        return readiness.keyboard_access_blocked()
+        return WayfinderApp._x11_session() and readiness.keyboard_access_blocked()
 
     def _start_evdev_listener(self):
         """Start (or restart) the evdev hotkey listener thread, cleanly stopping any prior one."""
-        if not HAS_EVDEV:
-            self.log("⚠️ evdev not installed — hotkeys limited to socket/D-Bus methods")
-            return
         # Defer to the compositor when KDE owns the record hotkey: binding it here
         # too would double-fire and, worse, leak the key (F3) to the focused window
         # because a passive evdev read can't consume it — that's the dictation
@@ -24589,16 +24589,21 @@ class WayfinderApp(ctk.CTk):
                 self.log("⌨️ KDE owns the shortcut: X11 listener stopped")
             return
 
-        if self._x11_without_input_devices():
+        if (not HAS_EVDEV and self._x11_session()) or self._x11_without_input_devices():
+            # A source install without evdev (requirements.txt leaves it out), or
             # AppImage/source on X11 without the 'input' group: the record
             # shortcut was dead (only a log line said why). XRecord works.
             # Checked after KDE ownership: a KDE-bound shortcut already reaches
             # Aura through the socket, and a second listener would toggle twice.
             if not getattr(self, "_pynput_listener_started", False):
-                self.log("🖥️ X11 — input devices are not readable (not in the 'input' "
-                         "group); using the X11 global listener instead")
+                why = ("input devices are not readable (not in the 'input' group)"
+                       if HAS_EVDEV else "evdev not installed")
+                self.log(f"🖥️ X11 — {why}; using the X11 global listener instead")
                 self._hotkey_backend = "pynput"
                 self._start_pynput_listener()
+            return
+        if not HAS_EVDEV:
+            self.log("⚠️ evdev not installed — hotkeys limited to socket/D-Bus methods")
             return
 
         hotkey_key = self.config.get("hotkey_key", 67)

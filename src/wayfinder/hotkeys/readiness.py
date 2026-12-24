@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import glob
 import os
+import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,7 +104,7 @@ def shortcut_notice(problem: str | None) -> ShortcutNotice | None:
         return ShortcutNotice(
             "Your shortcut can't work yet: a small helper is missing. "
             "Run this in a terminal, then start Aura again.",
-            f"{sys.executable} -m pip install evdev",
+            f"{shlex.quote(sys.executable)} -m pip install evdev",
         )
     if problem == DESKTOP_SHORTCUT:
         if "GNOME" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():

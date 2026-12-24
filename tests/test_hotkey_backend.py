@@ -205,3 +205,30 @@ def test_detect_uses_the_windows_own_keys_with_only_a_controller(monkeypatch, se
         _on_tk_detect_key=None, bind=lambda *a, **k: bound.append(a[0]), after=lambda *a: "id")
     wm.WayfinderApp._start_hotkey_detect(app, "record")
     assert bound == ["<KeyPress>"] and app._tk_capture_active
+
+
+# ── A source install without evdev ──────────────────────────────────────────
+
+@pytest.mark.parametrize("session, kde, starts", [
+    ("x11", False, 1), ("wayland", False, 0), ("x11", True, 0)])
+def test_a_source_install_without_evdev_uses_the_x11_listener(monkeypatch, session, kde, starts):
+    from types import SimpleNamespace
+    wm = _x11(monkeypatch, readable=True)
+    monkeypatch.setenv("XDG_SESSION_TYPE", session)
+    monkeypatch.setattr(wm, "HAS_EVDEV", False)
+    monkeypatch.setattr(wm, "_IS_LINUX", True)
+    started, logs = [], []
+    app = SimpleNamespace(log=logs.append, _hotkey_backend="evdev", _hotkey_thread=None,
+                          _x11_session=wm.WayfinderApp._x11_session,
+                          _x11_without_input_devices=wm.WayfinderApp._x11_without_input_devices,
+                          _compositor_owns_hotkeys=lambda: kde)
+    app._start_pynput_listener = lambda: started.append(True) or setattr(
+        app, "_pynput_listener_started", True)
+    wm.WayfinderApp._start_evdev_listener(app)
+    wm.WayfinderApp._start_evdev_listener(app)   # a config-change restart
+    assert len(started) == starts
+    if not kde:
+        assert "evdev not installed" in logs[0]
+    # Wayland has no other listener: the notice names the missing piece.
+    problem = wm.WayfinderApp._find_shortcut_problem(app)
+    assert problem == ("evdev-missing" if session == "wayland" else None)
