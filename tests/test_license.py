@@ -756,6 +756,30 @@ class TestDeferredRefresh:
         assert str(get_backend(config).model_path) == str(base)
         assert config == before
 
+    def test_recording_is_not_refused_when_the_engine_would_use_the_bundled_base(
+        self, temp_config_dir: Path, tmp_path: Path, monkeypatch
+    ):
+        """The recording check looked only in the download folder, so a Flatpak whose
+        license could not be checked refused every dictation."""
+        from wayfinder import config as cfg
+        from wayfinder.core.setup import check_whisper_model
+
+        lic = self._store_expired(monkeypatch)
+        monkeypatch.setattr(lic, "_feature_gate", lic.FeatureGate(refresh_online=False))
+        assert lic.get_feature_gate().refresh_pending is True
+
+        turbo = tmp_path / "downloads" / "ggml-large-v3-turbo-q5_0.bin"
+        base = tmp_path / "bundled" / "ggml-base.en.bin"
+        for model in (turbo, base):
+            model.parent.mkdir()
+            model.touch()
+        monkeypatch.setattr(cfg, "_user_whisper_model_dirs", lambda: [base.parent])
+
+        assert check_whisper_model({"model_path": str(turbo)}).installed is True
+        # A missing model the license does allow is not swapped by the engine.
+        missing = str(tmp_path / "gone" / "ggml-base.en.bin")
+        assert check_whisper_model({"model_path": missing}).installed is False
+
     def test_an_unreadable_license_file_costs_no_settings(self, temp_config_dir: Path):
         import wayfinder.license as lic
 
