@@ -25874,9 +25874,13 @@ class WayfinderApp(ctk.CTk):
 
     # Ticks (one a second) without new sound data before the microphone counts as lost.
     MIC_LOST_TICKS = 3
+    # macOS goes on delivering samples after the microphone is gone, all exactly
+    # zero. One muted by its own button can do the same, hence the longer wait.
+    MIC_LOST_ZEROS_S = 10.0
 
     def _microphone_went_quiet(self) -> bool:
-        """True once a recording that had sound data has received none for 3 s.
+        """True once a recording that had sound data has received none for 3 s
+        (on macOS also: nothing but exact zeros for 10 s).
 
         Counts samples, not loudness: a muted microphone or a pause still
         delivers data. Nothing yet at all is a slow start, not a loss.
@@ -25884,9 +25888,14 @@ class WayfinderApp(ctk.CTk):
         chunked = self.chunked_recorder
         try:
             active = chunked is not None and chunked.is_recording()
-            received = (chunked if active else self.recorder).get_duration()
+            recorder = chunked if active else self.recorder
+            received = recorder.get_duration()
         except Exception:
             return False
+        zeros_since = getattr(recorder, "zeros_since", None)
+        if (IS_MACOS and zeros_since is not None
+                and time.monotonic() - zeros_since >= WayfinderApp.MIC_LOST_ZEROS_S):
+            return True
         last, still = getattr(self, "_sound_received", (0.0, 0))
         still = still + 1 if received > 0 and received == last else 0
         self._sound_received = (received, still)
@@ -25897,10 +25906,11 @@ class WayfinderApp(ctk.CTk):
 
         ASSUMPTION: typing it matches what the maximum recording length does.
         """
-        self.log("⚠ No sound data for 3 seconds; stopping the recording")
+        self.log("⚠ No sound from the microphone any more; stopping the recording")
         WayfinderApp._notice_after_typing(
             self, self.session_generation,
-            "Your microphone stopped sending sound. Aura typed what it heard until then.",
+            "Your microphone stopped sending sound (unplugged or muted). "
+            "Aura typed what it heard until then.",
         )
         # The next dictation opens a microphone afresh, not this dead stream. Closed
         # only once this one is typed: a close that hangs restarts Aura on a Mac.

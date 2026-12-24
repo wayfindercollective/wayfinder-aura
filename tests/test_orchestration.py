@@ -1354,7 +1354,8 @@ class TestLostMicrophone:
     """The counter ran on the clock, so an unplugged microphone went unnoticed
     and everything said after it was lost without a word."""
 
-    NOTICE = "Your microphone stopped sending sound. Aura typed what it heard until then."
+    NOTICE = ("Your microphone stopped sending sound (unplugged or muted). "
+              "Aura typed what it heard until then.")
 
     def _tick(self, app, times, on_tick=lambda: None):
         for _ in range(times):
@@ -1392,6 +1393,36 @@ class TestLostMicrophone:
         assert app.states.count(AppState.PROCESSING) == 1
         assert app.banners == [self.NOTICE]
         assert closed == [["what was heard"]]
+
+    @pytest.mark.parametrize("mac, seconds, lost", [
+        (True, 11, True), (True, 8, False), (False, 11, False)])
+    def test_exact_zeros_after_sound_end_a_recording_on_the_mac(
+            self, app, monkeypatch, mac, seconds, lost):
+        """macOS delivers exact zeros, not nothing, once the microphone is gone."""
+        import numpy as np
+
+        from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder
+
+        monkeypatch.setattr(wayfinder_main, "IS_MACOS", mac)
+        clock = [100.0]
+        monkeypatch.setattr("wayfinder.core.recorder.time",
+                            SimpleNamespace(monotonic=lambda: clock[0]))
+        for rec in (AudioRecorder(), ChunkedRecorder(on_chunk_ready=lambda *_a: None)):
+            zeros, voice = np.zeros(160, np.float32), np.full(160, 0.2, np.float32)
+            rec._audio_callback(zeros, 160, None, None)
+            assert rec.zeros_since is None, "zeros before any sound are a slow start"
+            rec._audio_callback(voice, 160, None, None)
+            rec._audio_callback(zeros, 160, None, None)
+            now = clock[0]
+            clock[0] += seconds
+            rec._audio_callback(zeros, 160, None, None)
+            app.recorder, app.chunked_recorder = rec, None
+            with monkeypatch.context() as m:
+                m.setattr(wayfinder_main.time, "monotonic", lambda: now + seconds)
+                gone = wayfinder_main.WayfinderApp._microphone_went_quiet(app)
+            assert gone is lost
+            rec._audio_callback(voice, 160, None, None)
+            assert rec.zeros_since is None, "unmuted in time: go on"
 
     @pytest.mark.parametrize("growth", [1.0, 0.0], ids=["silence", "nothing yet"])
     def test_a_quiet_or_slow_microphone_is_left_alone(self, app, growth):

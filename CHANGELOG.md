@@ -53,7 +53,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **Aura notices when the microphone goes away.** If a headset dies while you
   dictate, Aura stops after a few seconds, types what it heard and tells you.
   Before, a Linux PC without a second microphone went on with the sound of its
-  own speakers.
+  own speakers. A Mac takes about 10 seconds to tell, and there a microphone
+  muted by its own button for that long ends the dictation too.
 - **A full disk is named.** Aura used to say "No speech detected". Now it says
   the disk is full, and it warns you before a dictation when space is low.
 - **Linux: typing stops when you switch windows.** The rest of a long dictation

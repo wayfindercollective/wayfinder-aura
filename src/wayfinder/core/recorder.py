@@ -1581,6 +1581,8 @@ class AudioRecorder:
         self._active = False
         self._temp_file: tempfile.NamedTemporaryFile | None = None
         self.last_peak: float = 0.0
+        # When the current run of exact zeros began, after real sound; else None.
+        self.zeros_since: float | None = None
 
     @property
     def sample_rate(self) -> int:
@@ -1594,6 +1596,10 @@ class AudioRecorder:
         peak = float(np.max(np.abs(indata)))
         if peak > self.last_peak:
             self.last_peak = peak
+        if peak or not self.last_peak:
+            self.zeros_since = None
+        elif self.zeros_since is None:
+            self.zeros_since = time.monotonic()
         # Make a copy since indata is reused
         self.frames.append(indata.copy())
 
@@ -1625,6 +1631,7 @@ class AudioRecorder:
         """
         self.frames = []
         self.last_peak = 0.0
+        self.zeros_since = None
 
         # Warm path: attach to the shared, already-open stream — capture is instant.
         if self.warm_mic is not None:
@@ -1883,6 +1890,8 @@ class ChunkedRecorder:
         self._chunk_thread: threading.Thread | None = None
         self._temp_files: list[str] = []
         self.last_peak: float = 0.0
+        # When the current run of exact zeros began, after real sound; else None.
+        self.zeros_since: float | None = None
         # Count of chunks that failed to save (resample/preprocess/WAV-write error).
         # A nonzero count means a section of audio was dropped; the app layer reads
         # this after stop() and surfaces it to the activity log so a mid-dictation
@@ -1909,6 +1918,10 @@ class ChunkedRecorder:
         peak = float(np.max(np.abs(indata)))
         if peak > self.last_peak:
             self.last_peak = peak
+        if peak or not self.last_peak:
+            self.zeros_since = None
+        elif self.zeros_since is None:
+            self.zeros_since = time.monotonic()
         with self._buffer_lock:
             self._buffer.append(indata.copy())
 
@@ -2072,6 +2085,7 @@ class ChunkedRecorder:
         self._last_chunk_end = 0
         self._temp_files = []
         self.last_peak = 0.0
+        self.zeros_since = None
         self.dropped_chunk_count = 0
         self.disk_full = False
         self._stop_event.clear()
