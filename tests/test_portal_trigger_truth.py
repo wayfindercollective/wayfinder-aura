@@ -232,6 +232,19 @@ class TestUIWiring:
             "state": "normal",
         }
 
+    def test_the_settings_page_in_use_shows_and_locks_the_desktop_binding(self):
+        """Headless half of test_a_desktop_owned_shortcut_cannot_be_changed_here."""
+        main = pytest.importorskip("wayfinder_main")
+        refreshed = []
+        app = SimpleNamespace(
+            _portal_listener_started=True, _portal_triggers={"record-toggle": "F3"},
+            _basic_settings_view=SimpleNamespace(refresh=lambda: refreshed.append(True)))
+        main.WayfinderApp._update_portal_binding_captions(app)
+        assert refreshed == [True]
+        caption = main.WayfinderApp._portal_binding_caption
+        assert caption(app, "record-toggle") == "🖥 Desktop binding: F3"
+        assert caption(SimpleNamespace(), "record-toggle") is None
+
     def test_portal_worker_uses_standard_configure_shortcuts_method(self, dbus_src):
         assert '"ConfigureShortcuts"' in dbus_src
         assert 'GLib.Variant("(osa{sv})"' in dbus_src

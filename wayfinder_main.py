@@ -20399,17 +20399,33 @@ class WayfinderApp(ctk.CTk):
         self._update_portal_binding_captions()
 
     def _on_portal_notice(self, kind) -> None:
-        """The desktop did not accept the shortcut request (cancelled or failed)."""
+        """The desktop did not accept the shortcut request (cancelled or failed),
+        or could not open its own shortcut editor."""
         if kind == "refused":
             self._portal_triggers = {}
             self._portal_refused = True
+        elif kind == "no-editor":
+            self._portal_editor_missing = True
+        self._update_portal_binding_captions()
+
+    def _portal_binding_caption(self, shortcut_id: str) -> str | None:
+        """What Settings says about a shortcut the desktop owns; None when Aura
+        itself listens and its own controls apply."""
+        triggers = getattr(self, "_portal_triggers", None) or {}
+        if not (triggers or getattr(self, "_portal_listener_started", False)):
+            return None
+        desc = triggers.get(shortcut_id)
+        text = (f"🖥 Desktop binding: {desc}" if desc else
+                "🖥 Your desktop manages this global shortcut")
+        if getattr(self, "_portal_editor_missing", False):
+            text += ". Change it in your desktop's keyboard shortcut settings."
+        return text
 
     def _update_portal_binding_captions(self) -> None:
         """Show the compositor's live binding and lock inert local controls."""
-        triggers = getattr(self, "_portal_triggers", None) or {}
-        portal_active = bool(
-            triggers or getattr(self, "_portal_listener_started", False)
-        )
+        view = getattr(self, "_basic_settings_view", None)
+        if view is not None:
+            view.refresh()
         for shortcut_id, caption_attr, dropdown_attr, checks_attr, button_attr in (
             (
                 "record-toggle", "_portal_caption_record", "hotkey_dropdown",
@@ -20423,12 +20439,10 @@ class WayfinderApp(ctk.CTk):
             label = getattr(self, caption_attr, None)
             if label is None:
                 continue
-            desc = triggers.get(shortcut_id)
+            caption = WayfinderApp._portal_binding_caption(self, shortcut_id)
             try:
-                if portal_active:
-                    label.configure(
-                        text=(f"🖥 Desktop binding: {desc}" if desc else
-                              "🖥 Your desktop manages this global shortcut"))
+                if caption is not None:
+                    label.configure(text=caption)
                     if not label.winfo_manager():
                         label.pack(anchor="w", padx=16, pady=(0, 6))
                     dropdown = getattr(self, dropdown_attr, None)

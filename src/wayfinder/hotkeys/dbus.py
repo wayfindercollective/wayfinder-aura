@@ -545,6 +545,7 @@ def wayland_hotkey_listener(
                 _call_configure_shortcuts(bus, session_handle, Gio, GLib)
                 log("🖥 Opened your desktop's shortcut settings")
             except Exception as exc:
+                event_queue.put((EventType.PORTAL_NOTICE, "no-editor"))
                 log(
                     "⚠️ Your desktop could not open shortcut settings "
                     f"({type(exc).__name__}) — open your desktop's keyboard shortcut settings"

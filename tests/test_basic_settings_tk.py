@@ -503,3 +503,33 @@ def _all_widgets(widget):
     for child in widget.winfo_children():
         yield child
         yield from _all_widgets(child)
+
+
+def test_a_desktop_owned_shortcut_cannot_be_changed_here(view):
+    """Flatpak: choosing a key only changed the label; the desktop kept its own."""
+    import wayfinder_main as wm
+
+    result, app, root, _downloader = view
+    for name in ("_portal_binding_caption", "_update_portal_binding_captions", "_on_portal_notice"):
+        setattr(app, name, getattr(wm.WayfinderApp, name).__get__(app))
+    for name in ("_on_device_selected", "_on_auto_enter_toggled", "_on_portal_typing_toggled"):
+        setattr(app, name, Mock())
+    result._build_advanced_system_section(result.frame)
+    result._advanced_built, app._basic_settings_view = True, result
+    locals_ = [result.hotkey_key_menu, *app._hotkey_mod_checks.values()]
+    result._refresh_advanced_controls()
+    assert {w.cget("state") for w in locals_} == {"normal"}
+    assert not result.hotkey_caption.winfo_manager()
+
+    app.config["advanced_mode"] = True
+    app._portal_listener_started = True
+    app._portal_triggers = {"record-toggle": "Ctrl+Alt+Space"}
+    result._ensure_advanced_section = lambda: None
+    app._update_portal_binding_captions()
+    root.update()
+    assert {w.cget("state") for w in locals_} == {"disabled"}
+    assert result.hotkey_caption.winfo_manager() == "pack"
+    assert result.hotkey_caption.cget("text") == "🖥 Desktop binding: Ctrl+Alt+Space"
+
+    app._on_portal_notice("no-editor")
+    assert "desktop's keyboard shortcut settings" in result.hotkey_caption.cget("text")

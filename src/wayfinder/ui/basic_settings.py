@@ -190,6 +190,11 @@ class BasicSettingsView:
             command=self._detect_hotkey, **self._button_style(),
         )
         self.hotkey_button.pack(anchor="e")
+        # Shown while the desktop owns the shortcut (Flatpak): what it is bound to.
+        self.hotkey_caption = ctk.CTkLabel(
+            self._rows[0][1], text="", font=self._hint_font, justify="left", anchor="w",
+            height=16, wraplength=330, text_color=COLORS["text_secondary"],
+        )
 
         slot = self._row(content, "Microphone")
         self.mic_var = ctk.StringVar(master=self.frame)
@@ -394,6 +399,7 @@ class BasicSettingsView:
             if hint is not None and hint.winfo_exists():
                 width = available if stacked else available - control.winfo_reqwidth() / scaling - SPACING["xl"]
                 hint.configure(wraplength=max(140, int(width)))
+                self.hotkey_caption.configure(wraplength=max(140, int(width)))
         self.microphone.configure(width=min(210, max(120, int(available - 40))))
         self.status_label.configure(wraplength=max(140, int(available)))
 
@@ -434,6 +440,12 @@ class BasicSettingsView:
             text="Press a shortcut…" if armed else self.app.get_hotkey_display(),
             state="disabled" if armed else "normal",
         )
+        caption = self._desktop_shortcut_caption()
+        if caption:
+            self.hotkey_caption.configure(text=caption)
+            self.hotkey_caption.pack(anchor="w", pady=(SPACING["xs"], 0))
+        else:
+            self.hotkey_caption.pack_forget()
         status = self.controller.status
         if ultra_download:
             percent = getattr(self.app, "_ultra_model_pct", -1)
@@ -462,6 +474,10 @@ class BasicSettingsView:
             self._refresh_advanced_controls()
         elif self.advanced_section is not None and self.advanced_section.winfo_manager():
             self.advanced_section.pack_forget()
+
+    def _desktop_shortcut_caption(self) -> str | None:
+        caption = getattr(self.app, "_portal_binding_caption", None)
+        return caption("record-toggle") if caption is not None else None
 
     def scroll_to_advanced(self) -> None:
         """Scroll down slightly so the Advanced Settings differentiator is in view."""
@@ -1391,6 +1407,13 @@ class BasicSettingsView:
                 self.hotkey_key_var.set(code_to_name[cur_code])
         for mod, var in getattr(self.app, "_hotkey_mod_vars", {}).items():
             var.set(mod in config.get("hotkey_modifiers", []))
+        # A shortcut the desktop owns cannot be changed here; these controls
+        # would only change the label.
+        state = "disabled" if self._desktop_shortcut_caption() else "normal"
+        if hasattr(self, "hotkey_key_menu"):
+            self.hotkey_key_menu.configure(state=state)
+        for checkbox in getattr(self.app, "_hotkey_mod_checks", {}).values():
+            checkbox.configure(state=state)
 
     def _get_hotkey_device_options(self) -> tuple[list[str], str]:
         if sys.platform in ("darwin", "win32"):
