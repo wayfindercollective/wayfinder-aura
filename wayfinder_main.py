@@ -26689,6 +26689,13 @@ class WayfinderApp(ctk.CTk):
         # failure via "type"), so classify them first.
         if has("sent no sound at all"):
             return message.strip()
+        # The microphone failed to open: its raw text can say "connection" or
+        # "rate" without any network being involved.
+        if m.startswith("microphone:"):
+            if has("restart"):  # already written for the user
+                return message.split(":", 1)[1].strip()
+            from wayfinder.ui.welcome import microphone_error_guidance
+            return microphone_error_guidance(message)
         if has("no speech"):
             return "No speech detected — try again, a bit closer to the mic."
         if has("wayfinder aura was frontmost"):
@@ -26709,13 +26716,22 @@ class WayfinderApp(ctk.CTk):
                 return message.split("Injection: ", 1)[-1]
             return ("Couldn't type the text — click into a text box and try again. On Wayland, "
                     "check Settings → Advanced → System → Type into every app.")
-        if has("api key", "401", "unauthorized"):
-            return "Cloud API key issue — re-check it in Settings."
-        if has("rate", "429"):
-            return "Cloud service is rate-limited — try again shortly."
-        if has("network", "connection", "timeout", "internet"):
-            return "No internet — can't reach the cloud service."
-        if has("model", "not found"):
+        config = getattr(self, "config", None) or {}
+        if (has("cloud", "api key") or config.get("processing_mode") == "remote"
+                or config.get("transcription_backend") in ("groq_whisper", "openai_whisper")):
+            if has("api key", "401", "unauthorized"):
+                return "Cloud API key issue — re-check it in Settings."
+            if has("rate", "429"):
+                return "Cloud service is rate-limited — try again shortly."
+            if has("network", "connection", "timeout", "internet"):
+                return "No internet — can't reach the cloud service."
+        elif has("connection", "timeout", "timed out"):
+            return ("Aura's speech engine stopped answering. Try again, or restart Aura "
+                    "if it keeps happening.")
+        if has("binary not found", "could not execute"):
+            return ("Aura's speech engine is missing. Install Aura again, or build "
+                    "whisper.cpp if you run Aura from source.")
+        if has("model"):
             return "No speech model yet — finish setup to download one."
         return (message or "").strip()
 

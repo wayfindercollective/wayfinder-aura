@@ -311,7 +311,7 @@ def microphone_error_guidance(error: object) -> str:
         )
     if any(token in detail for token in ("permission", "denied", "not permitted")):
         return "Microphone access was denied. Allow it in system privacy settings, then retry."
-    if any(token in detail for token in ("timed out", "timeout", "wedged")):
+    if any(token in detail for token in ("timed out", "timeout", "wedged", "exceeded", "no microphone frames")):
         return "The microphone did not respond. Reconnect it or restart Aura, then retry."
     return (
         "Aura couldn't start the microphone. Check mute and the selected input; "
