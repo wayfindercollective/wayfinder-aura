@@ -13,6 +13,7 @@ Source runs keep their existing PortAudio path.
 
 from __future__ import annotations
 
+import functools
 import shutil
 import subprocess
 import threading
@@ -45,6 +46,26 @@ def should_use_packaged_capture() -> bool:
     return get_wayfinder_appimage_dir() is not None or is_wayfinder_flatpak_env()
 
 
+@functools.lru_cache(maxsize=4)
+def _pw_record_raw_args(pw_record: str) -> tuple[str, ...] | None:
+    """What makes this ``pw-record`` write bare samples to its output, or None.
+
+    Older PipeWire (Ubuntu 24.04 has 1.0.5) has no ``--raw`` and exits on
+    it, but always writes bare samples to ``-``. Older still (Ubuntu 22.04), it
+    takes ``-`` for a file name."""
+    from wayfinder.utils.hostexec import host_env
+
+    try:
+        usage = subprocess.run([pw_record, "--help"], capture_output=True, text=True,
+                               timeout=3, env=host_env())
+    except (OSError, subprocess.SubprocessError):
+        return ("--raw",)
+    text = usage.stdout + usage.stderr
+    if "--raw" in text:
+        return ("--raw",)
+    return () if "|-]" in text else None
+
+
 def _capture_candidates(
     sample_rate: int,
     channels: int,
@@ -63,10 +84,11 @@ def _capture_candidates(
     # Fedora/Bazzite libraries from mixing with the Ubuntu-built bundle.
     if is_appimage:
         pw_record = shutil.which("pw-record", path=env.get("PATH"))
-        if pw_record:
+        raw_args = _pw_record_raw_args(pw_record) if pw_record else None
+        if raw_args is not None:
             command = [
                 pw_record,
-                "--raw",
+                *raw_args,
                 "--rate", str(int(sample_rate)),
                 "--channels", str(int(channels)),
                 "--format", "f32",

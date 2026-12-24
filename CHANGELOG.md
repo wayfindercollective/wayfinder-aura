@@ -14,6 +14,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   why. The welcome tour and the Dictate tab now name the reason and the one
   step that fixes it on your desktop, with the command ready to copy. They
   also stop showing a key that your desktop never gave to Aura.
+- **AppImage on Ubuntu 24.04: the microphone works.** Aura asked the system's
+  recorder for an option that this older version doesn't have, so on a normal
+  Ubuntu 24.04 it could not record at all.
 - **Linux on X11: the shortcut works in two more cases.** A plugged-in game
   controller no longer makes Aura listen in the wrong place, and running Aura
   from source without the evdev package no longer leaves you without a
