@@ -1275,6 +1275,24 @@ def test_lifecycle_window_turns_end_session_into_quit():
         observer.stop()
 
 
+@windows_only
+def test_a_second_lifecycle_window_calls_its_own_callbacks():
+    import ctypes
+
+    from wayfinder.utils.windows_lifecycle import WindowsLifecycleObserver
+
+    seen, observers = [], []   # the first stays referenced, so its callbacks stay callable
+    for name in ("first", "second"):
+        observer = WindowsLifecycleObserver.start(on_end_session=lambda n=name: seen.append(n))
+        observers.append(observer)
+        try:
+            ctypes.windll.user32.SendMessageW(observer._hwnd, 0x0016, 1, 1)
+        finally:
+            observer.stop()
+            observer._thread.join(timeout=5)
+    assert seen == ["first", "second"]
+
+
 def test_installer_ends_a_running_aura_before_replacing_files():
     from pathlib import Path
 
