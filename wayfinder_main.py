@@ -122,6 +122,13 @@ def _device_noun() -> str:
 _DICTATION_LINE_BREAKS = re.compile(r"[\r\n\v\f\x85\u2028\u2029]+")
 
 
+_DISK_FULL_MESSAGE = (
+    "Your disk is full, so this dictation couldn't be saved. Free some space and try again."
+)
+# About 26 minutes of 16 kHz audio.
+_LOW_DISK_BYTES = 50_000_000
+
+
 def _flatten_dictation_line_breaks(text: str) -> str:
     """Keep model line breaks from becoming Enter during dictation injection."""
     return _DICTATION_LINE_BREAKS.sub(" ", text)
@@ -23754,6 +23761,8 @@ class WayfinderApp(ctk.CTk):
             timeout_s = 120.0
         if timeout_s <= 0:
             return  # 0/negative disables the watchdog
+        # A long recording may use longer limits per attempt; stay above them.
+        timeout_s += getattr(self, "_processing_extra_s", 0.0)
         gen = self.session_generation
         self._processing_watchdog_job = self.after(
             int(timeout_s * 1000), lambda: self._on_processing_timeout(gen, timeout_s)
@@ -23774,11 +23783,26 @@ class WayfinderApp(ctk.CTk):
         # Already moved on, or a newer session took over → nothing stuck.
         if self.app_state != AppState.PROCESSING or gen != self.session_generation:
             return
+        # In chunk mode the finished chunks are kept: the recorder is still set until the
+        # finalizer is done. Without one, chunk_transcriptions is an older dictation's.
+        heard = ""
+        recorder = self.chunked_recorder
+        if recorder is not None:
+            heard = _flatten_dictation_line_breaks(
+                WayfinderApp._join_chunks(self, self.chunk_transcriptions, recorder)
+            ).strip()
         # Bump the generation so the hung worker's eventual (late) output is dropped instead of
         # injected into whatever the user has focused now; then route through on_error, which
         # resets the overlay to ready + state to IDLE and (in Game Mode) plays the error cue.
         self.session_generation += 1
         _abandon_transcription_requests()
+        if heard:
+            WayfinderApp._show_on_dictate_tab(self, heard)
+            self.on_error(
+                "This took too long. What Aura heard so far is on the Dictate tab.",
+                self.session_generation,
+            )
+            return
         self.on_error(
             f"Processing exceeded {timeout_s:.0f}s — likely a stuck transcription or "
             "post-processing step. Reset to idle; see the activity log for details.",
@@ -23829,7 +23853,7 @@ class WayfinderApp(ctk.CTk):
             except Exception:
                 pass
         paste_keys = "Ctrl+V" if IS_WINDOWS else "⌘V"
-        where = f"on the clipboard: press {paste_keys}." if copied else "in History."
+        where = f"on the clipboard: press {paste_keys}." if copied else "on the Dictate tab (press Copy)."
         self.on_error(f"The paste didn't finish. Your text is {where}", self.session_generation)
 
     # === RECORDING cap (optional; max_recording_duration seconds, 0 = off) ===
@@ -25220,6 +25244,21 @@ class WayfinderApp(ctk.CTk):
             self.log(f"⌛ GPU setup is unavailable or unfinished; this dictation uses {model} on CPU")
         return config
 
+    def _warn_if_disk_almost_full(self) -> None:
+        """Say it before a long dictation, not after its audio couldn't be saved."""
+        import shutil
+
+        try:
+            from wayfinder.utils.fs_security import get_app_temp_dir
+
+            if shutil.disk_usage(get_app_temp_dir()).free >= _LOW_DISK_BYTES:
+                return
+        except OSError:
+            return
+        message = "Your disk is almost full. A long dictation may not be saved."
+        self.log(f"⚠ {message}")
+        self._show_error_banner(message)
+
     def start_recording(self):
         if IS_MACOS:
             from wayfinder.utils.macos_coreml import set_dictation_active
@@ -25317,6 +25356,7 @@ class WayfinderApp(ctk.CTk):
                 self._gpu_setup_notice_logged = False
             self.session_generation += 1
             gen = self.session_generation
+            self._close_lost_mic = False
             # Taken with the generation: each request of this dictation, a
             # re-heard chunk included, runs under it (Sol mac r6).
             tokens = getattr(self, "_request_tokens", None)
@@ -25402,7 +25442,9 @@ class WayfinderApp(ctk.CTk):
             
             # Start duration update timer
             self._recording_start_time = time.time()
+            self._sound_received = (0.0, 0)
             self._update_recording_duration()
+            WayfinderApp._warn_if_disk_almost_full(self)
             
         except Exception as e:
             # Drop queued stop presses from the failed startup window. poll_events()
@@ -25767,7 +25809,11 @@ class WayfinderApp(ctk.CTk):
         """Update the status label with recording duration."""
         if self.app_state != AppState.RECORDING or self._recording_start_time is None:
             return
-        
+
+        if WayfinderApp._microphone_went_quiet(self):
+            WayfinderApp._stop_after_microphone_loss(self)
+            return
+
         elapsed = time.time() - self._recording_start_time
         minutes = int(elapsed // 60)
         seconds = int(elapsed % 60)
@@ -25781,6 +25827,65 @@ class WayfinderApp(ctk.CTk):
         
         # Schedule next update
         self._duration_update_job = self.after(1000, self._update_recording_duration)
+
+    # Ticks (one a second) without new sound data before the microphone counts as lost.
+    MIC_LOST_TICKS = 3
+
+    def _microphone_went_quiet(self) -> bool:
+        """True once a recording that had sound data has received none for 3 s.
+
+        Counts samples, not loudness: a muted microphone or a pause still
+        delivers data. Nothing yet at all is a slow start, not a loss.
+        """
+        chunked = self.chunked_recorder
+        try:
+            active = chunked is not None and chunked.is_recording()
+            received = (chunked if active else self.recorder).get_duration()
+        except Exception:
+            return False
+        last, still = getattr(self, "_sound_received", (0.0, 0))
+        still = still + 1 if received > 0 and received == last else 0
+        self._sound_received = (received, still)
+        return still >= WayfinderApp.MIC_LOST_TICKS
+
+    def _stop_after_microphone_loss(self) -> None:
+        """Type what was heard before the microphone went away, and say so.
+
+        ASSUMPTION: typing it matches what the maximum recording length does.
+        """
+        self.log("⚠ No sound data for 3 seconds; stopping the recording")
+        WayfinderApp._notice_after_typing(
+            self, self.session_generation,
+            "Your microphone stopped sending sound. Aura typed what it heard until then.",
+        )
+        # The next dictation opens a microphone afresh, not this dead stream. Closed
+        # only once this one is typed: a close that hangs restarts Aura on a Mac.
+        self._close_lost_mic = True
+        self.stop_recording_and_process()
+
+    def _long_audio_extra_s(self) -> float:
+        """What the processing timer gains for a recording longer than 30 s.
+
+        The transcriber gives its request, its recovery and its whisper-cli
+        salvage EXTRA_WINDOW_S each per further 30 s of audio, so the timer
+        gains all three. In chunk mode only one chunk is heard at a time.
+        """
+        from wayfinder.core.transcriber import EXTRA_WINDOW_S, extra_windows
+
+        try:
+            chunked = self.chunked_recorder
+            if chunked is not None and chunked.is_recording():
+                seconds = min(
+                    chunked.get_duration(),
+                    max(chunked.first_chunk_duration,
+                        chunked.chunk_duration + chunked.chunk_overlap),
+                )
+            else:
+                # Sound still arrives until the recorder stops, a moment later.
+                seconds = self.recorder.get_duration() + 1.0
+        except Exception:
+            return 0.0   # length unknown: the usual limit
+        return 3 * EXTRA_WINDOW_S * extra_windows(seconds)
 
     def stop_recording_and_process(self):
         # Cancel duration update timer
@@ -25799,6 +25904,8 @@ class WayfinderApp(ctk.CTk):
         except Exception as e:
             self.log(f"⚠ Indicator error: {e}")
 
+        # Before PROCESSING, which arms the timer.
+        self._processing_extra_s = WayfinderApp._long_audio_extra_s(self)
         self.update_state(AppState.PROCESSING)
 
         gen = self.session_generation  # this recording's session id (set in start_recording)
@@ -25809,7 +25916,10 @@ class WayfinderApp(ctk.CTk):
             else:
                 self._stop_simple_recording(gen)
         except Exception as e:
-            self.on_error(f"Processing: {e}", gen)
+            from wayfinder.core.download_guard import is_disk_full
+
+            self.on_error(
+                _DISK_FULL_MESSAGE if is_disk_full(e) else f"Processing: {e}", gen)
     
     def _stop_simple_recording(self, gen=None):
         """Stop simple (non-chunked) recording and process."""
@@ -25967,6 +26077,19 @@ class WayfinderApp(ctk.CTk):
             self.on_error(self._silence_error_message(recorder), gen)
             return
 
+        if getattr(recorder, "disk_full", False):
+            if chunk_count == 0:
+                recorder.cleanup()
+                if self.chunked_recorder is recorder:
+                    self.chunked_recorder = None
+                self.on_error(_DISK_FULL_MESSAGE, gen)
+                return
+            WayfinderApp._notice_after_typing(
+                self, gen,
+                "Your disk is full, so the end of this dictation couldn't be saved. "
+                "Free some space before you dictate again.",
+            )
+
         self._maybe_show_gpu_nudge(duration)
 
         # Submit final chunk for transcription if exists
@@ -25995,7 +26118,8 @@ class WayfinderApp(ctk.CTk):
             store = self.chunk_transcriptions
         try:
             # Wait for all chunks to be transcribed (with timeout)
-            timeout = 120  # 2 minutes max wait
+            # 2 minutes max wait, longer when a chunk is over 30 s
+            timeout = 120 + getattr(self, "_processing_extra_s", 0.0)
             start_time = time.time()
 
             while True:
@@ -26023,21 +26147,11 @@ class WayfinderApp(ctk.CTk):
             if gen is not None and gen != self.session_generation:
                 return
 
-            # Seam joining is structural, independent of text cleanup. Raw
-            # removes only exact suffix/prefix repeats between adjacent chunks.
             raw_transcription = WayfinderApp._raw_session_enabled(self)
+            combined_text = WayfinderApp._join_chunks(self, store, recorder_instance)
             with self.chunk_transcription_lock:
-                if raw_transcription:
-                    from wayfinder.core.chunking import join_raw_chunks
-                    combined_text = join_raw_chunks(
-                        store,
-                        overlap_seconds=getattr(
-                            recorder_instance, "chunk_overlap",
-                            self.config.get("chunk_overlap", 2),
-                        ),
-                    )
-                else:
-                    combined_text = self._deduplicate_overlap_text(store)
+                heard = len([t for t in store if t and t != "[error]"])
+            missing = expected_chunks - heard   # failed, or not done in time
 
             # Apply post-processing to the final combined text (not per-chunk)
             # This gives the LLM full context and avoids per-chunk prompt leakage issues
@@ -26074,7 +26188,15 @@ class WayfinderApp(ctk.CTk):
 
             if combined_text.strip():
                 self.log(f"📝 \"{combined_text[:50]}{'...' if len(combined_text) > 50 else ''}\"")
+                if missing > 0:
+                    WayfinderApp._notice_after_typing(
+                        self, gen,
+                        "Part of this dictation couldn't be transcribed. Please check the text.",
+                    )
                 self.event_queue.put((EventType.CHUNKED_TRANSCRIPTION_DONE, (combined_text, gen)))
+            elif missing > 0:
+                self.event_queue.put((EventType.TRANSCRIPTION_ERROR, (
+                    "This dictation couldn't be transcribed. Please try again.", gen)))
             else:
                 self.event_queue.put((EventType.TRANSCRIPTION_ERROR, ("No speech detected", gen)))
             emitted = True
@@ -26096,6 +26218,33 @@ class WayfinderApp(ctk.CTk):
             if not emitted and (gen is None or gen == self.session_generation):
                 self.event_queue.put((EventType.TRANSCRIPTION_ERROR, ("Transcription did not complete", gen)))
     
+    def _join_chunks(self, store: list[str], recorder) -> str:
+        """One text from the finished chunks; failed and unfinished ones are left out.
+
+        Seam joining is structural, independent of text cleanup. Raw removes
+        only exact suffix/prefix repeats between adjacent chunks.
+        """
+        with self.chunk_transcription_lock:
+            if not WayfinderApp._raw_session_enabled(self):
+                return self._deduplicate_overlap_text(store)
+            from wayfinder.core.chunking import join_raw_chunks
+
+            return join_raw_chunks(
+                store,
+                overlap_seconds=getattr(
+                    recorder, "chunk_overlap", self.config.get("chunk_overlap", 2)
+                ),
+            )
+
+    def _notice_after_typing(self, gen, text: str) -> None:
+        """Show *text* on the Dictate tab once dictation *gen* has been typed.
+
+        One that fails instead shows its own error (on_error)."""
+        notices = getattr(self, "_typed_notices", None)
+        if notices is None or notices[0] != gen:
+            notices = self._typed_notices = (gen, [])
+        notices[1].append(text)
+
     def _deduplicate_overlap_text(self, transcriptions: list[str]) -> str:
         """
         Combine chunk transcriptions while removing duplicated text at boundaries.
@@ -26172,6 +26321,22 @@ class WayfinderApp(ctk.CTk):
             except Exception:
                 pass
 
+    def _show_on_dictate_tab(self, text: str) -> None:
+        """Put *text* on the Dictate card, where Copy takes it from."""
+        self.last_transcription = text
+        if hasattr(self, 'transcription_label'):
+            self.transcription_label.configure(
+                text=self.last_transcription,
+                text_color=COLORS["text_primary"],
+                justify="left" if len(self.last_transcription) > 70 else "center",
+                anchor="center",
+            )
+        try:
+            self._hide_dictate_tips()
+            self._refresh_dictate_setup_chip()
+        except Exception:
+            pass
+
     def on_transcription_done(self, text, gen=None):
         # Ignore results from a superseded session (force_reset / a newer recording).
         if gen is not None and gen != self.session_generation:
@@ -26199,21 +26364,8 @@ class WayfinderApp(ctk.CTk):
             text if WayfinderApp._raw_session_enabled(self) else text.strip()
         )
         
-        # Store and display in Dictate tab
-        self.last_transcription = processed_text
-        if hasattr(self, 'transcription_label'):
-            self.transcription_label.configure(
-                text=self.last_transcription,
-                text_color=COLORS["text_primary"],
-                justify="left" if len(self.last_transcription) > 70 else "center",
-                anchor="center",
-            )
-        try:
-            self._hide_dictate_tips()
-            self._refresh_dictate_setup_chip()
-        except Exception:
-            pass
-        
+        WayfinderApp._show_on_dictate_tab(self, processed_text)
+
         # First-run welcome tour: text must NEVER reach inject_text() while it's up,
         # or a tutorial dictation would type into whatever window has focus. Route the
         # transcript into the welcome card instead (the mic step treats it as an audio
@@ -26406,7 +26558,7 @@ class WayfinderApp(ctk.CTk):
     def _windows_game_paste_only(self, text: str) -> bool:
         """Windows, a game in front: the normal paste, but never its SendInput
         typing fallback - in a game, typed letters are keybinds. A paste that
-        fails raises (-> INJECTION_ERROR); the text stays in History."""
+        fails raises (-> INJECTION_ERROR); the text stays on the Dictate tab."""
         from wayfinder.core.injector_windows import inject_text_paste_windows
 
         inject_text_paste_windows(text)
@@ -26416,7 +26568,7 @@ class WayfinderApp(ctk.CTk):
         """Linux, an unlisted Steam game or a not-recommended one in front: the
         clipboard + Ctrl+V the profiled games use, never keystroke typing - in a
         game, typed letters are keybinds. A paste that fails or is stopped
-        raises (-> INJECTION_ERROR); the text stays in History."""
+        raises (-> INJECTION_ERROR); the text stays on the Dictate tab."""
         _game_chat_module().ensure_game_focus(window_id)
         self._linux_paste_into_game(text, window_id, gen)
         return True
@@ -26434,10 +26586,10 @@ class WayfinderApp(ctk.CTk):
         def still_this_game() -> None:
             if gen is not None and gen != self.session_generation:
                 raise InjectionError("Game paste stopped: the dictation was reset. "
-                                     "Your text is in History.")
+                                     "Your text is on the Dictate tab (press Copy).")
             if game_chat.frontmost_app()[0] != window_id:
                 raise InjectionError("Game paste stopped: the game left the front. "
-                                     "Your text is in History.")
+                                     "Your text is on the Dictate tab (press Copy).")
 
         game_chat.paste_clipboard(guard=still_this_game)
 
@@ -26538,7 +26690,7 @@ class WayfinderApp(ctk.CTk):
         """Gamer mode: dictate into a supported game's chat. False = not a game.
 
         Runs on the injection worker. Raises (-> INJECTION_ERROR) if the game
-        left the foreground mid-send; the text stays in History.
+        left the foreground mid-send; the text stays on the Dictate tab.
         """
         game_chat = _game_chat_module()
         from wayfinder.core.injector import inject_text, press_enter
@@ -26626,11 +26778,12 @@ class WayfinderApp(ctk.CTk):
                     still_current=lambda: gen is None or gen == self.session_generation,
                 )
         except game_chat.GameChatAborted as exc:
-            raise InjectionError(f"Game chat stopped: {exc}. Your text is in History.") from exc
+            raise InjectionError(f"Game chat stopped: {exc}. Your text is on the "
+                                 "Dictate tab (press Copy).") from exc
         if result.waiting:
             self.log(f"🎮 Sent the first message ({profile.name} chat holds {profile.max_chars} "
                      "characters). The next part is in chat: press Enter to send it."
-                     + (f" {result.left_over} more part(s) are in History." if result.left_over else ""))
+                     + (" The full text is on the Dictate tab." if result.left_over else ""))
         return True
 
     def on_injection_done(self, gen=None):
@@ -26638,6 +26791,12 @@ class WayfinderApp(ctk.CTk):
         if gen is not None and gen != self.session_generation:
             return
         self.log("✓ Text inserted")
+        notices = getattr(self, "_typed_notices", None)
+        if notices is not None and notices[0] == gen:
+            self._typed_notices = None
+            for notice in notices[1]:
+                self.log(f"⚠ {notice}")
+            self._show_error_banner(" ".join(notices[1]))
         # Game Mode: success chime (the overlay is off). Only on the real success path —
         # see update_state(), which deliberately does NOT cue on the shared →IDLE transition.
         if getattr(self, "_game_mode", False):
@@ -26695,6 +26854,12 @@ class WayfinderApp(ctk.CTk):
         # After a few failed retries, fall through and reset app state anyway — the overlay's
         # own watchdog / the health-check supervisor will recover the overlay separately.
         self.update_state(AppState.IDLE)
+        if getattr(self, "_close_lost_mic", False):
+            self._close_lost_mic = False
+            try:
+                self.warm_mic.close()
+            except Exception:
+                pass
         # Apply any overlay restart that was deferred during processing/inject so
         # a wedged child is still recovered — but only after focus-critical work.
         try:
@@ -26727,6 +26892,9 @@ class WayfinderApp(ctk.CTk):
                 return message.split(":", 1)[1].strip()
             from wayfinder.ui.welcome import microphone_error_guidance
             return microphone_error_guidance(message)
+        # Written for the user already: where the text is, or what was lost.
+        if has("on the dictate tab", "couldn't be transcribed", "disk is full"):
+            return re.sub(r"^(Injection|Transcription|Processing): ", "", message.strip())
         if has("no speech"):
             return "No speech detected — try again, a bit closer to the mic."
         if has("wayfinder aura was frontmost"):
@@ -26879,6 +27047,10 @@ class WayfinderApp(ctk.CTk):
         self.session_generation += 1
         _abandon_transcription_requests()
         self.log("🧹 Reset — returning to idle")
+        if self.app_state == AppState.PROCESSING:
+            # The request in flight can hold the one worker for minutes after a long
+            # recording; the next dictation must not queue behind it.
+            self.executor = ThreadPoolExecutor(max_workers=1)
 
         # Cancel any pending delayed overlay reset / recording duration timer.
         for attr in ("_finish_injection_job", "_duration_update_job"):
@@ -26920,6 +27092,7 @@ class WayfinderApp(ctk.CTk):
 
         # Drop the warm capture stream too — a reset is a full clean slate. The next recording
         # re-warms it (one open's worth of latency, acceptable on this rare recovery path).
+        self._close_lost_mic = False
         try:
             if getattr(self, "warm_mic", None) is not None:
                 self.warm_mic.close()

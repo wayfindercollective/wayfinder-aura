@@ -81,6 +81,23 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   sometimes added "Explanation: …" or "Note: …" about its answer, and Aura
   typed that too. Now, when the answer carries a note or label, Aura types
   your words instead.
+- **Long dictations get the time they need.** On a slower computer, a dictation
+  of several minutes could run into a fixed time limit and be lost. The limit
+  now grows with the length of the recording.
+- **What Aura already heard is kept.** If one part of a long dictation gets
+  stuck, the parts that were done are now on the Dictate tab. If a part
+  couldn't be transcribed, Aura says so instead of leaving a silent gap.
+- **Aura notices when the microphone goes away.** If a headset dies while you
+  dictate, Aura stops after 3 seconds, types what it heard and tells you.
+- **A full disk is named.** Aura used to say "No speech detected". Now it says
+  the disk is full, and it warns you before a dictation when space is low.
+- **Linux: typing stops when you switch windows.** The rest of a long dictation
+  no longer lands in another chat or terminal. The full text is on the Dictate
+  tab. This does not work yet with "Type into every app" on Wayland, or with
+  Wayland apps where Aura can't see which window is in front. There it types
+  on as before.
+- **Messages point to the right place for your text.** They said "History",
+  which holds only the first few words. The full text is on the Dictate tab.
 
 ### Changed
 

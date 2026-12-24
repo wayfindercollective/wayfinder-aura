@@ -383,7 +383,7 @@ class GameChatAborted(Exception):
 class ChatResult:
     sent: int          # messages Aura sent (0 or 1: one message per dictation)
     waiting: bool      # a further part was pasted into chat for the player to send
-    left_over: int     # parts beyond that, left in History
+    left_over: int     # parts beyond that, only on the Dictate tab
 
 
 def send_to_chat(
@@ -404,7 +404,7 @@ def send_to_chat(
     tool policy says so; it is Blizzard players' rule of thumb too), so Aura
     sends at most one message. If the dictation is longer than the chat
     limit, the next part is pasted into a freshly opened chat box for the
-    player to send with Enter; anything past that stays in History.
+    player to send with Enter; anything past that stays on the Dictate tab.
 
     With ``send`` off, or for a game without ``auto_send``, the whole
     dictation is pasted once for the player to review and send (the game
