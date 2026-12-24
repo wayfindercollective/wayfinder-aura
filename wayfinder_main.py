@@ -18758,6 +18758,22 @@ class WayfinderApp(ctk.CTk):
         ("audio-waveform", "Chunk Processing", "Long dictations transcribe while you speak"),
     ]
 
+    def _build_launch_offer(self, price_row) -> None:
+        """The struck-through regular price and "launch price", while there is an offer."""
+        regular = self.config["premium_price_regular"]
+        if regular == self.config["premium_price"]:
+            return
+        ctk.CTkLabel(
+            price_row, text=regular,
+            font=(self.font_body[0], self.font_sizes["body"], "overstrike"),
+            text_color=COLORS["text_muted"],
+        ).pack(side="left", padx=(SPACING["sm"], 0))
+        ctk.CTkLabel(
+            price_row, text="launch price",
+            font=(self.font_body[0], self.font_sizes["small"]),
+            text_color=COLORS["text_muted"],
+        ).pack(side="left", padx=(SPACING["sm"], 0))
+
     def _build_ultra_benefit_rows(
         self, parent, icon_color: str | None = None, wraplength: int | None = None
     ) -> None:
@@ -18997,7 +19013,7 @@ class WayfinderApp(ctk.CTk):
         benefits_box.pack(fill="x", padx=SPACING["tile_pad"])
         self._build_ultra_benefit_rows(benefits_box)
 
-        price = self.config.get("premium_price", "$29.99")
+        price = self.config["premium_price"]
         price_row = ctk.CTkFrame(tile, fg_color="transparent")
         price_row.pack(
             fill="x", padx=SPACING["tile_pad"],
@@ -19008,16 +19024,7 @@ class WayfinderApp(ctk.CTk):
             font=(self.font_header[0], self.font_sizes["title"], "bold"),
             text_color=COLORS["accent"],
         ).pack(side="left")
-        ctk.CTkLabel(
-            price_row, text=self.config.get("premium_price_regular", "$60"),
-            font=(self.font_body[0], self.font_sizes["body"], "overstrike"),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left", padx=(SPACING["sm"], 0))
-        ctk.CTkLabel(
-            price_row, text="launch price",
-            font=(self.font_body[0], self.font_sizes["small"]),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left", padx=(SPACING["sm"], 0))
+        self._build_launch_offer(price_row)
 
         ctk.CTkButton(
             tile, text=f"Get Ultra — {price}",
@@ -19103,10 +19110,9 @@ class WayfinderApp(ctk.CTk):
             pass
         self._dismiss_premium_prompt()
 
-        price = self.config.get("premium_price", "$29.99")
-        price_reg = self.config.get("premium_price_regular", "$60")
-        checkout = self.config.get("premium_url", "https://wayfindercollective.io/checkout/aura-ultra")
-        info_url = self.config.get("premium_info_url", "https://wayfindercollective.io/aura")
+        price = self.config["premium_price"]
+        checkout = self.config["premium_url"]
+        info_url = self.config["premium_info_url"]
         feature_msg = self.feature_gate.get_upgrade_message(feature_id)
 
         # Dim scrim behind the panel so it clearly separates from the app (inline panel,
@@ -19247,7 +19253,7 @@ class WayfinderApp(ctk.CTk):
         ctk.CTkFrame(inner, fg_color=COLORS["border_subtle"], height=1).pack(
             fill="x", pady=(SPACING["md"], SPACING["md"]))
 
-        # Price: launch price large in gold, regular price struck through beside it.
+        # Price large in gold; while the launch offer runs, the regular price beside it.
         price_row = ctk.CTkFrame(inner, fg_color="transparent")
         price_row.pack(pady=(0, SPACING["md"]))
         ctk.CTkLabel(
@@ -19255,16 +19261,7 @@ class WayfinderApp(ctk.CTk):
             font=(self.font_header[0], self.font_sizes["display"], "bold"),
             text_color=gold,
         ).pack(side="left")
-        ctk.CTkLabel(
-            price_row, text=price_reg,
-            font=(self.font_body[0], self.font_sizes["body"], "overstrike"),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left", padx=(SPACING["sm"], 0))
-        ctk.CTkLabel(
-            price_row, text="launch price",
-            font=(self.font_body[0], self.font_sizes["small"]),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left", padx=(SPACING["sm"], 0))
+        self._build_launch_offer(price_row)
 
         ctk.CTkButton(
             inner, text=f"Buy Now — {price}",

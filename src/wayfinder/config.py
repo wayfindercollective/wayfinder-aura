@@ -561,7 +561,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     # License / Premium
     # "Buy Now" goes straight to the Ultra checkout; "More Info" goes to the landing page.
-    # Both live in config so they're a one-line change without a rebuild.
+    # Each of the four is changed here and nowhere else: load_config() never takes
+    # them from the saved file (STORE_KEYS). When the launch offer ends, set
+    # premium_price to the regular price and the "launch price" label goes too.
     "premium_url": "https://wayfindercollective.io/checkout/aura-ultra",  # Stable Buy Now / checkout alias
     "premium_info_url": "https://wayfindercollective.io/aura",  # More Info / landing page
     "premium_price": "$29.99",        # launch price
@@ -1134,6 +1136,10 @@ def _note_missing_model(key: str, saved: object, repaired: object, config: dict)
     )
 
 
+# Facts about the store, not choices the user made: never read from config.json.
+STORE_KEYS = ("premium_url", "premium_info_url", "premium_price", "premium_price_regular")
+
+
 def load_config() -> dict:
     """
     Load configuration from file, merging with defaults.
@@ -1189,17 +1195,11 @@ def load_config() -> dict:
             if config.get("prompt") == _old_prompt:
                 config["prompt"] = DEFAULT_CONFIG["prompt"]
 
-            # Migrate: stale premium/checkout URLs must always follow the current default.
-            # A config saved by an old build pins the dead wayfinder.dev URL, so "Buy Now"
-            # would open the wrong page after updating. Force any known-old value forward.
-            _stale_premium_urls = {
-                "https://wayfinder.dev/premium",
-                "https://wayfinder.dev/ultra",
-                "http://wayfinder.dev/premium",
-                "https://wayfindercollective.io/checkout/m97bzwd3j9d0628vakzf94mggd8824n9",
-            }
-            if config.get("premium_url") in _stale_premium_urls:
-                config["premium_url"] = DEFAULT_CONFIG["premium_url"]
+            # The first run saves every default, prices and store links included,
+            # so an installed copy kept showing the old price and could open a
+            # dead checkout after an update. These always come from the app.
+            for _key in STORE_KEYS:
+                config[_key] = DEFAULT_CONFIG[_key]
 
             # Migrate the old globally shipped chunk profile. There was no UI for
             # choosing these values, so 10s/1s in a saved config came from the old
