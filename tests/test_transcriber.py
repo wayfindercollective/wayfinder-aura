@@ -4682,3 +4682,33 @@ class TestChosenLanguageReachesWhisper:
         monkeypatch.setattr(transcriber.WhisperServerBackend, "_server_disabled", False)
         backend.transcribe(str(sample_audio_file))
         assert f'name="language"\r\n\r\n{heard}\r\n'.encode() in sent[0]
+
+
+@pytest.mark.usefixtures("no_host_binaries")
+@pytest.mark.parametrize("seconds,flag", [(29, True), (31, False)])
+def test_whisper_cli_keeps_timestamps_past_one_30s_window(tmp_path, seconds, flag):
+    """Without them whisper.cpp skips speech between windows. They are never typed."""
+    import wave as _wave
+    from wayfinder.core.transcriber import WhisperCppBackend
+
+    cli, asked = tmp_path / "whisper-cli", tmp_path / "asked"
+    # What whisper-cli v1.9.1 prints with timestamps, blank line first.
+    cli.write_text(f'''#!/bin/sh
+echo "$@" > "{asked}"
+cat <<'EOF'
+
+[00:00:00.000 --> 00:00:29.980]   The garden was full of bro
+[00:00:29.980 --> 00:00:31.000]  ken branches. It is 10:30 [sic].
+EOF
+''')
+    cli.chmod(0o755)
+    model, wav = tmp_path / "ggml-base.bin", tmp_path / "a.wav"
+    model.write_bytes(b"\x00")
+    with _wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\x00\x00" * 16000 * seconds)
+    text = WhisperCppBackend(whisper_binary=str(cli), model_path=str(model)).transcribe(str(wav))
+    assert text == "The garden was full of broken branches. It is 10:30 [sic]."
+    assert ("--no-timestamps" in asked.read_text().split()) is flag

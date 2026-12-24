@@ -6,6 +6,7 @@ Supports multiple backends: whisper.cpp (with Vulkan GPU) and Faster-Whisper (wi
 import contextlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -677,7 +678,6 @@ class WhisperCppBackend(TranscriptionBackend):
             active_binary,
             "-m", self.model_path,
             "-f", audio_path,
-            "--no-timestamps",
             "--prompt", final_prompt,
             "-t", str(self.threads),
             # Accuracy enhancement flags
@@ -690,6 +690,8 @@ class WhisperCppBackend(TranscriptionBackend):
             "--no-prints",  # Suppress progress output (faster)
             "--no-fallback",  # Don't retry with temperature (faster, slight accuracy tradeoff)
         ]
+        if _fits_one_window(audio_path):
+            cmd.append("--no-timestamps")
         if _flag_ok("--entropy-thold"):
             cmd += ["--entropy-thold", str(self.entropy_threshold)]
         if _flag_ok("--no-speech-thold"):
@@ -824,8 +826,9 @@ class WhisperCppBackend(TranscriptionBackend):
         if result.returncode != 0:
             raise TranscriptionError(f"whisper.cpp failed: {result.stderr}")
 
-        # Parse output - filter metadata and get transcription
-        output_lines = result.stdout.strip().split("\n")
+        # Parse output - filter metadata and get transcription. Timestamps go with
+        # their line break, which leaves the text as --no-timestamps prints it.
+        output_lines = _CLI_TIMESTAMP.sub("", result.stdout).strip().split("\n")
         text_lines = []
 
         for line in output_lines:
@@ -1943,16 +1946,7 @@ class WhisperServerBackend(TranscriptionBackend):
             body += f"--{boundary}\r\n".encode()
             body += b'Content-Disposition: form-data; name="temperature_inc"\r\n\r\n'
             body += b"0.0\r\n"
-            # Whisper reads audio in 30 s windows. Without timestamps, whisper.cpp
-            # moves a whole window ahead after each one and skips any speech the
-            # model left out (whisper-server v1.9.1, 2026-11-10: 14 of 196 words
-            # lost at 60 s, 192 of 375 at 121 s; none with timestamps). So only
-            # audio that fits in one window goes without them.
-            try:
-                with contextlib.closing(wave.open(audio_path, "rb")) as _wf:
-                    _one_window = _wf.getnframes() <= 30 * (_wf.getframerate() or 16000)
-            except Exception:
-                _one_window = False
+            _one_window = _fits_one_window(audio_path)
             if sys.platform in ("darwin", "win32") and _one_window:
                 # Only the text is read. The server otherwise computes per-token
                 # timestamps: MEASURED 3-14% slower (base.en, M3 Ultra), same WER;
@@ -4182,6 +4176,25 @@ _PRESERVE_CAPS = {
     'RGB', 'LED', 'LCD', 'OLED', 'USB', 'JPEG', 'PNG', 'GIF', 'SVG',
     'AWS', 'GCP', 'REST', 'CRUD', 'DOM', 'CSS', 'NPM',
 }
+
+
+def _fits_one_window(audio_path: str) -> bool:
+    """Whether the recording fits the 30 s Whisper hears at once.
+
+    Without timestamps, whisper.cpp moves a whole window ahead after each one and
+    skips any speech the model left out (whisper-server v1.9.1, 2026-11-10: 14 of
+    196 words lost at 60 s, 192 of 375 at 121 s; none with timestamps). So only
+    audio that fits in one window goes without them.
+    """
+    try:
+        with contextlib.closing(wave.open(audio_path, "rb")) as recording:
+            return recording.getnframes() <= 30 * (recording.getframerate() or 16000)
+    except Exception:
+        return False
+
+
+# whisper-cli starts each segment on its own line with "[00:00:00.000 --> 00:00:05.000]  ".
+_CLI_TIMESTAMP = re.compile(r"(?:^|\n)\[[\d:.]+ --> [\d:.]+\]  ")
 
 
 def whisper_cpp_language(language: Optional[str], model_path: str) -> str:
