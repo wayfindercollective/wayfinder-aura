@@ -17,6 +17,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **AppImage on Ubuntu 24.04: the microphone works.** Aura asked the system's
   recorder for an option that this older version doesn't have, so on a normal
   Ubuntu 24.04 it could not record at all.
+- **AppImage on X11: the shortcut works.** A part of the package was missing, so
+  on X11 the AppImage only had a shortcut for accounts in the `input` group.
 - **Linux on X11: the shortcut works in two more cases.** A plugged-in game
   controller no longer makes Aura listen in the wrong place, and running Aura
   from source without the evdev package no longer leaves you without a

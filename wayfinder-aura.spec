@@ -99,6 +99,10 @@ else:
 # PyInstaller in otherwise valid build environments.
 if sys.platform.startswith('linux'):
     OPTIONAL_EXCLUDES.append('pystray')
+    # The shortcut on X11. pynput picks these by name when it starts, and its
+    # PyInstaller hook finds them only when the build has a display, which the
+    # release build has not: every AppImage came without a shortcut on X11.
+    OPTIONAL_HIDDENIMPORTS += ['pynput.keyboard._xorg', 'pynput.mouse._xorg']
 elif _module_available('pystray'):
     OPTIONAL_HIDDENIMPORTS.append('pystray')
 

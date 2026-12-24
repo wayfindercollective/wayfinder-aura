@@ -382,6 +382,19 @@ def test_appimage_native_binaries_use_the_steam_deck_cpu_baseline():
     assert '"${GGML_CPU_BASELINE_OPTS[@]}"' in script
 
 
+def test_appimage_carries_the_x11_shortcut():
+    """pynput loads its X11 part by name. PyInstaller's hook misses it on a build
+    machine without a display, so no released AppImage had a shortcut on X11."""
+    spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")
+    main = (REPO / "main.py").read_text(encoding="utf-8")
+    job = _workflow_job_body("build-appimage")
+
+    assert "'pynput.keyboard._xorg'" in spec and "'pynput.mouse._xorg'" in spec
+    # The finished package proves it, and only a display lets it.
+    assert "from pynput.keyboard._xorg import Listener" in main
+    assert re.search(r"xvfb-run -a squashfs-root/AppRun \\\n\s+--linux-input-self-test", job)
+
+
 def test_appimage_uses_host_player_without_mixing_recording_libraries():
     """Playback crosses the bundle boundary via a host-clean process."""
     spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")
