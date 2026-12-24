@@ -169,3 +169,39 @@ def test_kde_taking_over_stops_the_x11_fallback(monkeypatch):
                           _start_pynput_listener=lambda: pytest.fail("restarted"))
     wm.WayfinderApp._start_evdev_listener(app)
     assert stop_this.is_set() and app._hotkey_backend == "evdev"
+
+
+# ── A readable game controller is not a readable keyboard ───────────────────
+
+def _controller_only(monkeypatch, session):
+    """Three unreadable nodes and one controller, which udev opens to the user."""
+    from wayfinder.hotkeys import readiness
+    wm = _x11(monkeypatch, readable=False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", session)
+    monkeypatch.setattr(readiness.glob, "glob",
+                        lambda pattern: [f"/dev/input/event{n}" for n in range(4)])
+    monkeypatch.setattr(readiness.os, "access", lambda path, mode: path.endswith("event3"))
+    return wm
+
+
+def test_a_controller_does_not_turn_the_x11_fallback_off(monkeypatch):
+    wm = _controller_only(monkeypatch, "x11")
+    assert wm.WayfinderApp._x11_without_input_devices() is True
+
+
+@pytest.mark.parametrize("session", ["x11", "wayland"])
+def test_detect_uses_the_windows_own_keys_with_only_a_controller(monkeypatch, session):
+    from types import SimpleNamespace
+    wm = _controller_only(monkeypatch, session)
+    monkeypatch.setattr(wm, "HAS_EVDEV", True)
+    monkeypatch.setattr(wm, "evdev", SimpleNamespace(list_devices=lambda: ["/dev/input/event3"]),
+                        raising=False)
+    monkeypatch.setitem(wm._HOTKEY_CAPTURE, "armed", False)
+    monkeypatch.setitem(wm._HOTKEY_CAPTURE, "suppress_until", 0)
+    bound = []
+    app = SimpleNamespace(
+        log=lambda m: None, config={}, _hotkey_thread=None, _detect_btn_record=None,
+        _cancel_detect_timeout=lambda: None, _stop_capture_listener=lambda: None,
+        _on_tk_detect_key=None, bind=lambda *a, **k: bound.append(a[0]), after=lambda *a: "id")
+    wm.WayfinderApp._start_hotkey_detect(app, "record")
+    assert bound == ["<KeyPress>"] and app._tk_capture_active

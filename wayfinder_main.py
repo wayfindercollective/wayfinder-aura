@@ -20259,8 +20259,10 @@ class WayfinderApp(ctk.CTk):
             is_flatpak=IS_FLATPAK,
             # Usable, not merely importable: the Flatpak bundles evdev but has
             # no /dev/input, so HAS_EVDEV alone would short-circuit this True
-            # and arm Detect against nothing.
-            evdev_usable=evdev_capture_usable(evdev.list_devices if HAS_EVDEV else None),
+            # and arm Detect against nothing. Same for a game controller, the
+            # only device readable without the 'input' group.
+            evdev_usable=(evdev_capture_usable(evdev.list_devices if HAS_EVDEV else None)
+                          and not readiness.keyboard_access_blocked()),
             pynput_started=bool(getattr(self, "_pynput_listener_started", False)),
         )
         # No global listener (Wayland Flatpak: no /dev/input, pynput needs
@@ -24551,14 +24553,12 @@ class WayfinderApp(ctk.CTk):
 
     @staticmethod
     def _x11_without_input_devices() -> bool:
-        """An X11 session where no /dev/input device is readable (the user is not
-        in the 'input' group): evdev would hear nothing, while X11's XRecord
-        (pynput) needs no group."""
+        """An X11 session where no keyboard is readable (the user is not in the
+        'input' group; a plugged-in controller may still be readable): evdev
+        would hear no key, while X11's XRecord (pynput) needs no group."""
         if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or not os.environ.get("DISPLAY"):
             return False
-        import glob
-        events = glob.glob("/dev/input/event*")
-        return bool(events) and not any(os.access(path, os.R_OK) for path in events)
+        return readiness.keyboard_access_blocked()
 
     def _start_evdev_listener(self):
         """Start (or restart) the evdev hotkey listener thread, cleanly stopping any prior one."""
