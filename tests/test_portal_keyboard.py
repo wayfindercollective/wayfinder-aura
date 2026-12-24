@@ -342,6 +342,35 @@ def test_layout_typing_reports_what_landed_when_a_key_fails(monkeypatch, tmp_pat
         kb.close()
 
 
+@pytest.mark.parametrize("fail_after", [None, 1, 2, 3])
+def test_clearing_modifiers_leaves_none_down(monkeypatch, tmp_path, fail_after):
+    bus = _FakeBus()
+    kb, _path = _session(monkeypatch, tmp_path, bus)
+    monkeypatch.setattr(pk, "MODIFIER_SETTLE_S", 0)
+    presses = []
+
+    def check():   # the user cancels before one of the presses
+        presses.append(1)
+        if len(presses) == fail_after:
+            raise RuntimeError("cancelled")
+
+    monkeypatch.setattr(pk, "_before_keys", [check])
+    try:
+        kb.start()
+        _settle(kb, kb.READY)
+        if fail_after is None:
+            kb.clear_modifiers()
+            # Alt and Meta only inside Ctrl: alone they open a menu or the launcher.
+            assert bus.codes == [(29, 1), (56, 1), (56, 0), (125, 1), (125, 0), (29, 0)]
+        else:
+            with pytest.raises(RuntimeError):
+                kb.clear_modifiers()
+        down = [c for c, p in bus.codes if p]
+        assert sorted(down) == sorted(c for c, p in bus.codes if not p)
+    finally:
+        kb.close()
+
+
 def test_combo_presses_modifiers_first_and_releases_them_last(monkeypatch, tmp_path):
     bus = _FakeBus()
     kb, _path = _session(monkeypatch, tmp_path, bus)
@@ -537,6 +566,9 @@ class _Keyboard:
             raise err
         self.typed.append((text, delay))
 
+    def clear_modifiers(self):
+        self.cleared_before = list(self.typed + self.pressed)
+
     def press_keys(self, combo, hold_s=0.0, layout=None):
         if self.press_fails:
             raise pk.PortalKeyboardError("gone")
@@ -585,6 +617,21 @@ def test_type_path_uses_the_portal(portal_ready):
     import wayfinder.core.injector as injector
     injector._inject_text_type_linux("Hello “world”", "normal")
     assert portal_ready.typed == [('Hello "world"', 12)]   # typography folded first
+
+
+@pytest.mark.parametrize("text", ["Our bus", "café"], ids=["typed", "pasted"])
+@pytest.mark.parametrize("desktop", ["KDE", "GNOME"])
+def test_kde_forgets_the_shortcuts_modifiers_before_the_text(portal_ready, monkeypatch,
+                                                             desktop, text):
+    """KDE could count Alt as held after Ctrl+Alt+Space: the first space of the
+    text opened KRunner, the rest ran there, and Aura said "Text inserted"."""
+    import wayfinder.core.injector as injector
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+    monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE", lambda _t: True)
+    monkeypatch.setattr(injector, "_PORTAL_PASTE_SETTLE_S", 0)
+    injector._inject_text_type_linux(text)
+    assert portal_ready.typed or portal_ready.pressed
+    assert getattr(portal_ready, "cleared_before", None) == ([] if desktop == "KDE" else None)
 
 
 def test_characters_without_a_key_are_pasted(portal_ready, monkeypatch):

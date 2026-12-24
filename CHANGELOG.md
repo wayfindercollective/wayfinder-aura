@@ -88,6 +88,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **Windows: a dictation stopped from the tray is no longer lost.** With Aura's
   icon behind the taskbar's arrow, the text went into that little window while
   Aura said it was inserted. Now it stays on the clipboard, and Aura says so.
+- **Linux on KDE: a dictation no longer runs as keyboard shortcuts.** On a busy
+  computer KDE could go on counting Alt or Ctrl as held after you pressed
+  Aura's shortcut. The words then opened KDE's search and other windows instead
+  of being typed. Aura now takes those keys off before it types.
 - **Clear in History also empties the log file.** It used to clear only the
   screen.
 - **Mac and Windows: dictations longer than 30 seconds no longer lose
