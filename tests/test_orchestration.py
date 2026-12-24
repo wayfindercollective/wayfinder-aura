@@ -1331,6 +1331,62 @@ class TestKeepWhatWasHeard:
         assert app.banners == ["This dictation couldn't be transcribed. Please try again."]
 
 
+class TestLostMicrophone:
+    """The counter ran on the clock, so an unplugged microphone went unnoticed
+    and everything said after it was lost without a word."""
+
+    NOTICE = "Your microphone stopped sending sound. Aura typed what it heard until then."
+
+    def _tick(self, app, times, on_tick=lambda: None):
+        for _ in range(times):
+            on_tick()
+            app.run_after()
+
+    @pytest.mark.parametrize("chunked", [False, True])
+    def test_a_recording_without_new_sound_is_typed_once(self, app, monkeypatch, chunked):
+        typed = []
+        monkeypatch.setattr(wayfinder_main, "inject_text", lambda text, **_k: typed.append(text))
+        monkeypatch.setattr(wayfinder_main, "transcribe_with_config",
+                            lambda *_a, **_k: "what was heard")
+        closed = []
+        app.warm_mic.close = lambda: closed.append(True)
+        rec = FakeRecorder(duration=1.0)
+        app.recorder = rec
+        if chunked:
+            app.config["chunked_mode"] = "on"
+            rec = FakeChunkedRecorder(duration=1.0, chunk_count=0)
+            monkeypatch.setattr(wayfinder_main, "ChunkedRecorder", lambda **_k: rec)
+
+        def grow():
+            rec._duration += 1.0
+
+        app.start_recording()
+        self._tick(app, 5, grow)
+        self._tick(app, 2)
+        assert app.app_state == AppState.RECORDING, "two quiet seconds are not a loss"
+        self._tick(app, 1)
+        assert rec.stopped and AppState.PROCESSING in app.states
+        app.pump_events()
+        self._tick(app, 5)
+        assert typed == ["what was heard"]
+        assert app.states.count(AppState.PROCESSING) == 1
+        assert app.banners == [self.NOTICE]
+        assert closed == [True]
+
+    @pytest.mark.parametrize("growth", [1.0, 0.0], ids=["silence", "nothing yet"])
+    def test_a_quiet_or_slow_microphone_is_left_alone(self, app, growth):
+        # Silence still arrives as data; a Bluetooth headset may start late.
+        app.recorder = FakeRecorder(duration=0.0, peak=0.0)
+
+        def grow():
+            app.recorder._duration += growth
+
+        app.start_recording()
+        self._tick(app, 10, grow)
+        assert app.app_state == AppState.RECORDING
+        assert app.banners == []
+
+
 class TestChunkRetryAfterReset:
     def test_a_chunk_re_heard_after_a_reset_builds_no_backend(self, app, monkeypatch, tmp_path):
         # Sol mac r6: a prompted chunk came back short as the reset landed,

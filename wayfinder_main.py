@@ -25231,6 +25231,7 @@ class WayfinderApp(ctk.CTk):
             
             # Start duration update timer
             self._recording_start_time = time.time()
+            self._sound_received = (0.0, 0)
             self._update_recording_duration()
             
         except Exception as e:
@@ -25596,7 +25597,11 @@ class WayfinderApp(ctk.CTk):
         """Update the status label with recording duration."""
         if self.app_state != AppState.RECORDING or self._recording_start_time is None:
             return
-        
+
+        if WayfinderApp._microphone_went_quiet(self):
+            WayfinderApp._stop_after_microphone_loss(self)
+            return
+
         elapsed = time.time() - self._recording_start_time
         minutes = int(elapsed // 60)
         seconds = int(elapsed % 60)
@@ -25610,6 +25615,43 @@ class WayfinderApp(ctk.CTk):
         
         # Schedule next update
         self._duration_update_job = self.after(1000, self._update_recording_duration)
+
+    # Ticks (one a second) without new sound data before the microphone counts as lost.
+    MIC_LOST_TICKS = 3
+
+    def _microphone_went_quiet(self) -> bool:
+        """True once a recording that had sound data has received none for 3 s.
+
+        Counts samples, not loudness: a muted microphone or a pause still
+        delivers data. Nothing yet at all is a slow start, not a loss.
+        """
+        chunked = self.chunked_recorder
+        try:
+            active = chunked is not None and chunked.is_recording()
+            received = (chunked if active else self.recorder).get_duration()
+        except Exception:
+            return False
+        last, still = getattr(self, "_sound_received", (0.0, 0))
+        still = still + 1 if received > 0 and received == last else 0
+        self._sound_received = (received, still)
+        return still >= WayfinderApp.MIC_LOST_TICKS
+
+    def _stop_after_microphone_loss(self) -> None:
+        """Type what was heard before the microphone went away, and say so.
+
+        ASSUMPTION: typing it matches what the maximum recording length does.
+        """
+        self.log("⚠ No sound data for 3 seconds; stopping the recording")
+        WayfinderApp._notice_after_typing(
+            self, self.session_generation,
+            "Your microphone stopped sending sound. Aura typed what it heard until then.",
+        )
+        self.stop_recording_and_process()
+        # The next dictation opens a microphone afresh, not this dead stream.
+        try:
+            self.warm_mic.close()
+        except Exception:
+            pass
 
     def _long_audio_extra_s(self) -> float:
         """What the processing timer gains for a recording longer than 30 s.
