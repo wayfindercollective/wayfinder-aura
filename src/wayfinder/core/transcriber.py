@@ -5,6 +5,7 @@ Supports multiple backends: whisper.cpp (with Vulkan GPU) and Faster-Whisper (wi
 
 import contextlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -293,6 +294,24 @@ def _derive_whisper_server_binary(cli_binary: str) -> str:
     if cli_binary and "whisper-cli" in cli_binary:
         return cli_binary.replace("whisper-cli", "whisper-server")
     return os.path.expanduser("~/whisper.cpp/build/bin/whisper-server")
+
+
+# Whisper hears audio in 30 s windows, so a long recording needs time for each
+# one. ASSUMPTION: 15 s per window after the first; the slowest figure we have
+# is about 8.5 s (docs/WINDOWS-FROM-MACOS.md, Turbo Q5 on 12 CPU threads).
+EXTRA_WINDOW_S = 15.0
+
+
+def extra_windows(seconds: Optional[float]) -> int:
+    """How many 30 s Whisper windows *seconds* of audio needs beyond the first."""
+    return max(0, math.ceil((seconds or 0.0) / 30.0) - 1)
+
+
+def _extra_audio_time(audio_path: str) -> float:
+    """What each time limit gains for a recording longer than one window."""
+    from wayfinder.core.recorder import get_wav_duration_seconds
+
+    return EXTRA_WINDOW_S * extra_windows(get_wav_duration_seconds(audio_path))
 
 
 class TranscriptionBackend(ABC):
@@ -748,16 +767,17 @@ class WhisperCppBackend(TranscriptionBackend):
             )
 
         result = None
+        full_timeout = float(self.timeout) + _extra_audio_time(audio_path)
         for attempt_idx, binary in enumerate(attempts):
             cmd[0] = binary
             is_last = attempt_idx == len(attempts) - 1
             # When a caller (the whisper-server salvage path) passes an absolute
             # deadline, clamp THIS attempt to the time left so a GPU→CPU cascade can't
             # overrun the shared recovery budget. deadline=None keeps the full timeout.
-            attempt_timeout = self.timeout
+            attempt_timeout = full_timeout
             if deadline is not None:
                 import time as _time
-                attempt_timeout = min(float(self.timeout), deadline - _time.monotonic())
+                attempt_timeout = min(full_timeout, deadline - _time.monotonic())
                 if attempt_timeout <= 0:
                     raise TranscriptionError(
                         f"whisper-cli salvage budget exhausted after {attempt_idx} attempt(s)")
@@ -789,8 +809,8 @@ class WhisperCppBackend(TranscriptionBackend):
                 # out, NOT that the GPU hung — so it must NOT memoize CPU fallback
                 # (that would poison GPU health for every future dictation). Bail
                 # cleanly instead of degrading global state on a false signal.
-                if (deadline is not None and attempt_timeout < self.timeout
-                        or helper_budget_shortened(exc, float(self.timeout))):
+                if (deadline is not None and attempt_timeout < full_timeout
+                        or helper_budget_shortened(exc, full_timeout)):
                     raise TranscriptionError(
                         f"whisper-cli salvage attempt exceeded its {attempt_timeout:.0f}s budget")
                 if is_last:
@@ -1021,7 +1041,8 @@ class WhisperServerBackend(TranscriptionBackend):
     # load Turbo once on GPU, with a smaller remainder available for the CPU
     # safety twin. 30s + a 45s total salvage window keeps the complete default
     # ladder below the 120s PROCESSING watchdog (30s request + 30s recovery +
-    # 45s salvage = 105s).
+    # 45s salvage = 105s). Each of the three gains EXTRA_WINDOW_S per further
+    # window of audio, and the watchdog gains three times that.
     _CLI_SALVAGE_ATTEMPT_TIMEOUT = 30.0
     _CLI_SALVAGE_TOTAL_BUDGET = 45.0
 
@@ -1888,22 +1909,27 @@ class WhisperServerBackend(TranscriptionBackend):
         # recovery below then RELOADED the model — the multi-second "warm-up" stall the
         # user reported. A generous floor lets a slow chunk finish on the FIRST try, so
         # no reload happens; a timeout past THIS budget instead means a genuine wedge,
-        # which the bounded restart handles. Still capped at self.timeout so the whole
+        # which the bounded restart handles. Still capped at the full limit so the whole
         # recovery can stay under the PROCESSING watchdog.
         #
         # CPU path (free tier): never shrink — base.en runs slower than realtime and a
         # cold restart + model load can itself exceed a short budget, starving a short
         # *final* chunk into a retry timeout that drops its words. Waiting beats losing
         # speech, and there is no fast GPU self-heal to win on CPU anyway.
-        req_timeout = self.timeout
+        #
+        # The full limit grows with the recording: with a fixed one, work that needed
+        # 31 s failed the same way on every attempt and the dictation was lost.
+        extra_time = _extra_audio_time(audio_path)
+        full_timeout = float(self.timeout) + extra_time
+        req_timeout = full_timeout
         if self.use_gpu:
             try:
                 with contextlib.closing(wave.open(audio_path, "rb")) as _wf:
                     _dur = _wf.getnframes() / float(_wf.getframerate() or 16000)
-                # self.timeout is the hard cap and must win even when it is below the
+                # full_timeout is the hard cap and must win even when it is below the
                 # 15s floor (a short configured timeout) — hence min(cap, max(floor, …)),
                 # NOT max(floor, min(cap, …)) which would return the floor > cap.
-                req_timeout = min(float(self.timeout), max(15.0, _dur * 4.0 + 10.0))
+                req_timeout = min(full_timeout, max(15.0, _dur * 4.0 + 10.0))
             except Exception:
                 pass  # unreadable header → fall back to the full configured timeout
 
@@ -2024,7 +2050,7 @@ class WhisperServerBackend(TranscriptionBackend):
                 # restart could replace the next dictation's server, so every
                 # later stage checks again (Sol mac r4/r5).
                 self._check_not_abandoned(abandoned_at)
-                recovery_deadline = time.monotonic() + float(self.timeout)
+                recovery_deadline = time.monotonic() + full_timeout
                 print(f"[Whisper Server] {type(e).__name__}: {e}. Restarting server...")
                 coreml = self._ready_only_fallback is not None
                 if coreml and WhisperServerBackend._server_process is served_by:
@@ -2061,6 +2087,7 @@ class WhisperServerBackend(TranscriptionBackend):
                     try:
                         cli_deadline = (
                             time.monotonic() + self._CLI_SALVAGE_TOTAL_BUDGET
+                            + extra_time
                         )
                         return self._cli_fallback().transcribe(
                             audio_path, context, deadline=cli_deadline)

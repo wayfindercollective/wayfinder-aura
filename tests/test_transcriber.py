@@ -1143,6 +1143,77 @@ class TestWhisperServerBackend:
 
         assert urlopen.call_args.kwargs.get("timeout") == expected_timeout
 
+    @pytest.mark.parametrize("dur_s,extra", [(20, 0), (30, 0), (60, 15), (300, 135)])
+    def test_long_recordings_get_longer_limits(self, tmp_path, monkeypatch, dur_s, extra):
+        """A fixed 30 s limit failed the same way on every attempt for a recording
+        that needs 31 s of computing, and the dictation was lost. Each attempt now
+        gains 15 s per further 30 s of audio, and the app's PROCESSING timer stays
+        longer than all of them together."""
+        import wave as _wave
+        from types import SimpleNamespace
+
+        from wayfinder.core import transcriber as t
+
+        wav = tmp_path / "clip.wav"
+        with _wave.open(str(wav), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * int(16000 * dur_s))
+        for name in ("whisper-server", "whisper-cli", "model.bin"):
+            (tmp_path / name).write_text("x")
+
+        clock = [1000.0]   # stands still: each limit is read exactly
+        monkeypatch.setattr(t.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(t.WhisperServerBackend, "_server_disabled", False)
+        monkeypatch.setattr(t.WhisperCppBackend, "_supported_flags", lambda *a, **k: set())
+        deadlines = []
+
+        def fake_start(self, deadline=None, **_k):
+            t.WhisperServerBackend._server_port = 8178
+            if deadline is not None:
+                deadlines.append(deadline - clock[0])
+
+        cli_deadlines, cli_limits = [], []
+        real_cli = t.WhisperCppBackend.transcribe
+
+        def cli(self, path, context="", deadline=None):
+            cli_deadlines.append(deadline - clock[0])
+            return real_cli(self, path, context, deadline)
+
+        def run(cmd, **kwargs):
+            cli_limits.append(kwargs["timeout"])
+            return SimpleNamespace(returncode=0, stdout="saved", stderr="")
+
+        posts = MagicMock(side_effect=TimeoutError("slow"))
+        monkeypatch.setattr(t.WhisperServerBackend, "_start_server", fake_start)
+        monkeypatch.setattr(t.WhisperCppBackend, "transcribe", cli)
+        monkeypatch.setattr(t, "run_tracked", run)
+        monkeypatch.setattr(t, "urlopen_loopback", posts)
+
+        backend = t.WhisperServerBackend(
+            whisper_server_binary=str(tmp_path / "whisper-server"),
+            model_path=str(tmp_path / "model.bin"), use_gpu=False, timeout=30)
+        assert backend.transcribe(str(wav)) == "saved"
+
+        assert [c.kwargs["timeout"] for c in posts.call_args_list] == [30 + extra] * 2
+        assert deadlines == [30 + extra]
+        assert cli_limits == [30 + extra]
+        assert cli_deadlines == [45 + extra]
+
+        wayfinder_main = pytest.importorskip("wayfinder_main")
+        app = SimpleNamespace(
+            config={}, session_generation=1, _cancel_processing_watchdog=lambda: None,
+            chunked_recorder=None, recorder=SimpleNamespace(get_duration=lambda: dur_s - 0.2),
+            after=MagicMock())
+        app._processing_extra_s = wayfinder_main.WayfinderApp._long_audio_extra_s(app)
+        wayfinder_main.WayfinderApp._start_processing_watchdog(app)
+        timer_s = app.after.call_args.args[0] / 1000
+        attempts = posts.call_args_list[0].kwargs["timeout"] + deadlines[0] + cli_deadlines[0]
+        assert timer_s > attempts
+        if dur_s == 20:
+            assert timer_s == 120
+
     def test_gpu_retry_state_is_thread_safe(self):
         """M1: _schedule_gpu_retry mutates the module-global _gpu_retry_state, which
         is touched by both chunk-transcription workers and the background GPU-probe

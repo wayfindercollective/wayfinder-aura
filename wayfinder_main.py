@@ -23576,6 +23576,8 @@ class WayfinderApp(ctk.CTk):
             timeout_s = 120.0
         if timeout_s <= 0:
             return  # 0/negative disables the watchdog
+        # A long recording may use longer limits per attempt; stay above them.
+        timeout_s += getattr(self, "_processing_extra_s", 0.0)
         gen = self.session_generation
         self._processing_watchdog_job = self.after(
             int(timeout_s * 1000), lambda: self._on_processing_timeout(gen, timeout_s)
@@ -25594,6 +25596,30 @@ class WayfinderApp(ctk.CTk):
         # Schedule next update
         self._duration_update_job = self.after(1000, self._update_recording_duration)
 
+    def _long_audio_extra_s(self) -> float:
+        """What the processing timer gains for a recording longer than 30 s.
+
+        The transcriber gives its request, its recovery and its whisper-cli
+        salvage EXTRA_WINDOW_S each per further 30 s of audio, so the timer
+        gains all three. In chunk mode only one chunk is heard at a time.
+        """
+        from wayfinder.core.transcriber import EXTRA_WINDOW_S, extra_windows
+
+        try:
+            chunked = self.chunked_recorder
+            if chunked is not None and chunked.is_recording():
+                seconds = min(
+                    chunked.get_duration(),
+                    max(chunked.first_chunk_duration,
+                        chunked.chunk_duration + chunked.chunk_overlap),
+                )
+            else:
+                # Sound still arrives until the recorder stops, a moment later.
+                seconds = self.recorder.get_duration() + 1.0
+        except Exception:
+            return 0.0   # length unknown: the usual limit
+        return 3 * EXTRA_WINDOW_S * extra_windows(seconds)
+
     def stop_recording_and_process(self):
         # Cancel duration update timer
         if self._duration_update_job:
@@ -25611,6 +25637,8 @@ class WayfinderApp(ctk.CTk):
         except Exception as e:
             self.log(f"⚠ Indicator error: {e}")
 
+        # Before PROCESSING, which arms the timer.
+        self._processing_extra_s = WayfinderApp._long_audio_extra_s(self)
         self.update_state(AppState.PROCESSING)
 
         gen = self.session_generation  # this recording's session id (set in start_recording)
@@ -25807,7 +25835,8 @@ class WayfinderApp(ctk.CTk):
             store = self.chunk_transcriptions
         try:
             # Wait for all chunks to be transcribed (with timeout)
-            timeout = 120  # 2 minutes max wait
+            # 2 minutes max wait, longer when a chunk is over 30 s
+            timeout = 120 + getattr(self, "_processing_extra_s", 0.0)
             start_time = time.time()
 
             while True:
