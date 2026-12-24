@@ -4,6 +4,7 @@ Tests for the transcription module.
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -4706,6 +4707,20 @@ class TestVocabularyPromptEcho:
         assert 50 < sum(verdicts) < 450
 
 
+def _fake_whisper_cli(tmp_path, output):
+    """A whisper-cli that prints *output*, and the file its arguments land in."""
+    asked, printed = tmp_path / "asked", tmp_path / "printed"
+    printed.write_text(output)
+    if sys.platform == "win32":
+        cli = tmp_path / "whisper-cli.cmd"
+        cli.write_text(f'@echo off\necho %* > "{asked}"\ntype "{printed}"\n')
+    else:
+        cli = tmp_path / "whisper-cli"
+        cli.write_text(f'#!/bin/sh\necho "$@" > "{asked}"\ncat "{printed}"\n')
+        cli.chmod(0o755)
+    return cli, asked
+
+
 @pytest.mark.usefixtures("no_host_binaries")
 class TestChosenLanguageReachesWhisper:
     """Multilingual (auto) was sent as English: German speech came back in English."""
@@ -4721,9 +4736,7 @@ class TestChosenLanguageReachesWhisper:
     def test_whisper_cli(self, tmp_path, language, model, heard):
         from wayfinder.core.transcriber import WhisperCppBackend
 
-        cli, asked = tmp_path / "whisper-cli", tmp_path / "asked"
-        cli.write_text(f'#!/bin/sh\necho "$@" > "{asked}"\necho text\n')
-        cli.chmod(0o755)
+        cli, asked = _fake_whisper_cli(tmp_path, "text\n")
         for name in (model, "a.wav"):
             (tmp_path / name).write_bytes(b"\x00")
         WhisperCppBackend(whisper_binary=str(cli), model_path=str(tmp_path / model),
@@ -4762,17 +4775,11 @@ def test_whisper_cli_keeps_timestamps_past_one_30s_window(tmp_path, seconds, fla
     import wave as _wave
     from wayfinder.core.transcriber import WhisperCppBackend
 
-    cli, asked = tmp_path / "whisper-cli", tmp_path / "asked"
     # What whisper-cli v1.9.1 prints with timestamps, blank line first.
-    cli.write_text(f'''#!/bin/sh
-echo "$@" > "{asked}"
-cat <<'EOF'
-
+    cli, asked = _fake_whisper_cli(tmp_path, """
 [00:00:00.000 --> 00:00:29.980]   The garden was full of bro
 [00:00:29.980 --> 00:00:31.000]  ken branches. It is 10:30 [sic].
-EOF
-''')
-    cli.chmod(0o755)
+""")
     model, wav = tmp_path / "ggml-base.bin", tmp_path / "a.wav"
     model.write_bytes(b"\x00")
     with _wave.open(str(wav), "wb") as w:
