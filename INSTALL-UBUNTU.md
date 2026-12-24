@@ -1,251 +1,200 @@
-# Wayfinder Aura - Ubuntu Installation Guide (NVIDIA GPU)
+# Wayfinder Aura on Ubuntu
 
-Quick setup guide for running Wayfinder Aura on Ubuntu with an NVIDIA GPU.
+For Ubuntu 22.04 and later. Debian 12 works the same way, apart from the NVIDIA
+driver command. Most people want the first part. The second part is only for
+running Aura from its source code.
 
-> GPU acceleration and every speech model other than Base/Base.en are Ultra
-> features. Free runs Base/Base.en on CPU.
+> Free runs the Base/Base.en speech model on your processor. GPU acceleration
+> and every other speech model are Ultra features.
 
 ---
 
-## 1. Run the AppImage
+## AppImage or Flatpak
+
+Both downloads already include the speech engine, for the processor and for the
+graphics card. Nothing needs compiling, and you don't need the CUDA toolkit.
+
+### 1. Install Aura
+
+Get either file from
+[wayfindercollective.io/aura/download](https://wayfindercollective.io/aura/download)
+or the [releases page](https://github.com/wayfindercollective/wayfinder-aura/releases/latest).
+
+**AppImage:**
 
 ```bash
-# Make it executable and run (the file name carries the version)
+# The file name carries the version
 chmod +x Wayfinder_Aura-*-x86_64.AppImage
 ./Wayfinder_Aura-*-x86_64.AppImage
 ```
 
-The app will launch, but you need the dependencies below for full functionality.
+The welcome tour downloads the free speech model (about 150 MB).
 
----
-
-## 2. Install System Dependencies
+**Flatpak** (the free speech model is included):
 
 ```bash
-# Update system
-sudo apt update && sudo apt upgrade -y
-
-# Audio (required for recording)
-sudo apt install -y portaudio19-dev python3-dev
-
-# Add yourself to the input group (for the hotkey listener, not for typing)
-sudo usermod -aG input $USER
-# NOTE: Log out and back in for group change to take effect
+sudo apt install -y flatpak   # once, then log out and back in
+flatpak install --user --bundle ./io.wayfindercollective.WayfinderAura.flatpak
 ```
 
-### Typing text at the cursor
+### 2. AppImage on Wayland: let Aura see the shortcut
+
+Ubuntu's normal session is Wayland. There the AppImage reads the shortcut
+straight from your keyboard, so add yourself to the `input` group, then log out
+and back in:
+
+```bash
+sudo usermod -aG input $USER
+```
+
+This lets every program you run read your keyboard, not only Aura. The Flatpak
+does not need it: your desktop asks you to allow the shortcut instead. If it
+never asks (GNOME before 48, which includes Ubuntu 24.04), add a keyboard
+shortcut in your desktop settings that runs
+`flatpak run io.wayfindercollective.WayfinderAura --toggle`.
+
+### 3. Typing text at the cursor
 
 - **Wayland session (Ubuntu's default GNOME, or KDE Plasma):** nothing to
   install. Aura types through the desktop's RemoteDesktop portal after you
   approve its prompt once (verified on KDE Plasma; GNOME 45+, which Ubuntu
   24.04 ships, is expected to work the same way but is not yet verified).
-- **X11 session:** install xdotool. The AppImage bundles only `wtype`, not
-  xdotool.
+- **X11 session:** the AppImage needs xdotool, which it does not include:
+  `sudo apt install -y xdotool`. The Flatpak brings its own.
 - **ydotool is not an option on Ubuntu 22.04/24.04:** their `ydotool` package
   is version 0.1.8, which Aura cannot use (it needs 1.x, packaged from Ubuntu
   26.04). Use the portal or xdotool instead.
 
-```bash
-# X11 sessions
-sudo apt install -y xdotool
-```
+### 4. Graphics driver (Ultra)
 
----
-
-## 3. NVIDIA GPU Setup
-
-### Install NVIDIA Drivers
-
-Ubuntu makes this easy:
+GPU acceleration uses Vulkan, which comes with your graphics driver.
 
 ```bash
-# Option A: Ubuntu driver manager (recommended)
+# NVIDIA: install the recommended driver, then restart the computer
 sudo ubuntu-drivers install
 
-# Option B: Specific driver version
-sudo apt install -y nvidia-driver-550
+# AMD and Intel: usually there already
+sudo apt install -y mesa-vulkan-drivers
 ```
 
-Reboot after installing drivers:
-```bash
-sudo reboot
-```
+With an Ultra key, turn on **GPU acceleration** in Settings.
 
-Verify drivers are working:
-```bash
-nvidia-smi
-# Should show your RTX 3090 with driver version and CUDA version
-```
+### 5. Try it
 
-### Install CUDA Toolkit
-
-whisper.cpp needs CUDA to use your GPU:
-
-```bash
-# Install CUDA toolkit (compiler + libraries)
-sudo apt install -y nvidia-cuda-toolkit
-
-# Verify
-nvcc --version
-```
+Click into any text field, press **Ctrl+Alt+Space**, speak, and press it again.
+Your text appears at the cursor.
 
 ---
 
-## 4. Build whisper.cpp with CUDA
+## From source
 
-This is the speech-to-text engine. Building from source with CUDA gives you GPU acceleration.
+Here you build the speech engine, whisper.cpp, yourself. You need Python 3.10
+or later, which Ubuntu 22.04 and later have.
+
+### 1. System packages
 
 ```bash
-# Clone whisper.cpp
-cd ~
-git clone https://github.com/ggerganov/whisper.cpp.git
-cd whisper.cpp
+sudo apt update
+sudo apt install -y git cmake build-essential \
+  python3-dev python3-venv python3-tk python3-gi \
+  libportaudio2 portaudio19-dev libxcb-cursor0
+```
 
-# Build with CUDA support (for NVIDIA GPUs)
-cmake -B build -DGGML_CUDA=ON
+The `input` group and the typing notes above apply here too, xdotool on X11
+included.
+
+### 2. whisper.cpp and the free speech model
+
+This builds for your processor, which is what Free uses:
+
+```bash
+git clone https://github.com/ggerganov/whisper.cpp ~/whisper.cpp
+cd ~/whisper.cpp
+cmake -B build
 cmake --build build --config Release -j$(nproc)
-
-# Verify it built correctly
-./build/bin/whisper-cli --help
-# Should mention GPU-related options
+./models/download-ggml-model.sh base.en
 ```
 
-### Download a Whisper Model
+**GPU build (Ultra), Ubuntu 24.04 or later:**
 
 ```bash
-# Download the recommended model (large-v3-turbo: best speed/accuracy balance)
-cd ~/whisper.cpp/models
-bash download-ggml-model.sh large-v3-turbo
-
-# The model file will be at:
-# ~/whisper.cpp/models/ggml-large-v3-turbo.bin (~1.6 GB)
+sudo apt install -y libvulkan-dev glslc glslang-tools spirv-headers
+cd ~/whisper.cpp
+cmake -B build -DGGML_VULKAN=ON
+cmake --build build --config Release -j$(nproc)
 ```
 
-**Model options** (pick based on preference):
-
-| Model | Size | Speed | Accuracy | Best For |
-|-------|------|-------|----------|----------|
-| `tiny.en` | 75 MB | Fastest | Basic | Quick testing |
-| `base.en` | 142 MB | Fast | Good | Light use |
-| `small.en` | 466 MB | Medium | Great | Daily use |
-| `large-v3-turbo` | 1.6 GB | Fast (GPU) | Excellent | **Recommended with 3090** |
-| `large-v3` | 3.1 GB | Slower | Best | Maximum accuracy |
-
-With a 3090 (24GB VRAM), you can easily run `large-v3-turbo` or even `large-v3`.
-Free installs are limited to Base/Base.en on CPU: GPU acceleration and every
-other speech model above are Ultra.
-
----
-
-## 5. (Optional) Set Up LLM Post-Processing
-
-Wayfinder can clean up transcriptions using a local LLM (fixes filler words, punctuation, formatting). This is optional but recommended.
-
-### Option A: Local LLM with llama.cpp (Private, Free)
+### 3. Aura
 
 ```bash
-# llama-cpp-python is bundled with the app, but for GPU acceleration:
-pip install llama-cpp-python --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cu124
-
-# Download a small, fast model (Gemma 3 1B is the recommended default)
-# Visit: https://huggingface.co/bartowski/google_gemma-3-1b-it-GGUF
-# Download the Q4_K_M variant (~806 MB)
-# Roomier alternative: https://huggingface.co/unsloth/Qwen3.5-2B-GGUF (1.3 GB)
-mkdir -p ~/.local/share/wayfinder-aura/llm-models
-# Place the .gguf file in the directory above
+git clone https://github.com/wayfindercollective/wayfinder-aura.git ~/wayfinder-aura
+cd ~/wayfinder-aura
+python3 -m venv --system-site-packages .venv
+. .venv/bin/activate
+pip install -r requirements.txt evdev
+python main.py
 ```
 
-### Option B: Cloud API (Easier Setup)
+`--system-site-packages` lets Aura use Ubuntu's PyGObject (`python3-gi`), which
+it needs to type into Wayland apps.
 
-If you have API keys, you can use cloud LLMs instead:
-- **OpenAI**: Set `OPENAI_API_KEY` environment variable
-- **Anthropic**: Set `ANTHROPIC_API_KEY` environment variable
+Aura finds `~/whisper.cpp/build/bin/whisper-cli` and the models in
+`~/whisper.cpp/models/` on its own. If yours live elsewhere, set
+`whisper_binary` and `model_path` in `~/.config/wayfinder-aura/config.json`.
 
-Configure the backend in the app's Settings tab.
-
----
-
-## 6. Configure Wayfinder Aura
-
-Aura finds whisper.cpp and your models on its own: by default
-`~/whisper.cpp/build/bin/whisper-cli` (unless the AppImage bundles its own) and
-the models in `~/whisper.cpp/models/`. Settings has no fields for these paths;
-if yours live elsewhere, set `whisper_binary` and `model_path` in
-`~/.config/wayfinder-aura/config.json`.
-
-Launch the app and go to Settings:
-
-1. **Whisper Model** (Settings → Processing Mode): open it to pick the model you
-   downloaded. Models above Base are Ultra.
-2. **GPU Acceleration**: Ultra. With a license, turn it on (should auto-detect
-   your 3090).
-3. **Hotkey**: Default is Ctrl+Alt+Space to start/stop recording.
-
----
-
-## 7. Test It
-
-1. Open any text editor or browser
-2. Press Ctrl+Alt+Space to start recording
-3. Speak naturally
-4. Press Ctrl+Alt+Space again to stop
-5. Your transcribed text appears at the cursor
+Normal cleanup needs no AI model. To run the Ultra styles on your own computer,
+also `pip install llama-cpp-python`, then download Qwen3 4B in the app.
 
 ---
 
 ## Troubleshooting
 
-### "ydotool: Permission denied" (only if you use the ydotool fallback)
-```bash
-# Make sure ydotoold is running
-sudo systemctl status ydotoold
+### The shortcut does nothing
 
-# Make sure you're in the input group
-groups $USER
-# Should include "input" - if not, re-login after usermod
-```
-
-### "whisper-cli: GPU not detected"
-```bash
-# Verify CUDA is working
-nvidia-smi
-
-# Verify whisper.cpp was built with CUDA
-~/whisper.cpp/build/bin/whisper-cli --help 2>&1 | grep -i gpu
-# Should show --no-gpu flag (meaning GPU is ON by default)
-
-# If not, rebuild:
-cd ~/whisper.cpp
-cmake -B build -DGGML_CUDA=ON
-cmake --build build --config Release -j$(nproc)
-```
+Run `groups` and look for `input`. If it is missing after step 2, log out and
+back in. The Flatpak does not use this group.
 
 ### "No audio device found"
-```bash
-# List audio devices
-arecord -l
 
-# Install PulseAudio/PipeWire utilities
-sudo apt install -y pavucontrol
-# Open pavucontrol and make sure your mic is set as default input
+```bash
+arecord -l                       # lists your microphones
+sudo apt install -y pavucontrol  # choose the default input here
 ```
 
-### App won't start (library errors)
+### The AppImage doesn't start
+
+If the message mentions FUSE, install it:
+
 ```bash
-# Install common missing libraries
-sudo apt install -y libxcb-xinerama0 libxcb-cursor0 libgl1-mesa-glx
-sudo apt install -y libfuse2  # Required for AppImage on Ubuntu 22.04+
+sudo apt install -y libfuse2      # Ubuntu 22.04
+sudo apt install -y libfuse2t64   # Ubuntu 24.04 and later
 ```
+
+If it mentions an `xcb` or `libGL` library:
+
+```bash
+sudo apt install -y libxcb-cursor0 libgl1
+```
+
+### The graphics card is not used
+
+GPU acceleration needs Ultra and a working Vulkan driver. This lists the cards
+Vulkan can see:
+
+```bash
+sudo apt install -y vulkan-tools
+vulkaninfo --summary
+```
+
+If your card is missing, install its driver (step 4) and restart.
 
 ---
 
-## Quick Reference
+## Quick reference
 
 | What | Where |
 |------|-------|
-| App config | `~/.config/wayfinder-aura/config.json` |
-| whisper.cpp | `~/whisper.cpp/build/bin/whisper-cli` |
-| Models | `~/whisper.cpp/models/` |
-| ydotool socket (fallback only) | `/run/ydotool/ydotool.sock` |
-| Hotkey | Ctrl+Alt+Space (toggle recording) |
-| Style toggle | Ctrl+Alt+Enter (cycle output styles) |
+| Settings (AppImage, source) | `~/.config/wayfinder-aura/config.json` |
+| Settings (Flatpak) | `~/.var/app/io.wayfindercollective.WayfinderAura/config/wayfinder-aura/config.json` |
+| Start or stop recording | Ctrl+Alt+Space |
+| Next style (Ultra) | Ctrl+Alt+Enter |

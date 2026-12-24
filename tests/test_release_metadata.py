@@ -617,6 +617,19 @@ def test_free_is_never_described_as_an_ai_cleanup_model():
     assert "Fn+Space" not in support
 
 
+def test_ubuntu_guide_never_sends_a_download_user_to_a_compiler():
+    """The AppImage and the Flatpak carry their own engine: an engine built by
+    hand is never used by them."""
+    guide = (REPO / "INSTALL-UBUNTU.md").read_text(encoding="utf-8")
+    downloads, source = guide.split("\n## From source\n")
+    assert "cmake" not in downloads and "nvidia-cuda-toolkit" not in guide
+    assert "Nothing needs compiling" in downloads
+    assert "usermod -aG input" in downloads and "xdotool" in downloads
+    # Free runs on the processor, so the plain build comes before the GPU one.
+    assert source.index("cmake -B build\n") < source.index("-DGGML_VULKAN=ON")
+    assert "3090" not in guide
+
+
 def test_pyinstaller_spec_keeps_linux_tray_dbus_integrations_optional():
     spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")
 
