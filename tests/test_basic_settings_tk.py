@@ -533,3 +533,16 @@ def test_a_desktop_owned_shortcut_cannot_be_changed_here(view):
 
     app._on_portal_notice("no-editor")
     assert "desktop's keyboard shortcut settings" in result.hotkey_caption.cget("text")
+
+
+@pytest.mark.parametrize("platform, cards", [("deck", 1), (None, 0)])
+def test_the_deck_back_button_help_is_in_the_settings_page_in_use(view, monkeypatch, platform, cards):
+    from wayfinder.utils import platform as wf_platform
+
+    result, app, _root, _downloader = view
+    monkeypatch.setattr(wf_platform, "get_steam_platform", lambda: platform)
+    app._create_steam_deck_button_help = Mock()
+    for name in ("_on_device_selected", "_on_auto_enter_toggled", "_on_portal_typing_toggled"):
+        setattr(app, name, Mock())
+    result._build_advanced_system_section(result.frame)
+    assert app._create_steam_deck_button_help.call_count == cards

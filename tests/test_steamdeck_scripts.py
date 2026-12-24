@@ -229,8 +229,30 @@ def test_legacy_bridge_exits_before_requiring_evdev_unless_explicitly_enabled():
 def test_steamdeck_readme_documents_socket_daemon_as_primary_trigger_path():
     readme = _read("README.md")
 
-    assert "Fresh app installs use **Super+F2**" in readme
+    assert "Fresh app installs use **Ctrl+Alt+Space**" in readme
     assert "commands directly to the app's Unix socket" in readme
     assert "wayfinder-trigger-daemon.py` — the primary" in readme
     assert "WAYFINDER_ALLOW_LEGACY_R4_F3=1" in readme
     assert "The app itself listens for **F3** (its default record hotkey)" not in readme
+
+
+def test_the_guides_name_the_game_mode_switch_that_lasts(tmp_path, monkeypatch):
+    """Aura writes its own setting to the marker at every start, so the old
+    "echo 1" was undone within seconds and dictation stopped."""
+    from wayfinder.config import DEFAULT_CONFIG
+    from wayfinder.utils import platform as wf_platform
+
+    marker = tmp_path / "game-mode-dictation"
+    marker.write_text("1\n")
+    monkeypatch.setattr(wf_platform, "get_config_dir", lambda: tmp_path)
+    wf_platform.write_game_mode_marker(DEFAULT_CONFIG["game_mode_dictation"])
+    assert marker.read_text() == "0"
+
+    settings = (STEAMDECK.parents[1] / "src/wayfinder/ui/basic_settings.py").read_text(encoding="utf-8")
+    assert 'self._section(parent, "Recording Indicator")' in settings
+    assert 'body, "Game Mode dictation"' in settings
+    for text in (_read("install-steamdeck.sh"), _read("README.md")):
+        words = " ".join(text.split())
+        assert "echo 1 >" not in words
+        assert "Settings → Recording Indicator → Game Mode dictation" in words
+        assert "by default" in words

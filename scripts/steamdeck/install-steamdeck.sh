@@ -319,10 +319,10 @@ Next steps:
     receive its normal right-stick-click action.
     See scripts/steamdeck/README.md for the full trigger story.
 
-  * Game Mode: dictation is stopped in Game Mode by default to free RAM. To keep
-    it running in Game Mode:
-      mkdir -p ~/.var/app/io.wayfindercollective.WayfinderAura/config/wayfinder-aura
-      echo 1 > ~/.var/app/io.wayfindercollective.WayfinderAura/config/wayfinder-aura/game-mode-dictation
+  * Game Mode: dictation is off in Game Mode by default, which leaves more memory
+    for your game. To keep it on, open Aura in Desktop Mode, turn on "Show
+    advanced settings", then switch on Settings → Recording Indicator →
+    Game Mode dictation.
 
 To remove everything: scripts/steamdeck/uninstall-steamdeck.sh
 EOF

@@ -70,8 +70,8 @@ the focused game may also receive its normal right-stick-click action.
 
 ## How dictation gets triggered
 
-Fresh app installs use **Super+F2** for record toggle and **Super+F3** for
-style cycle. Existing legacy configs may still keep bare F3/F10, but the Steam
+Fresh app installs use **Ctrl+Alt+Space** for record toggle and
+**Ctrl+Alt+Enter** for style cycle. Existing legacy configs may still keep bare F3/F10, but the Steam
 Deck path should not depend on any in-sandbox keyboard listener. Controller
 and side-grid triggers go through the host-side daemon below, which sends
 commands directly to the app's Unix socket.
@@ -119,10 +119,12 @@ Mode. A host-side `systemd --user` daemon reconciles this every 5s. Logs to
   a clean inactive/failed → Desktop), with an exact-match `ps -eo comm`
   scan for `gamescope` as a fallback. It does **not** depend on the
   compositor, which swaps out underneath it on every Desktop↔Game transition.
-* **A user toggle** at
+* **The switch in Aura** decides the Game-Mode behaviour, and it is off by
+  default: turn on "Show advanced settings", then Settings → Recording
+  Indicator → Game Mode dictation. Aura saves it to
   `~/.var/app/io.wayfindercollective.WayfinderAura/config/wayfinder-aura/game-mode-dictation`
-  decides the Game-Mode behaviour: file content `1` = keep dictation on in Game
-  Mode; anything else (missing/empty/`0`) = off. The supervisor still reads the
+  (`1` = keep dictation on in Game Mode; missing, empty or `0` = off) and writes
+  that file again at every start, so editing it by hand does not last. The supervisor still reads the
   legacy `~/.config/wayfinder-aura/game-mode-dictation` path as a fallback.
 * **Lifecycle:**
     * **OFF in Game Mode** → the supervisor `stop`s `wayfinder-aura.service`,

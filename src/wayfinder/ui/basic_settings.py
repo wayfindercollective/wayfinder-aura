@@ -1039,6 +1039,12 @@ class BasicSettingsView:
             cb.pack(side="left", padx=(SPACING["sm"], 0))
             self.app._hotkey_mod_checks[mod] = cb
 
+        # Steam owns the Deck's back buttons; say how to give one to Aura.
+        from wayfinder.ui.steamdeck_help import should_show_steam_deck_button_help
+        from wayfinder.utils.platform import get_steam_platform
+        if should_show_steam_deck_button_help(get_steam_platform()):
+            self.app._create_steam_deck_button_help(body)
+
         # Hotkey input device
         slot = self._row(
             body, "Hotkey input device",

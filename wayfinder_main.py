@@ -13372,9 +13372,11 @@ class WayfinderApp(ctk.CTk):
 
         # Keep the copy readable on the Deck's 1280x800 panel and in a narrow
         # settings window; CTk's fixed wraplength otherwise overflows at scale.
+        # (CTk binds its inner canvas, so event.widget is never the card itself.)
         def _rewrap(event, label=body):
-            if event.widget is card and event.width > 40:
-                label.configure(wraplength=max(240, event.width - 28))
+            if event.width > 40:
+                width = event.width / card._get_widget_scaling()
+                label.configure(wraplength=max(240, int(width) - 28))
 
         card.bind("<Configure>", _rewrap)
 
