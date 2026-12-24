@@ -1,3 +1,4 @@
+import sys
 from queue import Queue
 from threading import Event
 from types import ModuleType
@@ -395,6 +396,33 @@ def test_macos_injection_refuses_auras_own_window(monkeypatch):
         injector._inject_text_pyautogui("hello")
     assert written == ["hello"]
     assert posted == []
+
+
+def test_an_open_menu_of_auras_icon_keeps_the_text_on_the_clipboard(monkeypatch):
+    """It swallows Command+V while the text editor still counts as in front. A
+    window another program keeps on the menu level must not stop the paste."""
+    from wayfinder.core import macos_paste
+
+    windows = [{"kCGWindowLayer": 101, "kCGWindowOwnerName": "Some Utility"},
+               {"kCGWindowLayer": 3, "kCGWindowOwnerName": "Wayfinder Aura"}]
+    quartz = ModuleType("Quartz")
+    quartz.CGWindowListCopyWindowInfo = lambda _options, _window: windows
+    quartz.kCGNullWindowID, quartz.kCGWindowListOptionOnScreenOnly = 0, 1
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    assert macos_paste.aura_menu_open() is False
+    windows.append({"kCGWindowLayer": 101, "kCGWindowOwnerName": "Wayfinder Aura"})
+    assert macos_paste.aura_menu_open() is True
+
+    written, posted = [], []
+    monkeypatch.setattr(macos_paste, "accessibility_trusted", lambda: True)
+    monkeypatch.setattr(macos_paste, "frontmost_window_id", lambda: "1:1")   # TextEdit
+    monkeypatch.setattr(macos_paste, "post_command_v", lambda: posted.append(True))
+    monkeypatch.setattr(injector, "_snapshot_macos_pasteboard", lambda: (object(), []))
+    monkeypatch.setattr(injector, "_write_macos_pasteboard_text",
+                        lambda _pb, text: written.append(text) or 1)
+    with pytest.raises(injector.InjectionError, match="frontmost"):
+        injector._inject_text_pyautogui("hello")
+    assert written == ["hello"] and posted == []
 
 
 def test_aqua_wheel_click_scrolls_a_full_notch_but_trackpad_stream_stays_smooth():

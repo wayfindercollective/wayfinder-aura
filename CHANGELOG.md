@@ -18,6 +18,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   why. The welcome tour and the Dictate tab now name the reason and the one
   step that fixes it on your desktop, with the command ready to copy. They
   also stop showing a key that your desktop never gave to Aura.
+- **Mac and Windows: words are no longer lost while the menu of Aura's icon is
+  open.** The paste went into the menu and Aura said "Text inserted". The text
+  now stays on the clipboard and Aura says so.
 - **Windows: the shortcut works every time while Aura's own window is in
   front.** Now and then a tap of Right Alt did nothing until another key was
   pressed, often in the welcome tour.

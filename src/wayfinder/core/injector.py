@@ -902,7 +902,8 @@ def _inject_text_pyautogui(text: str, typing_speed: str = "instant", cancelled=N
         focused = macos_paste.frontmost_window_id()
     except Exception:
         focused = None
-    if focused and focused.partition(":")[0] == str(os.getpid()):
+    if ((focused and focused.partition(":")[0] == str(os.getpid()))
+            or macos_paste.aura_menu_open()):
         copied = _leave_on_macos_clipboard(text, cancelled)
         where = ("on the clipboard — click a text field in another app and press ⌘V"
                  if copied else "on the Dictate tab (press Copy)")

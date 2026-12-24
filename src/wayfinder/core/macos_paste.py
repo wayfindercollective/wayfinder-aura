@@ -268,6 +268,28 @@ def frontmost_window_id() -> str | None:
         return None
 
 
+def aura_menu_open() -> bool:
+    """Whether the menu of Aura's icon is open. An open menu swallows ⌘V while
+    another app still counts as the one in front. Only Aura's own is looked for:
+    many utilities keep a window on the menu level all day.
+    """
+    try:
+        from Quartz import (
+            CGWindowListCopyWindowInfo,
+            kCGNullWindowID,
+            kCGWindowListOptionOnScreenOnly,
+        )
+
+        return any(
+            int(info.get("kCGWindowLayer", 0)) == 101   # the menu level
+            and str(info.get("kCGWindowOwnerName")) == "Wayfinder Aura"
+            for info in CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,
+                                                   kCGNullWindowID) or []
+        )
+    except Exception:
+        return False
+
+
 class DeferredRestore:
     """One pending clipboard restore, run on a timer or flushed early."""
 

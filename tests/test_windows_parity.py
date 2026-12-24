@@ -1208,6 +1208,28 @@ def test_a_dictation_stopped_from_the_tray_stays_on_the_clipboard(monkeypatch):
     assert len(writes) == 1
 
 
+def test_the_menu_of_auras_tray_icon_counts_as_aura(monkeypatch):
+    """The menu belongs to the pill's process: the paste went into it, the text
+    was lost, and Aura said "Text inserted"."""
+    from wayfinder.core import injector_windows as w
+
+    class User32:
+        def GetForegroundWindow(self):
+            return 1
+
+        def GetWindowThreadProcessId(self, _hwnd, _pid):
+            return 1   # another process: pid stays 0
+
+    monkeypatch.setattr(w, "_user32", User32())
+    monkeypatch.setattr(w, "ctypes", SimpleNamespace(byref=lambda value: value), raising=False)
+    monkeypatch.setattr(w, "wintypes", SimpleNamespace(DWORD=lambda: SimpleNamespace(value=0)),
+                        raising=False)
+    for front, aura in (("Wayfinder Aura.exe/#32768", True), ("notepad.exe/Notepad", False),
+                        ("-", False)):
+        monkeypatch.setattr(w, "_window_app", lambda _hwnd: front)
+        assert w._foreground_is_own_process() is aura
+
+
 def test_text_left_on_the_clipboard_is_kept_out_of_history_and_sync(monkeypatch):
     """Aura in front, or a paste that hung: the dictation stays on the
     clipboard, marked so Win+V history and other devices skip it."""

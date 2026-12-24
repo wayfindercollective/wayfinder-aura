@@ -304,7 +304,8 @@ def _require_foreground_window() -> None:
 
 
 def _foreground_is_own_process() -> bool:
-    """True when Aura's own main window is in front (the pill never takes focus)."""
+    """True when Aura's main window is in front, or the menu of its tray icon,
+    which belongs to the pill's process (the pill itself never takes focus)."""
     if _user32 is None:
         return False
     hwnd = _user32.GetForegroundWindow()
@@ -312,7 +313,7 @@ def _foreground_is_own_process() -> bool:
         return False
     pid = wintypes.DWORD()
     _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return pid.value == os.getpid()
+    return pid.value == os.getpid() or _window_app(hwnd).startswith("Wayfinder Aura.exe/")
 
 
 # The taskbar and the little window behind its arrow (Windows 11, then 10). They
