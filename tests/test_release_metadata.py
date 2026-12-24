@@ -597,6 +597,7 @@ def test_privacy_policy_names_what_the_code_does():
         "**only three fields**",
         "Removing a license also contacts the server",
         "the Python version",
+        "first words of each dictation, and of each part of a long one",
         "`app.log`",
         "## Clipboard (Mac and Windows)",
     ):

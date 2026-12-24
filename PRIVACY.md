@@ -136,7 +136,8 @@ For troubleshooting, the app keeps a local activity log at
 `~/Library/Caches/wayfinder-aura/activity.log` on macOS, or
 `%USERPROFILE%\.cache\wayfinder-aura\activity.log` on Windows. Be aware:
 
-- It **holds the first words of each dictation**, so treat it as sensitive.
+- It **holds the first words of each dictation, and of each part of a long
+  one**, so treat it as sensitive.
 - It is **local only** — it is never uploaded anywhere.
 - It is written with permissions `0600` (owner-only) and is **size-capped**
   (truncated once it grows past ~5 MB) so it can't grow without bound.
