@@ -9001,6 +9001,8 @@ class WayfinderApp(ctk.CTk):
                 model = key
                 break
         mode = "Local" if self.config.get("processing_mode", "local") == "local" else "Remote"
+        if getattr(self, "_shortcut_problem", None):
+            return f"{model}  ·  {mode}"  # name no key that cannot work
         try:
             hotkey = self.get_hotkey_display()
         except Exception:
@@ -9191,7 +9193,7 @@ class WayfinderApp(ctk.CTk):
             "bold",
         ))
         self.status_label.pack(pady=(SPACING["xs"], 0))
-        self._hero_hotkey_chip.pack(pady=(2, 0))
+        self._place_hotkey_chip()
         for name in ("_dictate_frame", "_dictate_scroll", "_style_frame", "_style_scroll"):
             widget = getattr(self, name, None)
             if widget is not None:
@@ -17931,6 +17933,8 @@ class WayfinderApp(ctk.CTk):
         self._update_shortcut_banner()
         if not changed:
             return
+        self._place_hotkey_chip()
+        self._refresh_dictate_setup_chip()
         controller = getattr(self, "overlay_controller", None)
         if controller is not None:
             try:
@@ -17940,6 +17944,16 @@ class WayfinderApp(ctk.CTk):
         pane = getattr(self, "_welcome_pane", None)
         if pane is not None:
             pane.refresh_shortcut_notice()
+
+    def _place_hotkey_chip(self) -> None:
+        """The key under the microphone button, only while that key can work."""
+        chip = getattr(self, "_hero_hotkey_chip", None)
+        if chip is None:
+            return
+        if getattr(self, "_shortcut_problem", None):
+            chip.pack_forget()
+        else:
+            chip.pack(pady=(2, 0))
 
     def _update_shortcut_banner(self) -> None:
         banner = getattr(self, "shortcut_notice_banner", None)

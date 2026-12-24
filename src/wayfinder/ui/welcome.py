@@ -493,6 +493,9 @@ class WelcomePane:
         return self._card_size[0] - 2 * SPACING["xl"] - SPACING["2xl"]
 
     def _hotkey_text(self) -> str:
+        if getattr(self.app, "_shortcut_problem", None):
+            # Aura's own key cannot work; the user's desktop shortcut can be any key.
+            return "your desktop shortcut"
         try:
             if hasattr(self.app, "get_hotkey_display"):
                 return self.app.get_hotkey_display()

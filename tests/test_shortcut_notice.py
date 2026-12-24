@@ -46,7 +46,8 @@ def _app(backend, **extra):
         _update_portal_binding_captions=lambda: None, **extra)
     for name in ("_find_shortcut_problem", "_shortcut_notice", "_refresh_shortcut_notice",
                  "_update_shortcut_banner", "_external_shortcut_heard",
-                 "_cancel_hotkey_display", "_on_portal_notice"):
+                 "_cancel_hotkey_display", "_on_portal_notice", "_place_hotkey_chip",
+                 "_refresh_dictate_setup_chip", "_dictate_setup_chip_text"):
         setattr(app, name, getattr(App, name).__get__(app))
     app._refresh_shortcut_notice()
     return app
@@ -154,3 +155,39 @@ def test_a_press_from_a_desktop_shortcut_ends_the_notice_but_the_tray_does_not(m
     assert app._shortcut_notice() is not None
     App.handle_event(app, EventType.HOTKEY_PRESSED, None)
     assert app._shortcut_notice() is None and app._pressed == [True, True]
+
+
+class _Widget:
+    """Stands in for a label or frame on the main window."""
+    shown, text = True, ""
+
+    def pack(self, **_kw):
+        self.shown = True
+
+    def pack_forget(self):
+        self.shown = False
+
+    def configure(self, text):
+        self.text = text
+
+
+def test_the_main_window_shows_the_key_only_while_it_can_work(monkeypatch):
+    _devices(monkeypatch, event0=(False, True))
+    _groups(monkeypatch)
+    app = _app("evdev", _hero_hotkey_chip=_Widget(), _dictate_setup_label=_Widget())
+    assert not app._hero_hotkey_chip.shown
+    assert "Ctrl+Alt+Space" not in app._dictate_setup_label.text
+    app._place_hotkey_chip()  # the window lays itself out again
+    assert not app._hero_hotkey_chip.shown
+    monkeypatch.setattr(readiness, "keyboard_access_blocked", lambda: False)
+    app._refresh_shortcut_notice()
+    assert app._hero_hotkey_chip.shown
+    assert "Ctrl+Alt+Space" in app._dictate_setup_label.text
+
+
+def test_after_a_desktop_shortcut_press_the_tour_does_not_name_auras_own_key(monkeypatch):
+    monkeypatch.delenv("FLATPAK_ID", raising=False)
+    app = _app("unavailable")
+    app._external_shortcut_heard()
+    for text in (_tour_text(app, "hotkey"), _tour_text(app, "dictate", help_shown=True)):
+        assert "your desktop shortcut" in text and "Ctrl+Alt+Space" not in text
