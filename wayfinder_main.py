@@ -122,6 +122,13 @@ def _device_noun() -> str:
 _DICTATION_LINE_BREAKS = re.compile(r"[\r\n\v\f\x85\u2028\u2029]+")
 
 
+_DISK_FULL_MESSAGE = (
+    "Your disk is full, so this dictation couldn't be saved. Free some space and try again."
+)
+# About 26 minutes of 16 kHz audio.
+_LOW_DISK_BYTES = 50_000_000
+
+
 def _flatten_dictation_line_breaks(text: str) -> str:
     """Keep model line breaks from becoming Enter during dictation injection."""
     return _DICTATION_LINE_BREAKS.sub(" ", text)
@@ -25050,6 +25057,21 @@ class WayfinderApp(ctk.CTk):
             self.log(f"⌛ GPU setup is unavailable or unfinished; this dictation uses {model} on CPU")
         return config
 
+    def _warn_if_disk_almost_full(self) -> None:
+        """Say it before a long dictation, not after its audio couldn't be saved."""
+        import shutil
+
+        try:
+            from wayfinder.utils.fs_security import get_app_temp_dir
+
+            if shutil.disk_usage(get_app_temp_dir()).free >= _LOW_DISK_BYTES:
+                return
+        except OSError:
+            return
+        message = "Your disk is almost full. A long dictation may not be saved."
+        self.log(f"⚠ {message}")
+        self._show_error_banner(message)
+
     def start_recording(self):
         if IS_MACOS:
             from wayfinder.utils.macos_coreml import set_dictation_active
@@ -25233,6 +25255,7 @@ class WayfinderApp(ctk.CTk):
             self._recording_start_time = time.time()
             self._sound_received = (0.0, 0)
             self._update_recording_duration()
+            WayfinderApp._warn_if_disk_almost_full(self)
             
         except Exception as e:
             # Drop queued stop presses from the failed startup window. poll_events()
@@ -25706,7 +25729,10 @@ class WayfinderApp(ctk.CTk):
             else:
                 self._stop_simple_recording(gen)
         except Exception as e:
-            self.on_error(f"Processing: {e}", gen)
+            from wayfinder.core.download_guard import is_disk_full
+
+            self.on_error(
+                _DISK_FULL_MESSAGE if is_disk_full(e) else f"Processing: {e}", gen)
     
     def _stop_simple_recording(self, gen=None):
         """Stop simple (non-chunked) recording and process."""
@@ -25863,6 +25889,19 @@ class WayfinderApp(ctk.CTk):
                 self.chunked_recorder = None
             self.on_error(self._silence_error_message(recorder), gen)
             return
+
+        if getattr(recorder, "disk_full", False):
+            if chunk_count == 0:
+                recorder.cleanup()
+                if self.chunked_recorder is recorder:
+                    self.chunked_recorder = None
+                self.on_error(_DISK_FULL_MESSAGE, gen)
+                return
+            WayfinderApp._notice_after_typing(
+                self, gen,
+                "Your disk is full, so the end of this dictation couldn't be saved. "
+                "Free some space before you dictate again.",
+            )
 
         self._maybe_show_gpu_nudge(duration)
 
@@ -26653,7 +26692,7 @@ class WayfinderApp(ctk.CTk):
         if has("sent no sound at all"):
             return message.strip()
         # Written for the user already: where the text is, or what was lost.
-        if has("on the dictate tab", "couldn't be transcribed"):
+        if has("on the dictate tab", "couldn't be transcribed", "disk is full"):
             return re.sub(r"^(Injection|Transcription|Processing): ", "", message.strip())
         if has("no speech"):
             return "No speech detected — try again, a bit closer to the mic."

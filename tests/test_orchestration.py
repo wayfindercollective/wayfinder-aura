@@ -1387,6 +1387,101 @@ class TestLostMicrophone:
         assert app.banners == []
 
 
+class TestFullDisk:
+    """A full disk was reported as "No speech detected"."""
+
+    FULL = ("Your disk is full, so this dictation couldn't be saved. "
+            "Free some space and try again.")
+    END_LOST = ("Your disk is full, so the end of this dictation couldn't be saved. "
+                "Free some space before you dictate again.")
+
+    @pytest.fixture
+    def disk(self, monkeypatch, tmp_path):
+        """A disk with room for ``disk.room`` more WAV files, then half of one."""
+        import errno
+
+        from wayfinder.core import recorder as rec
+
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        real_open = wave.open
+        state = SimpleNamespace(room=0)
+
+        def full_open(path, mode):
+            if state.room > 0:
+                state.room -= 1
+                return real_open(path, mode)
+            with open(path, "wb") as f:
+                f.write(b"half a recording")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(rec, "wave", SimpleNamespace(open=full_open, Error=wave.Error))
+        from wayfinder.utils.fs_security import get_app_temp_dir
+        state.files = lambda: list(get_app_temp_dir().iterdir())
+        return state
+
+    def _recorder(self, app, chunked, seconds):
+        import numpy as np
+
+        from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder
+
+        rate = 16000
+        t = np.arange(int(rate * seconds)) / rate
+        # Loud and quiet stretches, like speech.
+        audio = (np.random.default_rng(1).normal(0, 0.2, t.size)
+                 * (np.sin(2 * np.pi * 1.5 * t) > 0)).astype(np.float32)
+        warm = SimpleNamespace(release=lambda: None)
+        if chunked:
+            app.chunked_recorder = recorder = ChunkedRecorder(warm_mic=warm, chunk_duration=15.0)
+            recorder._buffer = [audio]
+        else:
+            app.recorder = recorder = AudioRecorder(warm_mic=warm)
+            recorder.frames = [audio]
+        recorder._active = True
+        app.app_state = AppState.RECORDING
+        return recorder
+
+    @pytest.mark.parametrize("chunked", [False, True])
+    def test_the_message_names_the_disk_and_nothing_is_left(self, app, disk, chunked):
+        self._recorder(app, chunked, 20)
+        app.stop_recording_and_process()
+        app.pump_events()
+        assert app.banners == [self.FULL]
+        assert disk.files() == []
+
+    def test_a_lost_end_is_named_after_the_beginning_is_typed(self, app, disk, monkeypatch):
+        typed = []
+        monkeypatch.setattr(wayfinder_main, "inject_text", lambda text, **_k: typed.append(text))
+        disk.room = 1
+        recorder = self._recorder(app, True, 25)
+        recorder.on_chunk_ready = lambda path, index: app.chunk_transcriptions.append("the start")
+        app.stop_recording_and_process()
+        app.pump_events()
+        assert typed == ["the start"]
+        assert app.banners == [self.END_LOST]
+        assert disk.files() == []
+
+    def test_a_chunk_saved_on_a_later_try_is_no_loss(self, app, disk):
+        recorder = self._recorder(app, True, 15)
+        recorder._emit_ready_chunks()
+        assert recorder.disk_full and disk.files() == []
+        disk.room = 1
+        recorder._emit_ready_chunks()
+        assert not recorder.disk_full and len(disk.files()) == 1
+
+    @pytest.mark.parametrize("free, banners", [
+        (49_000_000, ["Your disk is almost full. A long dictation may not be saved."]),
+        (51_000_000, []),
+    ])
+    def test_a_nearly_full_disk_is_named_before_recording(self, app, monkeypatch, free, banners):
+        import shutil
+
+        monkeypatch.setattr(shutil, "disk_usage", lambda _path: SimpleNamespace(free=free))
+        app._hide_error_banner = app.banners.clear   # a new dictation clears the old banner
+        app.start_recording()
+        assert app.app_state == AppState.RECORDING
+        assert app.banners == banners
+
+
 class TestChunkRetryAfterReset:
     def test_a_chunk_re_heard_after_a_reset_builds_no_backend(self, app, monkeypatch, tmp_path):
         # Sol mac r6: a prompted chunk came back short as the reset landed,
