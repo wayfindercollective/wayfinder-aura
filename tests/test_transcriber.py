@@ -4633,3 +4633,52 @@ class TestVocabularyPromptEcho:
                 (prompted, unprompted)
             verdicts.append(expected)
         assert 50 < sum(verdicts) < 450
+
+
+@pytest.mark.usefixtures("no_host_binaries")
+class TestChosenLanguageReachesWhisper:
+    """Multilingual (auto) was sent as English: German speech came back in English."""
+
+    CASES = pytest.mark.parametrize("language,model,heard", [
+        ("auto", "ggml-base.bin", "auto"),
+        ("de", "ggml-base.bin", "de"),
+        ("en", "ggml-base.bin", "en"),
+        ("auto", "ggml-base.en.bin", "en"),   # this model hears nothing else
+    ])
+
+    @CASES
+    def test_whisper_cli(self, tmp_path, language, model, heard):
+        from wayfinder.core.transcriber import WhisperCppBackend
+
+        cli, asked = tmp_path / "whisper-cli", tmp_path / "asked"
+        cli.write_text(f'#!/bin/sh\necho "$@" > "{asked}"\necho text\n')
+        cli.chmod(0o755)
+        for name in (model, "a.wav"):
+            (tmp_path / name).write_bytes(b"\x00")
+        WhisperCppBackend(whisper_binary=str(cli), model_path=str(tmp_path / model),
+                          language=language).transcribe(str(tmp_path / "a.wav"))
+        assert f"--language {heard}" in asked.read_text()
+
+    @CASES
+    def test_whisper_server(self, sample_audio_file, monkeypatch, language, model, heard):
+        """On every request too, so a change needs no restart of the server."""
+        import json as _json
+        from unittest.mock import MagicMock
+        from wayfinder.core import transcriber
+
+        backend = transcriber.WhisperServerBackend(language=language, model_path=f"/m/{model}")
+        cmd = backend._server_cmd_attempts(8178)[0]
+        assert cmd[cmd.index("-l") + 1] == heard
+
+        sent = []
+
+        def answer(request, timeout):
+            sent.append(request.data)
+            return MagicMock(read=lambda: _json.dumps({"text": "hello"}).encode())
+
+        monkeypatch.setattr(transcriber, "urlopen_loopback", answer)
+        monkeypatch.setattr(backend, "is_available", lambda: True)
+        monkeypatch.setattr(backend, "_start_server", lambda *a, **k: None)
+        monkeypatch.setattr(transcriber.WhisperServerBackend, "_server_disabled", False)
+        backend.transcribe(str(sample_audio_file))
+        assert f'name="language"\r\n\r\n{heard}\r\n'.encode() in sent[0]

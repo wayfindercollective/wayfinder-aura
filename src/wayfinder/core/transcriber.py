@@ -695,9 +695,8 @@ class WhisperCppBackend(TranscriptionBackend):
         if _flag_ok("--no-speech-thold"):
             cmd += ["--no-speech-thold", str(self.no_speech_threshold)]
         
-        # Add language flag (skip if auto-detect)
-        if self.language and self.language.lower() != "auto":
-            cmd.extend(["--language", self.language])
+        # Always sent, "auto" too: without it whisper.cpp listens in English.
+        cmd.extend(["--language", whisper_cpp_language(self.language, self.model_path)])
         
         # Hallucination suppression flags
         # Use --suppress-nst to suppress non-speech tokens (works in current whisper.cpp)
@@ -1184,7 +1183,7 @@ class WhisperServerBackend(TranscriptionBackend):
             "-m", self.model_path,
             "-t", str(self.threads),
             "--port", str(port),
-            "-l", self.language if self.language and self.language.lower() != "auto" else "en",
+            "-l", whisper_cpp_language(self.language, self.model_path),
             "-bs", str(self.beam_size),
             "-bo", str(self.best_of),
             "-et", str(self.entropy_threshold),
@@ -1929,10 +1928,13 @@ class WhisperServerBackend(TranscriptionBackend):
             # Per request, not only at spawn: whisper-server applies these to
             # this request and resets after, so a changed setting takes effect
             # without a restart (the spawn flags never changed on the fly).
-            for _field, _value in (("beam_size", self.beam_size), ("best_of", self.best_of)):
+            for _field, _value in (
+                ("beam_size", int(self.beam_size)), ("best_of", int(self.best_of)),
+                ("language", whisper_cpp_language(self.language, self.model_path)),
+            ):
                 body += f"--{boundary}\r\n".encode()
                 body += f'Content-Disposition: form-data; name="{_field}"\r\n\r\n'.encode()
-                body += f"{int(_value)}\r\n".encode()
+                body += f"{_value}\r\n".encode()
             # Enforce the same no-temperature-retry policy as whisper-cli.
             # The server accepts -nf but v1.7.2/v1.9.1 never consult that flag
             # when constructing whisper_full_params: without this field it
