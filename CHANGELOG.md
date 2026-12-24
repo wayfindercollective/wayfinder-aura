@@ -57,9 +57,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   on as before.
 - **Messages point to the right place for your text.** They said "History",
   which holds only the first few words. The full text is on the Dictate tab.
-- **Cleanup no longer deletes real words.** "Turn right." was typed as "Turn ."
-  Aura now removes a sound like "um" or "er" only where it is a filler, and
-  leaves words such as "the ER" and "6 mm" alone.
+- **Cleanup no longer deletes real words.** "I went to the ER." was typed as
+  "I went to the.", and with an Ultra style "Turn right." became "Turn ." Aura now
+  removes a sound like "um" or "er" only where it is a filler, and leaves words
+  such as "the ER" and "6 mm" alone.
 - **Aura listens in the language you chose.** With a multilingual speech model,
   Aura still listened in English, so German came out as English. Now it uses
   your language, or detects it if you chose that.
