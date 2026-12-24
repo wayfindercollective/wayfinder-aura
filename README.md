@@ -97,8 +97,8 @@ Keys activate online once and keep working offline.
 Every download, for each platform and for both channels, is on
 **[wayfindercollective.io/aura/download](https://wayfindercollective.io/aura/download)**.
 **Stable** is the default. **Beta** builds are newer, released as often as
-daily, and may have bugs; switch channels any time in Settings → Advanced →
-System → Updates. All builds are also on the
+daily, and may have bugs. Beta builds send crash reports unless you turn them
+off. Switch channels any time in Settings → Advanced → System → Updates. All builds are also on the
 [Releases page](https://github.com/wayfindercollective/wayfinder-aura/releases)
 (betas are marked Pre-release).
 

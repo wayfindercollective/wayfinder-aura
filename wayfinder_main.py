@@ -11576,7 +11576,8 @@ class WayfinderApp(ctk.CTk):
         def build_panel(content, close_panel):
             # Description
             if is_groq:
-                desc = "Ultra-fast cloud transcription using Groq's LPU hardware.\n~10x faster than local GPU • Free tier: 14,400 requests/day"
+                desc = ("Fast cloud transcription on Groq's servers.\n"
+                        "Your recordings are sent to Groq, using your own key.")
             else:
                 desc = "Reliable cloud transcription using OpenAI's Whisper API.\nPer-minute billing • High accuracy"
 
@@ -16305,15 +16306,20 @@ class WayfinderApp(ctk.CTk):
             return
         self.config["update_channel"] = channel
         save_config(self.config)
-        self.log(f"⟳ Updates: {choice}")
+        try:
+            from wayfinder import __version__ as current_version
+            from wayfinder.core.crash_reports import reports_enabled
+
+            reports_on = reports_enabled(self.config, current_version)
+        except Exception:
+            reports_on = None
+        note = ", crash reports on" if channel == "beta" and reports_on else ""
+        self.log(f"⟳ Updates: {choice}{note}")
         var = getattr(self, "_crash_reports_var", None)
-        if var is not None and not self.config.get("crash_reports"):
+        if var is not None and reports_on is not None and not self.config.get("crash_reports"):
             # Reports follow the channel until the user picks: show the new default.
             try:
-                from wayfinder import __version__ as current_version
-                from wayfinder.core.crash_reports import reports_enabled
-
-                var.set(reports_enabled(self.config, current_version))
+                var.set(reports_on)
             except Exception:
                 pass
         self._next_app_update_generation()  # answers for the old channel are void

@@ -1282,7 +1282,8 @@ class BasicSettingsView:
 
         slot = self._row(
             body, "Update channel",
-            description="Receive stable releases or early beta previews.",
+            description=("Stable releases, or early Beta builds. Beta also sends crash reports, "
+                         "never audio or text; you can turn that off below."),
             advanced=True,
         )
         self.update_channel_var = ctk.StringVar(master=self.frame, value=cur_channel)
@@ -1309,7 +1310,8 @@ class BasicSettingsView:
 
         slot = self._row(
             body, "Send crash reports",
-            description="Automatically send anonymous crash reports to help improve Aura.",
+            description=("Send crash reports to help fix Aura. "
+                         "Never your audio, text, settings or keys."),
             advanced=True,
         )
         self.crash_reports_var = ctk.BooleanVar(master=self.frame, value=crash_on)
