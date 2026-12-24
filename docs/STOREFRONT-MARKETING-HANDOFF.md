@@ -129,7 +129,7 @@ Sources of product truth in the **desktop** repo (do not invent features):
 - Hotkey → speak → cleaned text **typed/pasted wherever the cursor is** (any app)  
 - Default: **whisper.cpp transcription on-device** — optional local LLM cleanup stays on-device when enabled, and voice does not leave the machine unless the user opts into cloud backends with **their own** keys
 - Built for **Wayland + X11**, **KDE/GNOME**, desktop **and Steam Deck** (including Game Mode workflows)  
-- Glassmorphic status overlay, system tray, game-aware hotkeys (pause while GameMode game is active)  
+- Glassmorphic status overlay, system tray, game-aware hotkeys (a single key such as F3 pauses while a GameMode game is active; AppImage and source installs)  
 - Free tier is a **full dictation product**, not a trial watermark demo  
 
 ### What Ultra *is* (paid, one-time)

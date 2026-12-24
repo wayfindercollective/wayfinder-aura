@@ -98,7 +98,8 @@ Every download, for each platform and for both channels, is on
 **[wayfindercollective.io/aura/download](https://wayfindercollective.io/aura/download)**.
 **Stable** is the default. **Beta** builds are newer, released as often as
 daily, and may have bugs. Beta builds send crash reports unless you turn them
-off. Switch channels any time in Settings → Advanced → System → Updates. All builds are also on the
+off. To switch channels, turn on **Show advanced settings**, then open Settings →
+Updates & Diagnostics → Update channel. All builds are also on the
 [Releases page](https://github.com/wayfindercollective/wayfinder-aura/releases)
 (betas are marked Pre-release).
 
@@ -115,7 +116,8 @@ off. Switch channels any time in Settings → Advanced → System → Updates. A
    **Ctrl+Alt+Space** and start talking.
 4. On a Wayland desktop the shortcut reads your keyboard directly, so add
    yourself to the `input` group once: `sudo usermod -aG input $USER`, then log
-   out and back in. X11 sessions need nothing extra. The desktop also asks once
+   out and back in. Bazzite and Silverblue need a longer command; Aura shows the
+   right one for your system, ready to copy. X11 sessions need nothing extra. The desktop also asks once
    whether Aura may type into every app (KDE: Remote Control); allow it.
 
 Works on Linux distributions from 2022 onward — Ubuntu 22.04+, Debian 12+,
@@ -171,20 +173,20 @@ without warnings. (The "latest AppImage" link above is the Linux app.)
    it's held. **Fn+Enter** cycles the Ultra styles. Both can be changed in
    Settings.
 
-An Ultra key works on Mac, Windows and Linux: Settings → Ultra → Activate.
+An Ultra key works on Mac, Windows and Linux: paste it under License at the bottom of Settings and press Activate.
 
 ### Windows
 
 **[⬇ Download for Windows](https://github.com/wayfindercollective/wayfinder-aura/releases)**:
-`WayfinderAura-Setup-<version>.exe` on the newest release that has one (until
-the next Stable release, that's a Beta, marked Pre-release). For Windows 10 and
+`WayfinderAura-Setup-<version>.exe` on the newest release. For Windows 10 and
 11 on x64. It installs for your user only, without administrator rights.
 
 1. Run the installer. It isn't code-signed yet, so SmartScreen says "Windows
    protected your PC": click **More info → Run anyway**.
 2. Tap **Right Alt** (Alt Gr) to start and stop dictating, or hold it while you
    talk. You can change it in Settings.
-3. Updates install from inside the app (Settings → Advanced → System → Updates).
+3. Updates install from inside the app (turn on **Show advanced settings**, then
+   Settings → Updates & Diagnostics).
 
 Building the installer yourself: see
 [packaging/windows/README.md](packaging/windows/README.md).
@@ -211,7 +213,8 @@ python main.py
 
 ## Quick start
 
-1. Launch Wayfinder Aura — it lives in your system tray.
+1. Launch Wayfinder Aura. It puts an icon in your system tray. On Linux, closing
+   the window quits Aura, so minimize it instead.
 2. Press **Ctrl+Alt+Space**, speak, press **Ctrl+Alt+Space** again. To discard a
    recording instead, press **Shift+Esc** (in the Flatpak it is a desktop
    shortcut you can rebind; AppImage and source installs also take a bare
@@ -224,7 +227,8 @@ python main.py
 First run walks you through model download, microphone selection, and — where
 your system allows it — sets up the background typing service with one click,
 no terminal needed. The defaults (base.en + auto-detected mic) work well on
-most machines, and hotkeys are fully rebindable in Settings.
+most machines. You can change the hotkeys in Settings; in the Flatpak, change
+them in your desktop's keyboard shortcut settings.
 
 ### Dictation defaults and safety
 
@@ -271,7 +275,9 @@ It downloads/installs the latest release Flatpak if needed and enables the
 controller trigger and Desktop/Game Mode lifecycle. It never unlocks the
 SteamOS root filesystem or installs pacman/Python packages. Afterwards, bind
 R4 (or another back/custom button) to **Right Joystick Click** in Steam's
-Desktop Layout. Game Mode uses per-game controller layouts, so repeat that
+Desktop Layout. Dictation in Game Mode is off until you turn it on: turn on
+**Show advanced settings**, then Settings → Recording Indicator → Game Mode
+dictation. Game Mode uses per-game controller layouts, so repeat that
 assignment in each game or apply a reusable layout template. The game may also
 receive its normal right-stick-click action. See
 [`scripts/steamdeck/README.md`](scripts/steamdeck/README.md) for Game Mode and
@@ -301,7 +307,8 @@ macOS uses `~/Library/Application Support/wayfinder-aura/config.json`.
 ## Troubleshooting
 
 - **"No audio detected" after recording** — your mic is muted or the wrong
-  input device is selected. Settings → Audio, or pick "Auto-detect".
+  input device is selected. Pick yours in Settings → Microphone, or choose
+  "Auto-detect".
 - **Hotkey does nothing on Wayland** — Flatpak installs register hotkeys
   through the GlobalShortcuts portal: approve the shortcut prompt from your
   desktop, or bind it in System Settings → Shortcuts. From-source and
@@ -311,14 +318,16 @@ macOS uses `~/Library/Application Support/wayfinder-aura/config.json`.
   expected to work, not yet verified) Aura types through the desktop's
   RemoteDesktop portal. Approve the remote-control prompt (the activity log
   says "Your desktop is asking whether Aura may type in every app"); if you
-  declined, Aura says so and turns **Settings → Advanced → System → Type into every app**
-  off; turn it back on to be asked again. Text goes to whatever window has keyboard focus. X11 sessions
+  declined, Aura says so and turns **Settings → Hotkey & System → Type into every app**
+  off (turn on **Show advanced settings** to see it); turn it back on to be asked again. Text goes to whatever window has keyboard focus. X11 sessions
   and SteamOS Game Mode use xdotool; `ydotool` and `wtype` are only fallbacks
   for AppImage and from-source installs when the portal is unavailable.
 - **"No input devices found" (AppImage and from-source installs)** —
-  `sudo usermod -aG input $USER`, then log out and back in. This is for the
+  run the command Aura shows on the Dictate tab (on most systems
+  `sudo usermod -aG input $USER`), then log out and back in. This is for the
   hotkey listener (evdev), not for typing.
-- **UI too small on 4K** — Ctrl+Plus, or Settings → Advanced → System → UI Scale.
+- **UI too small on 4K** — Ctrl+Plus, or turn on **Show advanced settings** and open
+  Settings → Hotkey & System → UI scale.
 
 ## For developers
 

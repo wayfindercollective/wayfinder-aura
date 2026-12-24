@@ -101,8 +101,9 @@ Removing a license also contacts the server, with your key, the same
 When Aura crashes or hits an error it didn't expect, it can send a crash
 report to Wayfinder so the bug gets fixed. **Beta** builds and installs set to
 Beta updates send them unless you turn them off; **Stable** sends nothing
-unless you turn them on. The switch is **Settings → Advanced → System → Send
-crash reports** (`crash_reports: "on"` / `"off"`).
+unless you turn them on. The switch is **Settings → Updates & Diagnostics → Send
+crash reports** (`crash_reports: "on"` / `"off"`); turn on **Show advanced
+settings** to see it.
 
 A report holds the kind of error (for example `KeyError`) and where in Aura's
 own code it happened: file names, function names and line numbers, with your
@@ -208,7 +209,7 @@ carries your audio or transcripts unless you enable a cloud backend (item 5):
 5. **Cloud transcription/cleanup backends** (off by default; your own keys).
 6. **License activation** (only if you activate an Ultra license), as
    described above.
-7. **Crash reports** (on for Beta, off for Stable; Settings → Advanced → System →
+7. **Crash reports** (on for Beta, off for Stable; Settings → Updates & Diagnostics →
    Send crash reports), as described above. They never carry audio or text.
 
 ## Questions

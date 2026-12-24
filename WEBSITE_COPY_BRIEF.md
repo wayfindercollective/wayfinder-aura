@@ -32,7 +32,7 @@ _Source of truth for public product copy. Keep in sync with `README.md` Free vs 
 ### 4. Made for Linux
 - Wayland and X11, KDE and GNOME
 - Steam Deck workflow (back-button trigger, Game Mode–aware hotkeys)
-- System tray; hotkeys pause while a GameMode game is running
+- System tray; a single-key hotkey (such as F3) pauses while a GameMode game is running (AppImage and source installs)
 
 ## Free vs Ultra
 
@@ -74,7 +74,7 @@ Must prove the product in ~5 seconds:
 1. Hero still or GIF: record → process → text at cursor  
 2. Privacy claim with honest caveats (local default; optional cloud; model list and new-version check; license activation)  
 3. Price: one-time Ultra, $29.99 until 30 June 2027, then $60 from 1 July 2027  
-4. Install path (Flatpak when ready)  
+4. Install path (Flatpak when ready), with the requirement: a processor with AVX2 (Intel Core since 2013, AMD Ryzen)  
 5. Screenshots from `screenshots/` (recording + overlay preferred)
 
 Checkout copy must not claim UI elements the storefront does not show (confirm fee treatment vs `$60` regular price).

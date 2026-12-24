@@ -28,6 +28,7 @@
       computer.
       Optional cloud transcription backends are available if you choose to enable them. The app
       goes online for its model list and to check for a new version; neither sends audio or text.
+      The processor needs AVX2, which Intel Core since 2013 and AMD Ryzen have.
     </p>
     <p>
       Free tier includes Base/Base.en transcription on CPU, local minimal cleanup, hotkeys,

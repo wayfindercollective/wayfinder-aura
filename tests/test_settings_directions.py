@@ -49,7 +49,8 @@ def test_settings_directions_name_an_existing_place():
     files = [
         ROOT / "wayfinder_main.py", *sorted((ROOT / "src/wayfinder").rglob("*.py")),
         ROOT / "SUPPORT.md", ROOT / "docs/PERMISSIONS-AND-FIRST-RUN.md",
-        ROOT / "scripts/steamdeck/README.md",
+        ROOT / "scripts/steamdeck/README.md", ROOT / "README.md", ROOT / "PRIVACY.md",
+        ROOT / "INSTALL-UBUNTU.md", ROOT / "WEBSITE_COPY_BRIEF.md",
     ]
     wrong = {str(path.relative_to(ROOT)): list(_wrong_directions(path)) for path in files}
     assert {name: found for name, found in wrong.items() if found} == {}

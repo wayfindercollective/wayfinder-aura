@@ -648,6 +648,25 @@ def test_documents_do_not_promise_more_than_the_app_does():
     assert "Ultra then works offline for a limited time" in texts["README.md"]
 
 
+def test_documents_name_the_limits_the_app_has():
+    """What the app does on Linux, said where a customer decides or gets stuck."""
+    texts = {
+        name: " ".join((REPO / name).read_text(encoding="utf-8").split())
+        for name in ("README.md", "SUPPORT.md", "INSTALL-UBUNTU.md", "WEBSITE_COPY_BRIEF.md",
+                     f"flatpak/{APP_ID}.metainfo.xml")
+    }
+    for name, text in texts.items():  # utils.system_info.processor_problem
+        assert "AVX2" in text, name
+    readme = texts["README.md"]
+    # WM_DELETE_WINDOW quits on Linux; the desktop owns the Flatpak's shortcuts;
+    # game_mode_dictation starts off.
+    assert "On Linux, closing the window quits Aura" in readme
+    assert "in the Flatpak, change them in your desktop's keyboard shortcut settings" in readme
+    assert "Dictation in Game Mode is off until you turn it on" in readme
+    # The plain usermod line adds nobody on Bazzite (hotkeys.readiness).
+    assert "Bazzite and Silverblue" in readme and "Bazzite and Silverblue" in texts["SUPPORT.md"]
+
+
 def test_pyinstaller_spec_keeps_linux_tray_dbus_integrations_optional():
     spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")
 

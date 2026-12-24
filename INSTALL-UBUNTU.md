@@ -13,6 +13,8 @@ running Aura from its source code.
 
 Both downloads already include the speech engine, for the processor and for the
 graphics card. Nothing needs compiling, and you don't need the CUDA toolkit.
+The processor needs AVX2: Intel Core since 2013 and AMD Ryzen have it, many
+Celeron and Pentium chips don't.
 
 ### 1. Install Aura
 

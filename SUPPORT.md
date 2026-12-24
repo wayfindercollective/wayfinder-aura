@@ -190,7 +190,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
   **Esc** cancels a recording there.
 - **"No input devices found" (AppImage and from-source installs):** add
   yourself to the `input` group, then log out and back in. This is for the
-  hotkey listener, not for typing:
+  hotkey listener, not for typing. On Bazzite and Silverblue, use the longer
+  command Aura shows on the Dictate tab instead:
   ```sh
   sudo usermod -aG input $USER
   ```
