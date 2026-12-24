@@ -177,6 +177,7 @@ from wayfinder.config import (
     CONFIG_FILE,
     DEFAULT_CONFIG,
     FLATPAK_APP_ID,
+    IS_APPIMAGE,
     IS_FLATPAK,
     load_config,
     normalize_chunked_mode,
@@ -377,6 +378,7 @@ def _format_model_path_notice(notice: dict) -> tuple[str, bool]:
 # === GPU Detection ===
 # One copy and one cached probe, shared with Basic Settings.
 from wayfinder.utils.gpu import GPUInfo, get_gpu_info, get_optimal_thread_count
+from wayfinder.utils.system_info import processor_problem
 
 
 # === Premium Design System (2025) ===
@@ -16045,6 +16047,13 @@ class WayfinderApp(ctk.CTk):
                     self.log("⚠️ whisper-cli not found - transcription won't work")
                     self.log("💡 Install: git clone https://github.com/ggerganov/whisper.cpp && cd whisper.cpp && make")
         
+        # Check 1b: the packaged speech engine needs a processor that can run it
+        if backend == "whisper_cpp" and (IS_APPIMAGE or IS_FLATPAK):
+            too_old = processor_problem()
+            if too_old:
+                self.log(f"⚠️ {too_old}")
+                self._show_error_banner(too_old)
+
         # Check 2: Adjust thread count on first run
         if not self.config.get("threads_auto_adjusted"):
             optimal_threads = get_optimal_thread_count()
@@ -26529,6 +26538,10 @@ class WayfinderApp(ctk.CTk):
         def has(*needles: str) -> bool:
             return any(n in m for n in needles)
 
+        if has("whisper.cpp failed") and (IS_APPIMAGE or IS_FLATPAK):
+            too_old = processor_problem()
+            if too_old:
+                return too_old
         # Silence messages embed the mic's name, which can contain words the
         # checks below key on ("USB Type-C Headset" would read as a paste
         # failure via "type"), so classify them first.
