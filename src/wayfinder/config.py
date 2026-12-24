@@ -738,6 +738,34 @@ def _usable_model_candidates() -> list:
     return [str(p) for p in sorted(found, key=_rank)]
 
 
+def free_whisper_model_fallback(model_path: object) -> str:
+    """The installed Base model to use when the license does not allow `model_path`.
+
+    Looks beside that model, then in every other model folder. Without one it
+    names the default Base path, so Setup can diagnose/download it.
+    """
+    current = Path(os.path.expanduser(str(model_path or "")))
+    dirs: list[Path] = []
+    if str(current.parent) not in ("", "."):
+        dirs.append(current.parent)
+    dirs.extend(d for d in _user_whisper_model_dirs() if d not in dirs)
+    if IS_APPIMAGE and APPDIR:
+        dirs.append(Path(APPDIR) / "usr" / "share" / "whisper-models")
+    if IS_FLATPAK:
+        dirs.append(Path("/app/share/whisper-models"))
+
+    for directory in dirs:
+        for filename in ("ggml-base.en.bin", "ggml-base.bin"):
+            candidate = directory / filename
+            try:
+                if candidate.exists():
+                    return str(candidate)
+            except OSError:
+                continue
+    default = str(DEFAULT_CONFIG.get("model_path", "") or "")
+    return default or str(dirs[0] / "ggml-base.en.bin")
+
+
 def enforce_license_config(config: dict, gate) -> list[str]:
     """Repair persisted settings that the current license may not execute.
 
@@ -805,35 +833,7 @@ def enforce_license_config(config: dict, gate) -> list[str]:
     except Exception:
         model_allowed = False
     if not model_allowed:
-        current = Path(os.path.expanduser(str(config.get("model_path", "") or "")))
-        dirs: list[Path] = []
-        if str(current.parent) not in ("", "."):
-            dirs.append(current.parent)
-        dirs.extend(d for d in _user_whisper_model_dirs() if d not in dirs)
-        if IS_APPIMAGE and APPDIR:
-            dirs.append(Path(APPDIR) / "usr" / "share" / "whisper-models")
-        if IS_FLATPAK:
-            dirs.append(Path("/app/share/whisper-models"))
-
-        fallback = None
-        for directory in dirs:
-            for filename in ("ggml-base.en.bin", "ggml-base.bin"):
-                candidate = directory / filename
-                try:
-                    if candidate.exists():
-                        fallback = str(candidate)
-                        break
-                except OSError:
-                    continue
-            if fallback:
-                break
-        if fallback is None:
-            default = str(DEFAULT_CONFIG.get("model_path", "") or "")
-            fallback = default or str(
-                (current.parent if str(current.parent) not in ("", ".") else dirs[0])
-                / "ggml-base.en.bin"
-            )
-        _set("model_path", fallback)
+        _set("model_path", free_whisper_model_fallback(config.get("model_path")))
         _set("faster_whisper_model", "base")
 
     backend = str(config.get("transcription_backend", "whisper_cpp") or "whisper_cpp")

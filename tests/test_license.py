@@ -730,6 +730,32 @@ class TestDeferredRefresh:
         assert ({key: config[key] for key in ultra} == ultra) is kept
         assert config["use_gpu"] is kept
 
+    def test_ultra_model_that_cannot_be_checked_falls_back_to_base_in_another_folder(
+        self, temp_config_dir: Path, tmp_path: Path, monkeypatch
+    ):
+        """Base was looked for only beside the Ultra model, so dictation stopped."""
+        import copy
+
+        from wayfinder import config as cfg
+        from wayfinder.core.transcriber import get_backend
+
+        lic = self._store_expired(monkeypatch)
+        monkeypatch.setattr(lic, "_feature_gate", lic.FeatureGate(refresh_online=False))
+        assert lic.get_feature_gate().refresh_pending is True
+
+        turbo = tmp_path / "ext" / "ggml-large-v3-turbo-q5_0.bin"
+        base = tmp_path / "models" / "ggml-base.en.bin"
+        for model in (turbo, base):
+            model.parent.mkdir()
+            model.touch()
+        monkeypatch.setattr(cfg, "_user_whisper_model_dirs", lambda: [base.parent])
+        config = {**copy.deepcopy(cfg.DEFAULT_CONFIG), "model_path": str(turbo),
+                  "whisper_server_mode": False}
+        before = copy.deepcopy(config)
+
+        assert str(get_backend(config).model_path) == str(base)
+        assert config == before
+
     def test_an_unreadable_license_file_costs_no_settings(self, temp_config_dir: Path):
         import wayfinder.license as lic
 

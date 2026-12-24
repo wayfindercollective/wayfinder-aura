@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
-from wayfinder.config import IS_FLATPAK
+from wayfinder.config import IS_FLATPAK, free_whisper_model_fallback
 from wayfinder.utils.hostexec import bundle_binary_env
 from wayfinder.utils.loopback_http import urlopen_loopback
 from wayfinder.utils.macos_ggml_env import whisper_metal_env
@@ -2861,8 +2861,8 @@ def get_backend(config: dict) -> TranscriptionBackend:
         backend_type = "whisper_cpp"
         config = dict(config)
         config["transcription_backend"] = "whisper_cpp"
-        # Downgrade any non-Base model to the Free model. Prefer an existing Base
-        # weight in the same directory, then Flatpak's bundled Base.en.
+        # Downgrade any non-Base model to an installed Base model, in this copy of
+        # the settings only.
         try:
             from wayfinder.license import transcription_model_allowed
             _saved_model_allowed = transcription_model_allowed(
@@ -2871,26 +2871,10 @@ def get_backend(config: dict) -> TranscriptionBackend:
         except Exception:
             _saved_model_allowed = False
         if not _saved_model_allowed:
-            import os as _os
-            _cur = _os.path.expanduser(config.get("model_path", ""))
-            _dir = _os.path.dirname(_cur)
-            _free = None
-            for _name in ("ggml-base.en.bin", "ggml-base.bin"):
-                _cand = _os.path.join(_dir, _name) if _dir else _name
-                if _os.path.exists(_cand):
-                    _free = _cand
-                    break
-            if (IS_FLATPAK and _free is None
-                    and _os.path.exists("/app/share/whisper-models/ggml-base.en.bin")):
-                _free = "/app/share/whisper-models/ggml-base.en.bin"  # bundled (Flatpak)
-            if _free is not None:
-                config["model_path"] = _free
-            else:
-                # Point at conventional free basename next to the Ultra file (may be
-                # missing → transcription fails closed rather than running Ultra).
-                config["model_path"] = (
-                    _os.path.join(_dir, "ggml-base.en.bin") if _dir else "ggml-base.en.bin"
-                )
+            config["model_path"] = free_whisper_model_fallback(config.get("model_path"))
+            if not os.path.exists(os.path.expanduser(config["model_path"])):
+                # The missing Base path makes transcription fail closed rather
+                # than run the Ultra model.
                 print(
                     "[Transcription] No free Whisper model found to replace Ultra weight; "
                     "refusing additional models without license (install Base to continue)."
