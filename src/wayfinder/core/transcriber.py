@@ -4182,13 +4182,35 @@ _PRESERVE_CAPS = {
 }
 
 
-def normalize_whisper_caps(text: str) -> str:
+def whisper_cpp_language(language: Optional[str], model_path: str) -> str:
+    """The language whisper.cpp listens in: the user's choice ("auto" detects it).
+
+    An English-only model (".en.") hears nothing else, whatever is chosen.
+    """
+    if ".en." in os.path.basename(str(model_path or "")).lower():
+        return "en"
+    return str(language or "en").lower()
+
+
+def dictating_english(config: dict) -> bool:
+    """Whether the words are certainly English, so English-only clean-up is safe."""
+    language = config.get("language", "en")
+    if config.get("transcription_backend", "whisper_cpp") == "whisper_cpp":
+        return whisper_cpp_language(language, config.get("model_path", "")) == "en"
+    return str(language or "en").lower() == "en"
+
+
+def normalize_whisper_caps(text: str, english: bool = True) -> str:
     """
     Fix random ALL CAPS and chaotic mixed-case words from Whisper.
 
     Whisper sometimes outputs words in ALL CAPS or with random uppercase
     letters scattered throughout (e.g., "WeLL", "cAn't", "MaiNE'S").
     This normalizes them while preserving intentional caps like acronyms.
+
+    Outside English a lowercase or capitalised match is an ordinary word (French
+    "un", Portuguese "eu", Italian "i"), so only a word already written as the
+    acronym is one.
     """
     if not text:
         return text
@@ -4206,8 +4228,13 @@ def normalize_whisper_caps(text: str) -> str:
             result.append(word)
             continue
 
+        # "the ER": in lowercase it is a filler sound, which cleanup removes.
+        if english and clean == "ER":
+            result.append(word)
+            continue
+
         # Enforce known acronyms/words (e.g., lowercase "i" → "I")
-        if clean.upper() in _PRESERVE_CAPS or clean in _PRESERVE_CAPS:
+        if clean in _PRESERVE_CAPS or (english and clean.upper() in _PRESERVE_CAPS):
             canonical = clean.upper() if clean.upper() in _PRESERVE_CAPS else clean
             # Replace the alpha portion with canonical form, keep punctuation
             new_word = ""
@@ -4422,7 +4449,7 @@ def transcribe_with_config(
             text,
             collapse_repetitions=bool(config.get("collapse_whisper_repetitions", True)),
         )
-        text = normalize_whisper_caps(text)
+        text = normalize_whisper_caps(text, english=dictating_english(config))
         # Ultra "heard -> write" corrections and near-miss snapping run LAST,
         # after caps normalisation, so the user's exact spelling (GitHub, iOS,
         # McKenna) is what lands.
