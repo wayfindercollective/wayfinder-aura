@@ -1,9 +1,12 @@
-"""The desktop's screen lock (Linux): hold it off while a dictation is live.
+"""The desktop's screen lock (Linux): hold it off while a dictation is live, and
+notice when a locked screen is unlocked again.
 
 Nobody touches the keyboard during a long dictation. Fedora KDE, Bazzite and
 Ubuntu lock after five minutes of that, and the text then went into the password
 field of the lock screen, or nowhere.
 """
+
+import secrets
 
 _PORTAL = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
            "org.freedesktop.portal.Inhibit")
@@ -44,3 +47,50 @@ def end() -> None:
     if _held is not None:
         bus, _held = _held, None
         bus.close_sync(None)
+
+
+def watch_screen(bus, on_state) -> int:
+    """Call ``on_state(locked)`` now and at every lock and unlock, on the thread
+    context this is called from. Returns the bus subscription."""
+    from gi.repository import Gio, GLib
+    sub = bus.signal_subscribe(
+        _PORTAL[0], _PORTAL[2], "StateChanged", None, None, Gio.DBusSignalFlags.NONE,
+        lambda _c, _s, _p, _i, _n, params: on_state(
+            bool(params.unpack()[1].get("screensaver-active"))))
+    _send(bus, Gio, _PORTAL, "CreateMonitor", GLib.Variant("(sa{sv})", ("", {
+        "session_handle_token": GLib.Variant("s", f"wayfinder_{secrets.token_hex(12)}")})))
+    return sub
+
+
+def locked_then_unlocked(grace_s: float = 3.0) -> bool:
+    """Wait on this thread until a locked screen is unlocked. False when it does
+    not turn out to be locked within ``grace_s``."""
+    from gi.repository import Gio, GLib
+    context = GLib.MainContext.new()
+    context.push_thread_default()
+    bus = _connect(Gio)
+    try:
+        loop = GLib.MainLoop.new(context, False)
+        seen = {"locked": False, "unlocked": False}
+
+        def on_state(locked: bool) -> None:
+            if locked:
+                seen["locked"] = True
+            elif seen["locked"]:
+                seen["unlocked"] = True
+                loop.quit()
+
+        def on_grace(*_a):
+            if not seen["locked"]:
+                loop.quit()
+            return GLib.SOURCE_REMOVE
+
+        grace = GLib.timeout_source_new(int(grace_s * 1000))
+        grace.set_callback(on_grace)
+        grace.attach(context)
+        watch_screen(bus, on_state)
+        loop.run()
+        return seen["unlocked"]
+    finally:
+        bus.close_sync(None)
+        context.pop_thread_default()

@@ -13114,12 +13114,34 @@ class WayfinderApp(ctk.CTk):
         if (detail in ("the portal restarted", "the portal exited")
                 and self._schedule_portal_retry(detail)):
             return
-        self.log(f"⚠️ Desktop portal typing ended ({detail}): using xdotool until "
-                 "Aura restarts")
+        self.log(f"⚠️ Desktop portal typing ended ({detail}): using the other "
+                 "typing tools")
         self._show_error_banner(
             "Your desktop ended Aura's typing session, so text may reach X11 apps only. "
             "To start it again, turn on “Show advanced settings”, then switch Settings → "
             "Hotkey & System → Type into every app off and on.")
+        self._retry_portal_after_unlock()
+
+    def _retry_portal_after_unlock(self) -> None:
+        """Tk thread: GNOME ends the typing session when the screen locks, so open
+        it again after unlocking. Without a lock the user revoked it, and it
+        stays ended."""
+        gen = getattr(self, "_portal_retry_gen", 0)
+
+        def again() -> None:
+            if gen == getattr(self, "_portal_retry_gen", 0):
+                self._hide_error_banner()
+            self._retry_portal_keyboard(gen)
+
+        def watch() -> None:
+            try:
+                from wayfinder.utils import linux_idle
+                if linux_idle.locked_then_unlocked():
+                    self.event_queue.put((EventType.UI_CALLBACK, again))
+            except Exception:
+                pass
+
+        threading.Thread(target=watch, daemon=True, name="wayfinder-portal-unlock").start()
 
     @staticmethod
     def _portal_failure_retryable(detail: str) -> bool:

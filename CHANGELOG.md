@@ -25,6 +25,11 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   touches the keyboard while speaking, so the desktop locked after five minutes.
   The text was then typed into the password field of the lock screen (KDE), or
   not at all (GNOME). The screen now stays unlocked until the text has arrived.
+- **GNOME on Wayland: Aura still types after the screen was locked.** GNOME ends
+  Aura's permission to type at every lock, and until a restart no dictation was
+  typed: Ubuntu 24.04 showed "Couldn't type the text", 22.04 said nothing. Aura
+  now takes it up again when you unlock (22.04 asks you once more). If you stop
+  it yourself in the top bar, it stays stopped.
 - **Linux on KDE: Insert, Delete, Home, End, Page Up and Page Down are shown as
   your shortcut.** If you chose one of them in KDE's settings, Aura went on
   showing its own default, which did nothing.

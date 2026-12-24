@@ -687,6 +687,19 @@ class PortalKeyboard:
                 return
             token = results.get("restore_token")
             save_state({"declined": False, "restore_token": str(token or "")}, self._state_path)
+            def on_screen(locked: bool) -> None:
+                if locked:
+                    waiting["closed"] = "the desktop ended the session"
+                    quit_loop()
+
+            try:
+                from wayfinder.utils import linux_idle, platform
+                # GNOME ends the session at every screen lock. Ubuntu 22.04's does
+                # not say so, and keys sent afterwards are lost without an error.
+                if platform.is_gnome():
+                    subs.append(linux_idle.watch_screen(bus, on_screen))
+            except Exception:
+                pass
             self._bus = bus
             self._set(self.READY)
             # Stay alive to notice the session ending (revoked, portal restart).

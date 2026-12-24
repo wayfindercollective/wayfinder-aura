@@ -494,6 +494,29 @@ def test_session_closed_by_the_desktop(monkeypatch, tmp_path):
         kb.type_text("x")
 
 
+def test_a_screen_lock_ends_the_session_on_gnome_only(monkeypatch, tmp_path):
+    """Ubuntu 22.04's GNOME drops the keyboard at a lock and sends no Closed:
+    Aura said "Text inserted" and nothing arrived."""
+    from wayfinder.utils import linux_idle, platform
+    for gnome in (True, False):
+        seen = []
+        monkeypatch.setattr(platform, "is_gnome", lambda: gnome)
+        monkeypatch.setattr(linux_idle, "watch_screen", lambda _bus, cb: seen.append(cb) or 99)
+        kb, _path = _session(monkeypatch, tmp_path, _FakeBus())
+        try:
+            kb.start()
+            assert _settle(kb, kb.READY) == kb.READY
+            assert len(seen) == gnome
+            for on_state in seen:
+                on_state(False)
+                assert kb.ready()
+                on_state(True)
+                assert _settle(kb, kb.CLOSED) == kb.CLOSED and not kb.ready()
+                assert kb.detail == "the desktop ended the session"
+        finally:
+            kb.close()
+
+
 def test_partial_typing_reports_what_landed(monkeypatch, tmp_path):
     bus = _FakeBus(fail_after=4)               # two characters (press+release each)
     kb, _path = _session(monkeypatch, tmp_path, bus)
@@ -1061,6 +1084,8 @@ def _state_app(monkeypatch, **extra):
     app._show_error_banner = app.banners.append
     app.after = lambda ms, fn: app.timers.append((ms, fn))
     app._start_portal_keyboard = lambda **k: app.starts.append(k)
+    app._hide_error_banner = app.banners.clear
+    app._retry_portal_after_unlock = lambda: None   # asks the real desktop
     for name in ("_portal_session_lost", "_reset_portal_retries", "_schedule_portal_retry",
                  "_retry_portal_keyboard", "_after_portal_declined"):
         setattr(app, name, getattr(W, name).__get__(app))
@@ -1168,6 +1193,26 @@ def test_a_restarted_portal_is_rejoined_but_a_revoked_session_is_not(monkeypatch
     app.state(pk.PortalKeyboard.CLOSED, "the desktop ended the session")
     _drain(app)
     assert len(app.banners) == 1 and app.timers == []
+
+
+@pytest.mark.parametrize("was_locked", (True, False))
+def test_typing_comes_back_after_a_screen_lock_but_not_after_a_revoke(monkeypatch, was_locked):
+    """GNOME ends the session whenever the screen locks."""
+    import wayfinder_main as wm
+    from wayfinder.utils import linux_idle
+    app = _state_app(monkeypatch)
+    app._retry_portal_after_unlock = wm.WayfinderApp._retry_portal_after_unlock.__get__(app)
+    asked = threading.Event()
+    monkeypatch.setattr(linux_idle, "locked_then_unlocked", lambda: (asked.set(), was_locked)[1])
+    app.state(pk.PortalKeyboard.CLOSED, "the desktop ended the session")
+    _drain(app)
+    assert asked.wait(5)
+    for thread in threading.enumerate():
+        if thread.name == "wayfinder-portal-unlock":
+            thread.join(5)
+    _drain(app)
+    assert app.starts == ([{"retry": True}] if was_locked else [])
+    assert len(app.banners) == (0 if was_locked else 1)
 
 
 def test_no_retry_once_typing_is_switched_off(monkeypatch):
