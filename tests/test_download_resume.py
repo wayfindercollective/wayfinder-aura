@@ -774,7 +774,8 @@ def test_cleanup_4xx_after_a_drop_keeps_the_partial(cleanup_model):
     app._download_selected_llamacpp_model()
 
     assert partial.read_bytes() == PAYLOAD[:MB]
-    assert not any("404" in message for message in app.logs)
+    # Without the address: the test server's random port can hold a 404 too.
+    assert not any("404" in message.replace(info["url"], "") for message in app.logs)
 
 
 def test_cleanup_cancel_during_a_dead_network_deletes(cleanup_model):
