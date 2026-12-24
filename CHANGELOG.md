@@ -9,6 +9,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Long dictations no longer lose whole passages.** Aura sent the speech engine
+  a short hint with every recording. On recordings longer than 30 seconds that
+  hint now and then made the engine skip half a minute of speech without a word.
+  Aura no longer sends it there.
 - **Linux: Aura now tells you when the shortcut cannot work yet.** On many
   desktops a new user pressed the shortcut and nothing happened, with no word
   why. The welcome tour and the Dictate tab now name the reason and the one

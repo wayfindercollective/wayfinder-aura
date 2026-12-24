@@ -134,9 +134,17 @@ def dictation_requests(token: Optional[int]):
 _decode = threading.local()
 
 
-def _request_prompt(backend, context: str = "") -> str:
-    """The prompt *backend* sends for this request; "" inside _decoding(unprompted=True)."""
-    prompt = "" if getattr(_decode, "unprompted", False) else backend._build_prompt(context)
+def _request_prompt(backend, context: str = "", one_window: bool = True) -> str:
+    """The prompt *backend* sends for this request; "" inside _decoding(unprompted=True).
+
+    whisper.cpp gets none for a recording longer than the 30 s it hears at once
+    (one_window False): a prompt there now and then makes it drop whole windows.
+    Measured 2026-12-24, 40 LibriSpeech speakers of 60-150 s, base.en: 5.8% word
+    errors and 1 lost passage with the stock prompt, 12.9% and 11 with eight
+    vocabulary terms, 3.9% and none without a prompt.
+    """
+    unprompted = getattr(_decode, "unprompted", False) or not one_window
+    prompt = "" if unprompted else backend._build_prompt(context)
     _decode.sent = (prompt, [str(t) for t in (getattr(backend, "custom_vocabulary", None) or [])])
     return prompt
 
@@ -648,7 +656,8 @@ class WhisperCppBackend(TranscriptionBackend):
             probe_timeout = max(0.2, min(5.0, remaining))
 
         # Build the final prompt with custom vocabulary and context
-        final_prompt = _request_prompt(self, context)
+        one_window = _fits_one_window(audio_path)
+        final_prompt = _request_prompt(self, context, one_window)
 
         # Choose the executable before probing flags. CPU mode probes and executes
         # the dedicated CPU sibling when packaged, so the Vulkan executable is
@@ -709,7 +718,7 @@ class WhisperCppBackend(TranscriptionBackend):
             "--no-prints",  # Suppress progress output (faster)
             "--no-fallback",  # Don't retry with temperature (faster, slight accuracy tradeoff)
         ]
-        if _fits_one_window(audio_path):
+        if one_window:
             cmd.append("--no-timestamps")
         if _flag_ok("--entropy-thold"):
             cmd += ["--entropy-thold", str(self.entropy_threshold)]
@@ -1901,7 +1910,8 @@ class WhisperServerBackend(TranscriptionBackend):
         served_by = WhisperServerBackend._server_process
 
         # Build prompt
-        final_prompt = _request_prompt(self, context)
+        one_window = _fits_one_window(audio_path)
+        final_prompt = _request_prompt(self, context, one_window)
 
         # Adaptive request timeout (GPU). A healthy GPU transcribes a chunk in a small
         # fraction of its audio length, but under transient GPU contention (e.g. the
@@ -1972,8 +1982,7 @@ class WhisperServerBackend(TranscriptionBackend):
             body += f"--{boundary}\r\n".encode()
             body += b'Content-Disposition: form-data; name="temperature_inc"\r\n\r\n'
             body += b"0.0\r\n"
-            _one_window = _fits_one_window(audio_path)
-            if sys.platform in ("darwin", "win32") and _one_window:
+            if sys.platform in ("darwin", "win32") and one_window:
                 # Only the text is read. The server otherwise computes per-token
                 # timestamps: MEASURED 3-14% slower (base.en, M3 Ultra), same WER;
                 # ~5% on Windows (pinned b4938 CPU build, base.en), one line of text.

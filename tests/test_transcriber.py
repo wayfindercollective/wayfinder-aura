@@ -2,9 +2,11 @@
 Tests for the transcription module.
 """
 
+import contextlib
 import os
 import subprocess
 import sys
+import wave
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -2877,6 +2879,24 @@ class TestMacServerRequestFields:
             assert (b'name="no_timestamps"\r\n\r\ntrue' in body) is one_window
             assert (b'name="split_on_word"\r\n\r\ntrue' in body) is not one_window
 
+    @pytest.mark.parametrize("seconds, prompted", [(30, True), (31, False)])
+    def test_no_prompt_past_one_30s_window(self, seconds, prompted, tmp_path, monkeypatch):
+        # Measured 2026-12-24: with a prompt whisper.cpp now and then drops whole
+        # 30 s windows of a longer recording (129 of 236 words typed, no warning).
+        import wave as _wave
+
+        wav = tmp_path / "long.wav"
+        with _wave.open(str(wav), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000 * seconds)
+        monkeypatch.setattr("wayfinder.core.transcriber.WhisperServerBackend._build_prompt",
+                            lambda self, context="": "Dictation with natural speech.")
+        for platform in ("linux", "darwin", "win32"):
+            body = self._body_for(platform, wav, monkeypatch)
+            assert (b'name="prompt"' in body) is prompted
+
 
 @pytest.mark.usefixtures("no_host_binaries")
 class TestGreedyDecoding:
@@ -3278,7 +3298,10 @@ class TestARetiredDictationsActions:
         monkeypatch.setattr(cls, "_server_process", None)
         monkeypatch.setattr(cls, "_disabled_now", staticmethod(lambda: False))
         backend = cls(use_gpu=False, timeout=5)
-        audio = tmp_path / "a.wav"; audio.write_bytes(b"\x00")
+        audio = tmp_path / "a.wav"
+        with contextlib.closing(wave.open(str(audio), "wb")) as recording:
+            recording.setparams((1, 2, 16000, 0, "NONE", ""))
+            recording.writeframes(b"\x00\x00" * 160)
         return backend, str(audio)
 
     @pytest.mark.parametrize("at", ["initial", "recovery"])
@@ -4787,6 +4810,9 @@ def test_whisper_cli_keeps_timestamps_past_one_30s_window(tmp_path, seconds, fla
         w.setsampwidth(2)
         w.setframerate(16000)
         w.writeframes(b"\x00\x00" * 16000 * seconds)
-    text = WhisperCppBackend(whisper_binary=str(cli), model_path=str(model)).transcribe(str(wav))
+    text = WhisperCppBackend(whisper_binary=str(cli), model_path=str(model),
+                             prompt="Dictation with natural speech.").transcribe(str(wav))
     assert text == "The garden was full of broken branches. It is 10:30 [sic]."
     assert ("--no-timestamps" in asked.read_text().split()) is flag
+    # A prompt makes whisper.cpp drop windows of a longer recording.
+    assert ("natural speech" in asked.read_text()) is flag
