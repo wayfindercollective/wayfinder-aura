@@ -5348,7 +5348,10 @@ class InlineOptionMenu(ctk.CTkOptionMenu):
         # CTk ends every draw with update_idletasks(), which lays out the whole
         # window. For a menu nobody can see yet (Settings built in the
         # background) that held the first key press for 4 s on a Steam Deck.
-        if self.winfo_viewable():
+        # Not before the window itself is open: a new user's tour builds
+        # Settings first, and without the flush its rows resize each other
+        # without end, so the window never opens.
+        if self.winfo_viewable() or not self.winfo_toplevel().winfo_viewable():
             super()._draw(no_color_updates)
             return
         self._canvas.update_idletasks = lambda: None

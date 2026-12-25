@@ -294,10 +294,16 @@ def test_a_menu_nobody_sees_yet_does_not_lay_out_the_window(monkeypatch):
     monkeypatch.setattr(menu_class.__mro__[1], "_draw", draw)
     menu = menu_class.__new__(menu_class)
     menu.__dict__["_canvas"] = Canvas()
-    for viewable, flushes in ((0, 0), (1, 1)):
+    window_open = []
+    monkeypatch.setattr(menu_class, "winfo_toplevel", lambda self: SimpleNamespace(
+        winfo_viewable=lambda: bool(window_open)), raising=False)
+    # Before the window itself is open every flush must happen: without them a
+    # new user's Settings rows resized each other for ever and no window came.
+    for opened, viewable, flushes in ((0, 0, 1), (1, 0, 1), (1, 1, 2)):
+        window_open[:] = [1] * opened
         monkeypatch.setattr(menu_class, "winfo_viewable", lambda self, v=viewable: v, raising=False)
         menu_class._draw(menu, True)
         assert len(flushed) == flushes
-    assert drawn == [True, True]
+    assert drawn == [True] * 3
     menu.__dict__["_canvas"].update_idletasks()   # back to normal afterwards
-    assert len(flushed) == 2
+    assert len(flushed) == 3
