@@ -128,6 +128,58 @@
   </supports>
 
   <releases>
+    <release version="1.3.2-beta.15" date="2026-12-25" type="development">
+      <description>
+        <p>Beta built from main on 2026-12-25. Changes since the last stable release:</p>
+        <ul>
+          <li>Long dictations no longer lose whole passages.</li>
+          <li>Linux: Aura now tells you when the shortcut cannot work yet.</li>
+          <li>Mac and Windows: words are no longer lost while the menu of Aura's icon is open.</li>
+          <li>Windows: the shortcut works every time while Aura's own window is in front.</li>
+          <li>The first words after opening Aura are no longer cut off.</li>
+          <li>"Tell us the rest" stays "Tell us the rest".</li>
+          <li>Linux: the screen no longer locks in the middle of a long dictation.</li>
+          <li>GNOME on Wayland: Aura still types after the screen was locked.</li>
+          <li>Linux on KDE: Insert, Delete, Home, End, Page Up and Page Down are shown as your shortcut.</li>
+          <li>AppImage on Ubuntu 24.04: the microphone works.</li>
+          <li>AppImage on X11: the shortcut works.</li>
+          <li>AppImage on X11: the recording indicator shows up.</li>
+          <li>Linux on X11: the shortcut works in two more cases.</li>
+          <li>Flatpak: Settings no longer offers shortcut changes that do nothing.</li>
+          <li>Steam Deck: the back-button help is back.</li>
+          <li>Error messages name the real problem.</li>
+          <li>Linux: the welcome tour ends honestly.</li>
+          <li>Directions to a setting lead somewhere.</li>
+          <li>Long dictations get the time they need.</li>
+          <li>What Aura already heard is kept.</li>
+          <li>Aura notices when your only microphone goes away.</li>
+          <li>A full disk is named.</li>
+          <li>Linux: typing stops when you switch windows.</li>
+          <li>Messages point to the right place for your text.</li>
+          <li>Cleanup no longer deletes real words.</li>
+          <li>Sentences that repeat a pattern are typed whole.</li>
+          <li>Aura listens in the language you chose.</li>
+          <li>Names keep their capitals.</li>
+          <li>Your Ultra settings survive a license check without an answer.</li>
+          <li>Aura says when a processor is too old.</li>
+          <li>The price and store links are always current.</li>
+          <li>Mac and Windows: text Aura leaves on the clipboard stays private.</li>
+          <li>Windows: a dictation stopped from the tray is no longer lost.</li>
+          <li>Linux on KDE: a dictation no longer runs as keyboard shortcuts.</li>
+          <li>Clear in History also empties the log file.</li>
+          <li>Mac and Windows: dictations longer than 30 seconds no longer lose words.</li>
+          <li>Linux: Whisper's line breaks no longer put spaces inside words.</li>
+          <li>Linux on KDE: much less chance of a dictation turning into capitals partway through.</li>
+          <li>Closing Aura no longer throws away a model download.</li>
+          <li>Your custom vocabulary no longer gets typed in place of silence.</li>
+          <li>Corrections no longer change part of a contraction.</li>
+          <li>Cleanup no longer types the model's own notes.</li>
+          <li>One less connection.</li>
+          <li>Plainer words about what leaves your computer.</li>
+          <li>Gemma 3 1B cleans up faster and more often.</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.3.1" date="2026-10-23">
       <description>
         <p>Wayfinder Aura 1.3.1:</p>
