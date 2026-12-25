@@ -342,6 +342,35 @@ def test_layout_typing_reports_what_landed_when_a_key_fails(monkeypatch, tmp_pat
         kb.close()
 
 
+@pytest.mark.parametrize("fail_after", [None, 1, 2, 3])
+def test_clearing_modifiers_leaves_none_down(monkeypatch, tmp_path, fail_after):
+    bus = _FakeBus()
+    kb, _path = _session(monkeypatch, tmp_path, bus)
+    monkeypatch.setattr(pk, "MODIFIER_SETTLE_S", 0)
+    presses = []
+
+    def check():   # the user cancels before one of the presses
+        presses.append(1)
+        if len(presses) == fail_after:
+            raise RuntimeError("cancelled")
+
+    monkeypatch.setattr(pk, "_before_keys", [check])
+    try:
+        kb.start()
+        _settle(kb, kb.READY)
+        if fail_after is None:
+            kb.clear_modifiers()
+            # Alt and Meta only inside Ctrl: alone they open a menu or the launcher.
+            assert bus.codes == [(29, 1), (56, 1), (56, 0), (125, 1), (125, 0), (29, 0)]
+        else:
+            with pytest.raises(RuntimeError):
+                kb.clear_modifiers()
+        down = [c for c, p in bus.codes if p]
+        assert sorted(down) == sorted(c for c, p in bus.codes if not p)
+    finally:
+        kb.close()
+
+
 def test_combo_presses_modifiers_first_and_releases_them_last(monkeypatch, tmp_path):
     bus = _FakeBus()
     kb, _path = _session(monkeypatch, tmp_path, bus)
@@ -465,6 +494,29 @@ def test_session_closed_by_the_desktop(monkeypatch, tmp_path):
         kb.type_text("x")
 
 
+def test_a_screen_lock_ends_the_session_on_gnome_only(monkeypatch, tmp_path):
+    """Ubuntu 22.04's GNOME drops the keyboard at a lock and sends no Closed:
+    Aura said "Text inserted" and nothing arrived."""
+    from wayfinder.utils import linux_idle, platform
+    for gnome in (True, False):
+        seen = []
+        monkeypatch.setattr(platform, "is_gnome", lambda: gnome)
+        monkeypatch.setattr(linux_idle, "watch_screen", lambda _bus, cb: seen.append(cb) or 99)
+        kb, _path = _session(monkeypatch, tmp_path, _FakeBus())
+        try:
+            kb.start()
+            assert _settle(kb, kb.READY) == kb.READY
+            assert len(seen) == gnome
+            for on_state in seen:
+                on_state(False)
+                assert kb.ready()
+                on_state(True)
+                assert _settle(kb, kb.CLOSED) == kb.CLOSED and not kb.ready()
+                assert kb.detail == "the desktop ended the session"
+        finally:
+            kb.close()
+
+
 def test_partial_typing_reports_what_landed(monkeypatch, tmp_path):
     bus = _FakeBus(fail_after=4)               # two characters (press+release each)
     kb, _path = _session(monkeypatch, tmp_path, bus)
@@ -537,6 +589,9 @@ class _Keyboard:
             raise err
         self.typed.append((text, delay))
 
+    def clear_modifiers(self):
+        self.cleared_before = list(self.typed + self.pressed)
+
     def press_keys(self, combo, hold_s=0.0, layout=None):
         if self.press_fails:
             raise pk.PortalKeyboardError("gone")
@@ -585,6 +640,21 @@ def test_type_path_uses_the_portal(portal_ready):
     import wayfinder.core.injector as injector
     injector._inject_text_type_linux("Hello “world”", "normal")
     assert portal_ready.typed == [('Hello "world"', 12)]   # typography folded first
+
+
+@pytest.mark.parametrize("text", ["Our bus", "café"], ids=["typed", "pasted"])
+@pytest.mark.parametrize("desktop", ["KDE", "GNOME"])
+def test_kde_forgets_the_shortcuts_modifiers_before_the_text(portal_ready, monkeypatch,
+                                                             desktop, text):
+    """KDE could count Alt as held after Ctrl+Alt+Space: the first space of the
+    text opened KRunner, the rest ran there, and Aura said "Text inserted"."""
+    import wayfinder.core.injector as injector
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
+    monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE", lambda _t: True)
+    monkeypatch.setattr(injector, "_PORTAL_PASTE_SETTLE_S", 0)
+    injector._inject_text_type_linux(text)
+    assert portal_ready.typed or portal_ready.pressed
+    assert getattr(portal_ready, "cleared_before", None) == ([] if desktop == "KDE" else None)
 
 
 def test_characters_without_a_key_are_pasted(portal_ready, monkeypatch):
@@ -1014,6 +1084,8 @@ def _state_app(monkeypatch, **extra):
     app._show_error_banner = app.banners.append
     app.after = lambda ms, fn: app.timers.append((ms, fn))
     app._start_portal_keyboard = lambda **k: app.starts.append(k)
+    app._hide_error_banner = app.banners.clear
+    app._retry_portal_after_unlock = lambda: None   # asks the real desktop
     for name in ("_portal_session_lost", "_reset_portal_retries", "_schedule_portal_retry",
                  "_retry_portal_keyboard", "_after_portal_declined"):
         setattr(app, name, getattr(W, name).__get__(app))
@@ -1121,6 +1193,26 @@ def test_a_restarted_portal_is_rejoined_but_a_revoked_session_is_not(monkeypatch
     app.state(pk.PortalKeyboard.CLOSED, "the desktop ended the session")
     _drain(app)
     assert len(app.banners) == 1 and app.timers == []
+
+
+@pytest.mark.parametrize("was_locked", (True, False))
+def test_typing_comes_back_after_a_screen_lock_but_not_after_a_revoke(monkeypatch, was_locked):
+    """GNOME ends the session whenever the screen locks."""
+    import wayfinder_main as wm
+    from wayfinder.utils import linux_idle
+    app = _state_app(monkeypatch)
+    app._retry_portal_after_unlock = wm.WayfinderApp._retry_portal_after_unlock.__get__(app)
+    asked = threading.Event()
+    monkeypatch.setattr(linux_idle, "locked_then_unlocked", lambda: (asked.set(), was_locked)[1])
+    app.state(pk.PortalKeyboard.CLOSED, "the desktop ended the session")
+    _drain(app)
+    assert asked.wait(5)
+    for thread in threading.enumerate():
+        if thread.name == "wayfinder-portal-unlock":
+            thread.join(5)
+    _drain(app)
+    assert app.starts == ([{"retry": True}] if was_locked else [])
+    assert len(app.banners) == (0 if was_locked else 1)
 
 
 def test_no_retry_once_typing_is_switched_off(monkeypatch):

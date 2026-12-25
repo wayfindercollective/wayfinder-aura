@@ -5,7 +5,9 @@ Supports multiple backends: whisper.cpp (with Vulkan GPU) and Faster-Whisper (wi
 
 import contextlib
 import json
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Optional
 
-from wayfinder.config import IS_FLATPAK
+from wayfinder.config import IS_FLATPAK, free_whisper_model_fallback
 from wayfinder.utils.hostexec import bundle_binary_env
 from wayfinder.utils.loopback_http import urlopen_loopback
 from wayfinder.utils.macos_ggml_env import whisper_metal_env
@@ -132,9 +134,17 @@ def dictation_requests(token: Optional[int]):
 _decode = threading.local()
 
 
-def _request_prompt(backend, context: str = "") -> str:
-    """The prompt *backend* sends for this request; "" inside _decoding(unprompted=True)."""
-    prompt = "" if getattr(_decode, "unprompted", False) else backend._build_prompt(context)
+def _request_prompt(backend, context: str = "", one_window: bool = True) -> str:
+    """The prompt *backend* sends for this request; "" inside _decoding(unprompted=True).
+
+    whisper.cpp gets none for a recording longer than the 30 s it hears at once
+    (one_window False): a prompt there now and then makes it drop whole windows.
+    Measured 2026-12-24, 40 LibriSpeech speakers of 60-150 s, base.en: 5.8% word
+    errors and 1 lost passage with the stock prompt, 12.9% and 11 with eight
+    vocabulary terms, 3.9% and none without a prompt.
+    """
+    unprompted = getattr(_decode, "unprompted", False) or not one_window
+    prompt = "" if unprompted else backend._build_prompt(context)
     _decode.sent = (prompt, [str(t) for t in (getattr(backend, "custom_vocabulary", None) or [])])
     return prompt
 
@@ -293,6 +303,24 @@ def _derive_whisper_server_binary(cli_binary: str) -> str:
     if cli_binary and "whisper-cli" in cli_binary:
         return cli_binary.replace("whisper-cli", "whisper-server")
     return os.path.expanduser("~/whisper.cpp/build/bin/whisper-server")
+
+
+# Whisper hears audio in 30 s windows, so a long recording needs time for each
+# one. ASSUMPTION: 15 s per window after the first; the slowest figure we have
+# is about 8.5 s (docs/WINDOWS-FROM-MACOS.md, Turbo Q5 on 12 CPU threads).
+EXTRA_WINDOW_S = 15.0
+
+
+def extra_windows(seconds: Optional[float]) -> int:
+    """How many 30 s Whisper windows *seconds* of audio needs beyond the first."""
+    return max(0, math.ceil((seconds or 0.0) / 30.0) - 1)
+
+
+def _extra_audio_time(audio_path: str) -> float:
+    """What each time limit gains for a recording longer than one window."""
+    from wayfinder.core.recorder import get_wav_duration_seconds
+
+    return EXTRA_WINDOW_S * extra_windows(get_wav_duration_seconds(audio_path))
 
 
 class TranscriptionBackend(ABC):
@@ -628,7 +656,8 @@ class WhisperCppBackend(TranscriptionBackend):
             probe_timeout = max(0.2, min(5.0, remaining))
 
         # Build the final prompt with custom vocabulary and context
-        final_prompt = _request_prompt(self, context)
+        one_window = _fits_one_window(audio_path)
+        final_prompt = _request_prompt(self, context, one_window)
 
         # Choose the executable before probing flags. CPU mode probes and executes
         # the dedicated CPU sibling when packaged, so the Vulkan executable is
@@ -677,7 +706,6 @@ class WhisperCppBackend(TranscriptionBackend):
             active_binary,
             "-m", self.model_path,
             "-f", audio_path,
-            "--no-timestamps",
             "--prompt", final_prompt,
             "-t", str(self.threads),
             # Accuracy enhancement flags
@@ -690,14 +718,15 @@ class WhisperCppBackend(TranscriptionBackend):
             "--no-prints",  # Suppress progress output (faster)
             "--no-fallback",  # Don't retry with temperature (faster, slight accuracy tradeoff)
         ]
+        if one_window:
+            cmd.append("--no-timestamps")
         if _flag_ok("--entropy-thold"):
             cmd += ["--entropy-thold", str(self.entropy_threshold)]
         if _flag_ok("--no-speech-thold"):
             cmd += ["--no-speech-thold", str(self.no_speech_threshold)]
         
-        # Add language flag (skip if auto-detect)
-        if self.language and self.language.lower() != "auto":
-            cmd.extend(["--language", self.language])
+        # Always sent, "auto" too: without it whisper.cpp listens in English.
+        cmd.extend(["--language", whisper_cpp_language(self.language, self.model_path)])
         
         # Hallucination suppression flags
         # Use --suppress-nst to suppress non-speech tokens (works in current whisper.cpp)
@@ -748,16 +777,17 @@ class WhisperCppBackend(TranscriptionBackend):
             )
 
         result = None
+        full_timeout = float(self.timeout) + _extra_audio_time(audio_path)
         for attempt_idx, binary in enumerate(attempts):
             cmd[0] = binary
             is_last = attempt_idx == len(attempts) - 1
             # When a caller (the whisper-server salvage path) passes an absolute
             # deadline, clamp THIS attempt to the time left so a GPU→CPU cascade can't
             # overrun the shared recovery budget. deadline=None keeps the full timeout.
-            attempt_timeout = self.timeout
+            attempt_timeout = full_timeout
             if deadline is not None:
                 import time as _time
-                attempt_timeout = min(float(self.timeout), deadline - _time.monotonic())
+                attempt_timeout = min(full_timeout, deadline - _time.monotonic())
                 if attempt_timeout <= 0:
                     raise TranscriptionError(
                         f"whisper-cli salvage budget exhausted after {attempt_idx} attempt(s)")
@@ -789,8 +819,8 @@ class WhisperCppBackend(TranscriptionBackend):
                 # out, NOT that the GPU hung — so it must NOT memoize CPU fallback
                 # (that would poison GPU health for every future dictation). Bail
                 # cleanly instead of degrading global state on a false signal.
-                if (deadline is not None and attempt_timeout < self.timeout
-                        or helper_budget_shortened(exc, float(self.timeout))):
+                if (deadline is not None and attempt_timeout < full_timeout
+                        or helper_budget_shortened(exc, full_timeout)):
                     raise TranscriptionError(
                         f"whisper-cli salvage attempt exceeded its {attempt_timeout:.0f}s budget")
                 if is_last:
@@ -825,8 +855,9 @@ class WhisperCppBackend(TranscriptionBackend):
         if result.returncode != 0:
             raise TranscriptionError(f"whisper.cpp failed: {result.stderr}")
 
-        # Parse output - filter metadata and get transcription
-        output_lines = result.stdout.strip().split("\n")
+        # Parse output - filter metadata and get transcription. Timestamps go with
+        # their line break, which leaves the text as --no-timestamps prints it.
+        output_lines = _CLI_TIMESTAMP.sub("", result.stdout).strip().split("\n")
         text_lines = []
 
         for line in output_lines:
@@ -1021,7 +1052,8 @@ class WhisperServerBackend(TranscriptionBackend):
     # load Turbo once on GPU, with a smaller remainder available for the CPU
     # safety twin. 30s + a 45s total salvage window keeps the complete default
     # ladder below the 120s PROCESSING watchdog (30s request + 30s recovery +
-    # 45s salvage = 105s).
+    # 45s salvage = 105s). Each of the three gains EXTRA_WINDOW_S per further
+    # window of audio, and the watchdog gains three times that.
     _CLI_SALVAGE_ATTEMPT_TIMEOUT = 30.0
     _CLI_SALVAGE_TOTAL_BUDGET = 45.0
 
@@ -1184,7 +1216,7 @@ class WhisperServerBackend(TranscriptionBackend):
             "-m", self.model_path,
             "-t", str(self.threads),
             "--port", str(port),
-            "-l", self.language if self.language and self.language.lower() != "auto" else "en",
+            "-l", whisper_cpp_language(self.language, self.model_path),
             "-bs", str(self.beam_size),
             "-bo", str(self.best_of),
             "-et", str(self.entropy_threshold),
@@ -1878,7 +1910,8 @@ class WhisperServerBackend(TranscriptionBackend):
         served_by = WhisperServerBackend._server_process
 
         # Build prompt
-        final_prompt = _request_prompt(self, context)
+        one_window = _fits_one_window(audio_path)
+        final_prompt = _request_prompt(self, context, one_window)
 
         # Adaptive request timeout (GPU). A healthy GPU transcribes a chunk in a small
         # fraction of its audio length, but under transient GPU contention (e.g. the
@@ -1888,22 +1921,27 @@ class WhisperServerBackend(TranscriptionBackend):
         # recovery below then RELOADED the model — the multi-second "warm-up" stall the
         # user reported. A generous floor lets a slow chunk finish on the FIRST try, so
         # no reload happens; a timeout past THIS budget instead means a genuine wedge,
-        # which the bounded restart handles. Still capped at self.timeout so the whole
+        # which the bounded restart handles. Still capped at the full limit so the whole
         # recovery can stay under the PROCESSING watchdog.
         #
         # CPU path (free tier): never shrink — base.en runs slower than realtime and a
         # cold restart + model load can itself exceed a short budget, starving a short
         # *final* chunk into a retry timeout that drops its words. Waiting beats losing
         # speech, and there is no fast GPU self-heal to win on CPU anyway.
-        req_timeout = self.timeout
+        #
+        # The full limit grows with the recording: with a fixed one, work that needed
+        # 31 s failed the same way on every attempt and the dictation was lost.
+        extra_time = _extra_audio_time(audio_path)
+        full_timeout = float(self.timeout) + extra_time
+        req_timeout = full_timeout
         if self.use_gpu:
             try:
                 with contextlib.closing(wave.open(audio_path, "rb")) as _wf:
                     _dur = _wf.getnframes() / float(_wf.getframerate() or 16000)
-                # self.timeout is the hard cap and must win even when it is below the
+                # full_timeout is the hard cap and must win even when it is below the
                 # 15s floor (a short configured timeout) — hence min(cap, max(floor, …)),
                 # NOT max(floor, min(cap, …)) which would return the floor > cap.
-                req_timeout = min(float(self.timeout), max(15.0, _dur * 4.0 + 10.0))
+                req_timeout = min(full_timeout, max(15.0, _dur * 4.0 + 10.0))
             except Exception:
                 pass  # unreadable header → fall back to the full configured timeout
 
@@ -1929,10 +1967,13 @@ class WhisperServerBackend(TranscriptionBackend):
             # Per request, not only at spawn: whisper-server applies these to
             # this request and resets after, so a changed setting takes effect
             # without a restart (the spawn flags never changed on the fly).
-            for _field, _value in (("beam_size", self.beam_size), ("best_of", self.best_of)):
+            for _field, _value in (
+                ("beam_size", int(self.beam_size)), ("best_of", int(self.best_of)),
+                ("language", whisper_cpp_language(self.language, self.model_path)),
+            ):
                 body += f"--{boundary}\r\n".encode()
                 body += f'Content-Disposition: form-data; name="{_field}"\r\n\r\n'.encode()
-                body += f"{int(_value)}\r\n".encode()
+                body += f"{_value}\r\n".encode()
             # Enforce the same no-temperature-retry policy as whisper-cli.
             # The server accepts -nf but v1.7.2/v1.9.1 never consult that flag
             # when constructing whisper_full_params: without this field it
@@ -1941,17 +1982,7 @@ class WhisperServerBackend(TranscriptionBackend):
             body += f"--{boundary}\r\n".encode()
             body += b'Content-Disposition: form-data; name="temperature_inc"\r\n\r\n'
             body += b"0.0\r\n"
-            # Whisper reads audio in 30 s windows. Without timestamps, whisper.cpp
-            # moves a whole window ahead after each one and skips any speech the
-            # model left out (whisper-server v1.9.1, 2026-11-10: 14 of 196 words
-            # lost at 60 s, 192 of 375 at 121 s; none with timestamps). So only
-            # audio that fits in one window goes without them.
-            try:
-                with contextlib.closing(wave.open(audio_path, "rb")) as _wf:
-                    _one_window = _wf.getnframes() <= 30 * (_wf.getframerate() or 16000)
-            except Exception:
-                _one_window = False
-            if sys.platform in ("darwin", "win32") and _one_window:
+            if sys.platform in ("darwin", "win32") and one_window:
                 # Only the text is read. The server otherwise computes per-token
                 # timestamps: MEASURED 3-14% slower (base.en, M3 Ultra), same WER;
                 # ~5% on Windows (pinned b4938 CPU build, base.en), one line of text.
@@ -2024,7 +2055,7 @@ class WhisperServerBackend(TranscriptionBackend):
                 # restart could replace the next dictation's server, so every
                 # later stage checks again (Sol mac r4/r5).
                 self._check_not_abandoned(abandoned_at)
-                recovery_deadline = time.monotonic() + float(self.timeout)
+                recovery_deadline = time.monotonic() + full_timeout
                 print(f"[Whisper Server] {type(e).__name__}: {e}. Restarting server...")
                 coreml = self._ready_only_fallback is not None
                 if coreml and WhisperServerBackend._server_process is served_by:
@@ -2061,6 +2092,7 @@ class WhisperServerBackend(TranscriptionBackend):
                     try:
                         cli_deadline = (
                             time.monotonic() + self._CLI_SALVAGE_TOTAL_BUDGET
+                            + extra_time
                         )
                         return self._cli_fallback().transcribe(
                             audio_path, context, deadline=cli_deadline)
@@ -2865,8 +2897,8 @@ def get_backend(config: dict) -> TranscriptionBackend:
         backend_type = "whisper_cpp"
         config = dict(config)
         config["transcription_backend"] = "whisper_cpp"
-        # Downgrade any non-Base model to the Free model. Prefer an existing Base
-        # weight in the same directory, then Flatpak's bundled Base.en.
+        # Downgrade any non-Base model to an installed Base model, in this copy of
+        # the settings only.
         try:
             from wayfinder.license import transcription_model_allowed
             _saved_model_allowed = transcription_model_allowed(
@@ -2875,26 +2907,10 @@ def get_backend(config: dict) -> TranscriptionBackend:
         except Exception:
             _saved_model_allowed = False
         if not _saved_model_allowed:
-            import os as _os
-            _cur = _os.path.expanduser(config.get("model_path", ""))
-            _dir = _os.path.dirname(_cur)
-            _free = None
-            for _name in ("ggml-base.en.bin", "ggml-base.bin"):
-                _cand = _os.path.join(_dir, _name) if _dir else _name
-                if _os.path.exists(_cand):
-                    _free = _cand
-                    break
-            if (IS_FLATPAK and _free is None
-                    and _os.path.exists("/app/share/whisper-models/ggml-base.en.bin")):
-                _free = "/app/share/whisper-models/ggml-base.en.bin"  # bundled (Flatpak)
-            if _free is not None:
-                config["model_path"] = _free
-            else:
-                # Point at conventional free basename next to the Ultra file (may be
-                # missing → transcription fails closed rather than running Ultra).
-                config["model_path"] = (
-                    _os.path.join(_dir, "ggml-base.en.bin") if _dir else "ggml-base.en.bin"
-                )
+            config["model_path"] = free_whisper_model_fallback(config.get("model_path"))
+            if not os.path.exists(os.path.expanduser(config["model_path"])):
+                # The missing Base path makes transcription fail closed rather
+                # than run the Ultra model.
                 print(
                     "[Transcription] No free Whisper model found to replace Ultra weight; "
                     "refusing additional models without license (install Base to continue)."
@@ -3128,69 +3144,35 @@ def get_backend(config: dict) -> TranscriptionBackend:
 
 
 def _collapse_whisper_repetitions(text: str) -> str:
-    """
-    Detect and collapse Whisper repetition loops.
+    """Collapse a stuck decode that repeats 2-4 words over and over to one copy.
 
-    Whisper sometimes gets stuck repeating a phrase with slight variations:
-    "Loud noise Lud noise Lou noise Brd usic Bir muic Bird usi"
-
-    This uses a sliding window to detect when consecutive word groups
-    are similar to each other, keeping only the best version.
+    Same bar as the longer loops in chunking.py: LOOP_MIN_RUN copies in a row,
+    word for word (case and punctuation aside). Anything less is speech. Three
+    neighbours that only looked alike used to count, which silently cut "to the
+    store and to the bank and to the post office", phone numbers and lists.
+    A garbled loop left in the text can be seen; missing words can't.
     """
-    import re
-    from difflib import SequenceMatcher
+    from wayfinder.core.chunking import LOOP_MIN_RUN, _loop_norm
 
     words = text.split()
-    if len(words) < 6:
-        return text
-
-    # Try window sizes of 2-4 words to detect repeating patterns
-    for window_size in (2, 3, 4):
-        if len(words) < window_size * 2:
-            continue
-
-        # Slide through words looking for consecutive similar groups
+    changed = False
+    for size in (2, 3, 4):
+        norm = [_loop_norm(word) for word in words]
+        kept = []
         i = 0
-        result_words = []
         while i < len(words):
-            # Get current window
-            if i + window_size > len(words):
-                result_words.extend(words[i:])
-                break
-
-            current = " ".join(words[i:i + window_size]).lower()
-
-            # Look ahead for similar windows
-            repeat_end = i + window_size
-            best_version = " ".join(words[i:i + window_size])
-            best_char_count = sum(len(w) for w in words[i:i + window_size])
-
-            while repeat_end + window_size <= len(words):
-                candidate = " ".join(words[repeat_end:repeat_end + window_size]).lower()
-                ratio = SequenceMatcher(None, current, candidate).ratio()
-
-                if ratio >= 0.55:
-                    # This window is a repetition — keep the version with most total chars
-                    # (longer words = more complete transcription)
-                    candidate_chars = sum(len(w) for w in words[repeat_end:repeat_end + window_size])
-                    if candidate_chars > best_char_count:
-                        best_version = " ".join(words[repeat_end:repeat_end + window_size])
-                        best_char_count = candidate_chars
-                    repeat_end += window_size
-                else:
-                    break
-
-            if repeat_end > i + window_size * 2:
-                # Found 3+ occurrences (a real repetition loop) — keep only the best
-                result_words.extend(best_version.split())
-                i = repeat_end
+            end = i + size
+            while norm[end:end + size] == norm[i:i + size]:
+                end += size
+            if end - i >= size * LOOP_MIN_RUN:
+                kept.extend(words[i:i + size])
+                i = end
+                changed = True
             else:
-                result_words.append(words[i])
+                kept.append(words[i])
                 i += 1
-
-        words = result_words
-
-    return " ".join(words)
+        words = kept
+    return " ".join(words) if changed else text
 
 
 def _collapse_repeated_sentences_for_phrase_match(text: str) -> str:
@@ -3519,9 +3501,8 @@ def clean_whisper_artifacts(
     # e.g., ". . ." at the end becomes nothing
     text = re.sub(r'\s+\.\s*$', '.', text)
     
-    # This heuristic can mistake deliberately dictated lists for repetition.
-    # Keep its established default, but let the user opt out without disabling
-    # the other artifact/silence guards in this function.
+    # Someone may really say the same words five times in a row, so let the
+    # user opt out without disabling the other guards in this function.
     if collapse_repetitions:
         text = _collapse_whisper_repetitions(text)
         # _collapse_whisper_repetitions only tries 2-4 word windows, so a stuck
@@ -4182,13 +4163,69 @@ _PRESERVE_CAPS = {
 }
 
 
-def normalize_whisper_caps(text: str) -> str:
+# Also everyday words: only capitals the engine wrote itself mean the acronym.
+_EVERYDAY_WORDS = frozenset({"us", "rest", "led", "ram", "dom"})
+
+
+def _fits_one_window(audio_path: str) -> bool:
+    """Whether the recording fits the 30 s Whisper hears at once.
+
+    Without timestamps, whisper.cpp moves a whole window ahead after each one and
+    skips any speech the model left out (whisper-server v1.9.1, 2026-11-10: 14 of
+    196 words lost at 60 s, 192 of 375 at 121 s; none with timestamps). So only
+    audio that fits in one window goes without them.
+    """
+    try:
+        with contextlib.closing(wave.open(audio_path, "rb")) as recording:
+            return recording.getnframes() <= 30 * (recording.getframerate() or 16000)
+    except Exception:
+        return False
+
+
+# whisper-cli starts each segment on its own line with "[00:00:00.000 --> 00:00:05.000]  ".
+_CLI_TIMESTAMP = re.compile(r"(?:^|\n)\[[\d:.]+ --> [\d:.]+\]  ")
+
+
+def whisper_cpp_language(language: Optional[str], model_path: str) -> str:
+    """The language whisper.cpp listens in: the user's choice ("auto" detects it).
+
+    An English-only model (".en.") hears nothing else, whatever is chosen.
+    """
+    if ".en." in os.path.basename(str(model_path or "")).lower():
+        return "en"
+    return str(language or "en").lower()
+
+
+def dictating_english(config: dict) -> bool:
+    """Whether the words are certainly English, so English-only clean-up is safe."""
+    language = config.get("language", "en")
+    if config.get("transcription_backend", "whisper_cpp") == "whisper_cpp":
+        return whisper_cpp_language(language, config.get("model_path", "")) == "en"
+    return str(language or "en").lower() == "en"
+
+
+# Names with a capital inside: McDonald, O'Brien, MacBook, YouTube, d'Arc, iPhone.
+# Noise has a stray one: "WeLL", "MaiNE'S", "cAn't", "THis".
+_CAPS_NAME = re.compile(
+    r"(?:[A-Z][a-z]+(?:[A-Z][a-z]{2,})+|i(?:Phone|Pad|Cloud|Mac|OS|Tunes)|eBay|macOS)s?")
+_ELIDED_NAME = re.compile(r"\W*(?:O|[dl])['\u2019][A-Z][a-z]{2,}(?:['\u2019]s)?\W*")
+
+
+def _is_caps_name(word: str, letters: str) -> bool:
+    return bool(_CAPS_NAME.fullmatch(letters) or _ELIDED_NAME.fullmatch(word))
+
+
+def normalize_whisper_caps(text: str, english: bool = True) -> str:
     """
     Fix random ALL CAPS and chaotic mixed-case words from Whisper.
 
     Whisper sometimes outputs words in ALL CAPS or with random uppercase
     letters scattered throughout (e.g., "WeLL", "cAn't", "MaiNE'S").
     This normalizes them while preserving intentional caps like acronyms.
+
+    Outside English a lowercase or capitalised match is an ordinary word (French
+    "un", Portuguese "eu", Italian "i"), so only a word already written as the
+    acronym is one.
     """
     if not text:
         return text
@@ -4206,8 +4243,17 @@ def normalize_whisper_caps(text: str) -> str:
             result.append(word)
             continue
 
+        # "the ER": in lowercase it is a filler sound, which cleanup removes.
+        if english and clean == "ER":
+            result.append(word)
+            continue
+
+        if english and clean.lower() in _EVERYDAY_WORDS and (clean.islower() or clean.istitle()):
+            result.append(word)
+            continue
+
         # Enforce known acronyms/words (e.g., lowercase "i" → "I")
-        if clean.upper() in _PRESERVE_CAPS or clean in _PRESERVE_CAPS:
+        if clean in _PRESERVE_CAPS or (english and clean.upper() in _PRESERVE_CAPS):
             canonical = clean.upper() if clean.upper() in _PRESERVE_CAPS else clean
             # Replace the alpha portion with canonical form, keep punctuation
             new_word = ""
@@ -4235,8 +4281,9 @@ def normalize_whisper_caps(text: str) -> str:
             continue
 
         # Catch any remaining chaotic case (e.g., "mE", "WeLL", "cAn't", "MaiNE'S")
-        # Normal patterns: "hello" (lower), "Hello" (title) — anything else is Whisper noise
-        if not clean.islower() and not clean.istitle():
+        # Normal patterns: "hello" (lower), "Hello" (title), "McDonald" (a name) —
+        # anything else is Whisper noise
+        if not clean.islower() and not clean.istitle() and not _is_caps_name(word, clean):
             if is_sentence_start:
                 new_word = word[0].upper() + word[1:].lower()
             else:
@@ -4265,15 +4312,15 @@ def ensure_punctuation_postprocess(text: str) -> str:
     
     text = text.strip()
     
-    # Capitalize first letter
-    if text and text[0].islower():
+    # Capitalize first letter (not in a name written without one: "iPhone")
+    if text and text[0].islower() and not text[1:2].isupper():
         text = text[0].upper() + text[1:]
     
     # Capitalize after sentence-ending punctuation (. ! ?)
     def capitalize_after_punct(match):
         return match.group(1) + match.group(2).upper()
     
-    text = re.sub(r'([.!?]\s+)([a-z])', capitalize_after_punct, text)
+    text = re.sub(r'([.!?]\s+)([a-z])(?![A-Z])', capitalize_after_punct, text)
     
     # Ensure text ends with punctuation
     if text and text[-1] not in '.!?':
@@ -4422,7 +4469,7 @@ def transcribe_with_config(
             text,
             collapse_repetitions=bool(config.get("collapse_whisper_repetitions", True)),
         )
-        text = normalize_whisper_caps(text)
+        text = normalize_whisper_caps(text, english=dictating_english(config))
         # Ultra "heard -> write" corrections and near-miss snapping run LAST,
         # after caps normalisation, so the user's exact spelling (GitHub, iOS,
         # McKenna) is what lands.

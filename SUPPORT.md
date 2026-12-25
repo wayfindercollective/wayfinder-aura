@@ -13,10 +13,10 @@ Please search existing issues first — your question may already be answered.
 
 ## Ultra activation and device slots
 
-One Ultra key supports up to three activated devices. **Remove from this
-device** deletes only that machine's local credential; it does not release a
-server activation slot. If Aura reports `activation_limit` after replacing or
-reinstalling a computer, email **support@wayfindercoaching.net** from the address
+One Ultra key supports up to five activated devices. **Remove from this
+device** removes the license from that computer and asks the license server to
+free its slot; Aura then says whether the slot was freed. If it wasn't, or Aura
+reports `activation_limit` after replacing or reinstalling a computer, email **support@wayfindercoaching.net** from the address
 used for the purchase and include only the last four characters of the key.
 Never post your purchase email or full license key in a public GitHub issue.
 Support verifies ownership before any slot-recovery action.
@@ -107,10 +107,18 @@ Try these before filing an issue — they cover the most common problems.
 ### "No audio detected" after recording
 
 - Your mic is muted, or the wrong input device is selected.
-- Open **Settings → Audio** and pick your microphone, or choose
+- Open **Settings → Microphone** and pick your microphone, or choose
   **Auto-detect**.
 - The app stores your mic **by name**, so it survives PipeWire device
   renumbering. If you recently changed audio hardware, re-select it.
+
+### "This computer's processor can't run Aura's speech engine"
+
+The AppImage and the Flatpak need a processor with AVX2. Intel Core since 2013
+and AMD Ryzen have it; many Celeron and Pentium chips don't. To check yours, run
+`grep -c avx2 /proc/cpuinfo`: `0` means it is missing. In a virtual machine, set
+the processor type to "host" first. Without AVX2, building Aura
+[from source](README.md#from-source) may work.
 
 ### A recording typed nothing
 
@@ -149,7 +157,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 
 ### Hotkey does nothing
 
-- **macOS:** use **Fn+Space**. Enable the Applications copy of Aura under
+- **macOS:** the default is **Right Option**: tap to start/stop, hold to talk.
+  Enable the Applications copy of Aura under
   Privacy & Security → Accessibility and Input Monitoring. Input Monitoring
   may require clicking **+** and selecting
   `/Applications/Wayfinder Aura.app`; quit and reopen Aura afterward.
@@ -181,7 +190,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
   **Esc** cancels a recording there.
 - **"No input devices found" (AppImage and from-source installs):** add
   yourself to the `input` group, then log out and back in. This is for the
-  hotkey listener, not for typing:
+  hotkey listener, not for typing. On Bazzite and Silverblue, use the longer
+  command Aura shows on the Dictate tab instead:
   ```sh
   sudo usermod -aG input $USER
   ```
@@ -229,7 +239,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 
 ### UI is too small (e.g. 4K)
 
-- Press **Ctrl + Plus**, or open **Settings → Advanced → System → UI Scale**.
+- Press **Ctrl + Plus**, or turn on **Show advanced settings** and open
+  **Settings → Hotkey & System → UI scale**.
 
 ### Text typed into the wrong place (or nowhere) on Wayland
 
@@ -242,8 +253,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 - **Approve the portal prompt.** The first time, the desktop asks whether Aura
   may type in every app (the activity log says so, then shows
   “✓ Text injection: desktop portal”). If you declined, Aura says so on the Dictate tab and
-  turns **Settings → Advanced → System → Type into every app** off: turn it back on to be
-  asked again. KDE shows a
+  turns **Settings → Hotkey & System → Type into every app** off (turn on **Show advanced
+  settings** to see it): turn it back on to be asked again. KDE shows a
   “Remote Control” icon in the tray while Aura runs; that is the portal's own
   indicator. Without the approval the Flatpak types with xdotool, which
   reaches X11/XWayland apps and games only.
@@ -261,7 +272,8 @@ ratio (a plain number, not dBFS) — include all of them in a bug report.
 - **Auto press Enter after dictation** is off by default. When enabled, it sends
   Enter after injection and can immediately submit chat messages, terminal
   commands, or AI prompts.
-- Disable it under **Settings → System** anywhere you need to review dictated
+- Disable it under **Settings → Hotkey & System** (turn on **Show advanced
+  settings** to see it) anywhere you need to review dictated
   text before submission.
 
 ### Overlay jumps when I hit record / “Listening…”

@@ -95,10 +95,13 @@ def static_readiness_errors(
     if "wayfinder.dev" in readme_text or "wayfinder.dev" in main_text:
         errors.append("stale wayfinder.dev storefront URL remains in release surfaces")
 
+    # DEFAULT_CONFIG is the only place these are written: a second copy in the
+    # app would have to be changed with it.
     for key, value in defaults.items():
-        fallback = f'self.config.get("{key}", "{value}")'
-        if fallback not in main_text:
-            errors.append(f"wayfinder_main.py fallback for {key} is not synced with DEFAULT_CONFIG")
+        if f'self.config["{key}"]' not in main_text:
+            errors.append(f"wayfinder_main.py does not read {key} from the config")
+        if f'"{value}"' in main_text:
+            errors.append(f"wayfinder_main.py repeats {key} instead of reading it from the config")
 
     return errors
 

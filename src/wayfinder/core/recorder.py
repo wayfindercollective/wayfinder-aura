@@ -1581,6 +1581,8 @@ class AudioRecorder:
         self._active = False
         self._temp_file: tempfile.NamedTemporaryFile | None = None
         self.last_peak: float = 0.0
+        # When the current run of exact zeros began, after real sound; else None.
+        self.zeros_since: float | None = None
 
     @property
     def sample_rate(self) -> int:
@@ -1594,6 +1596,10 @@ class AudioRecorder:
         peak = float(np.max(np.abs(indata)))
         if peak > self.last_peak:
             self.last_peak = peak
+        if peak or not self.last_peak:
+            self.zeros_since = None
+        elif self.zeros_since is None:
+            self.zeros_since = time.monotonic()
         # Make a copy since indata is reused
         self.frames.append(indata.copy())
 
@@ -1625,6 +1631,7 @@ class AudioRecorder:
         """
         self.frames = []
         self.last_peak = 0.0
+        self.zeros_since = None
 
         # Warm path: attach to the shared, already-open stream — capture is instant.
         if self.warm_mic is not None:
@@ -1733,11 +1740,15 @@ class AudioRecorder:
         self._temp_file.close()
 
         # Write WAV file at target sample rate (16kHz for Whisper)
-        with wave.open(temp_path, "wb") as wav_file:
-            wav_file.setnchannels(self.channels)
-            wav_file.setsampwidth(2)  # 16-bit = 2 bytes
-            wav_file.setframerate(self.target_sample_rate)
-            wav_file.writeframes(audio_int16.tobytes())
+        try:
+            with wave.open(temp_path, "wb") as wav_file:
+                wav_file.setnchannels(self.channels)
+                wav_file.setsampwidth(2)  # 16-bit = 2 bytes
+                wav_file.setframerate(self.target_sample_rate)
+                wav_file.writeframes(audio_int16.tobytes())
+        except Exception:
+            self.cleanup()   # a full disk: never leave half a recording behind
+            raise
 
         return temp_path
 
@@ -1879,11 +1890,16 @@ class ChunkedRecorder:
         self._chunk_thread: threading.Thread | None = None
         self._temp_files: list[str] = []
         self.last_peak: float = 0.0
+        # When the current run of exact zeros began, after real sound; else None.
+        self.zeros_since: float | None = None
         # Count of chunks that failed to save (resample/preprocess/WAV-write error).
         # A nonzero count means a section of audio was dropped; the app layer reads
         # this after stop() and surfaces it to the activity log so a mid-dictation
         # hole is traceable instead of silently vanishing.
         self.dropped_chunk_count: int = 0
+        # Whether the latest save failed because the disk is full. A failed chunk
+        # is tried again, so after stop() this means the end was not saved.
+        self.disk_full: bool = False
 
         # Calculate samples (will be updated based on actual recording rate)
         self._chunk_samples = int(chunk_duration * sample_rate)
@@ -1902,6 +1918,10 @@ class ChunkedRecorder:
         peak = float(np.max(np.abs(indata)))
         if peak > self.last_peak:
             self.last_peak = peak
+        if peak or not self.last_peak:
+            self.zeros_since = None
+        elif self.zeros_since is None:
+            self.zeros_since = time.monotonic()
         with self._buffer_lock:
             self._buffer.append(indata.copy())
 
@@ -1997,6 +2017,7 @@ class ChunkedRecorder:
 
     def _save_chunk(self, audio_data: np.ndarray) -> str | None:
         """Save a chunk to a temporary WAV file."""
+        temp_path = None
         try:
             # Flatten if needed (mono)
             if audio_data.ndim > 1:
@@ -2039,8 +2060,17 @@ class ChunkedRecorder:
                 wav_file.setframerate(self.target_sample_rate)
                 wav_file.writeframes(audio_int16.tobytes())
             
+            self.disk_full = False
             return temp_path
         except Exception as e:
+            from wayfinder.core.download_guard import is_disk_full
+
+            self.disk_full = is_disk_full(e)
+            if temp_path in self._temp_files:
+                # Half a chunk. Each retry makes a new file, so left alone these
+                # would fill the last of the disk.
+                self._temp_files.remove(temp_path)
+                Path(temp_path).unlink(missing_ok=True)
             # A dropped chunk is a hole in the transcript. Count it so the app layer
             # can surface the loss to the activity log (the recorder stays UI-agnostic
             # — it does not know about the log file, only that a chunk was lost).
@@ -2055,7 +2085,9 @@ class ChunkedRecorder:
         self._last_chunk_end = 0
         self._temp_files = []
         self.last_peak = 0.0
+        self.zeros_since = None
         self.dropped_chunk_count = 0
+        self.disk_full = False
         self._stop_event.clear()
         
         # Clear queue

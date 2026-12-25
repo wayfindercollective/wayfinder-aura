@@ -311,7 +311,7 @@ def microphone_error_guidance(error: object) -> str:
         )
     if any(token in detail for token in ("permission", "denied", "not permitted")):
         return "Microphone access was denied. Allow it in system privacy settings, then retry."
-    if any(token in detail for token in ("timed out", "timeout", "wedged")):
+    if any(token in detail for token in ("timed out", "timeout", "wedged", "exceeded", "no microphone frames")):
         return "The microphone did not respond. Reconnect it or restart Aura, then retry."
     return (
         "Aura couldn't start the microphone. Check mute and the selected input; "
@@ -493,6 +493,9 @@ class WelcomePane:
         return self._card_size[0] - 2 * SPACING["xl"] - SPACING["2xl"]
 
     def _hotkey_text(self) -> str:
+        if getattr(self.app, "_shortcut_problem", None):
+            # Aura's own key cannot work; the user's desktop shortcut can be any key.
+            return "your desktop shortcut"
         try:
             if hasattr(self.app, "get_hotkey_display"):
                 return self.app.get_hotkey_display()
@@ -977,8 +980,40 @@ class WelcomePane:
         else:
             self._continue_button(body, "test microphone", command=self._start_mic_test)
 
+    def _shortcut_notice(self):
+        """Linux: why the shortcut cannot work yet (a ShortcutNotice), or None."""
+        from wayfinder.hotkeys.readiness import ShortcutNotice
+
+        try:
+            notice = self.app._shortcut_notice()
+        except Exception:
+            return None
+        return notice if isinstance(notice, ShortcutNotice) else None
+
+    def _render_shortcut_notice(self, body, notice) -> None:
+        self._status_label(body, notice.text, COLORS["accent_yellow"], pady=(0, 0))
+        if notice.command:
+            from wayfinder.ui.command_row import build_command_row
+
+            build_command_row(body, notice.command).pack(fill="x", pady=(SPACING["md"], 0))
+        self._body_label(
+            body, "Until then, use the microphone button in this window.",
+            muted=True, pady=(SPACING["md"], 0),
+        )
+
+    def refresh_shortcut_notice(self) -> None:
+        """The app learned that the shortcut can, or cannot, work."""
+        if (not self._destroyed and not self.flow.is_complete
+                and self.flow.current in ("hotkey", "dictate")):
+            self._render_step()
+
     def _render_hotkey(self, body) -> None:
         ctk = self._ctk
+        notice = self._shortcut_notice()
+        if notice is not None:
+            self._render_shortcut_notice(body, notice)
+            self._continue_button(body, "continue")
+            return
         token = ctk.CTkLabel(
             body,
             text=self._hotkey_text(),
@@ -1108,7 +1143,7 @@ class WelcomePane:
             self._wrap_labels.append(heard)
             self._login_item_choice(body)
             self._continue_button(body, "continue")
-        elif self._help_shown:
+        elif self._help_shown or self._shortcut_notice() is not None:
             self._render_dictate_help(body)
         else:
             self._body_label(body, "try it now — dictate a sentence.")
@@ -1139,10 +1174,29 @@ class WelcomePane:
         self._body_label(
             body,
             "Sends chat messages or adds a new line. "
-            "You can change this in Settings → System.",
+            "To change it later, turn on “Show advanced settings”, then "
+            "Settings → Hotkey & System.",
             muted=True, pady=(SPACING["sm"], 0),
         )
+        if self._typing_tool_missing():
+            # Nothing is typed during the tour, so this would first show as a
+            # failed dictation in the user's own app.
+            self._status_label(
+                body,
+                "One thing left: Aura needs the small program xdotool to type into "
+                "your apps. Install xdotool with your software manager.",
+                COLORS["accent_yellow"], pady=(SPACING["md"], 0),
+            )
         self._continue_button(body, "done", gold=True)
+
+    @staticmethod
+    def _typing_tool_missing() -> bool:
+        """An X11 desktop with nothing installed that can type."""
+        if not sys.platform.startswith("linux"):
+            return False
+        from wayfinder.utils.platform import get_text_injector, is_wayland
+
+        return not is_wayland() and get_text_injector() == "none"
 
     def _on_auto_enter_choice(self) -> None:
         enabled = bool(self._auto_enter_choice_var.get())
@@ -1193,6 +1247,14 @@ class WelcomePane:
         without a transcript. Re-shows the hotkey token and offers a clear exit."""
         ctk = self._ctk
         self._body_label(body, "try it now — dictate a sentence.")
+        notice = self._shortcut_notice()
+        if notice is not None:
+            if self._dictation_error:
+                self._body_label(body, self._dictation_error, muted=True, pady=(SPACING["sm"], 0))
+            ctk.CTkFrame(body, height=SPACING["sm"], fg_color="transparent").pack()
+            self._render_shortcut_notice(body, notice)
+            self._continue_button(body, "skip for now", command=self._on_skip)
+            return
         token = ctk.CTkLabel(
             body,
             text=self._hotkey_text(),
@@ -1332,6 +1394,9 @@ class WelcomePane:
     def _finish_model_download(self, path) -> None:
         if self._destroyed or not self.flow.complete_model_download():
             return
+        if self._model_choice == "base" and self.app.config.get("language", "en") == "en":
+            # "Multilingual" means what it means in Settings: hear any language.
+            self.app.config["language"] = "auto"
         try:
             self.app._on_whisper_model_ready(path)
         except Exception as exc:
@@ -1609,6 +1674,11 @@ class WelcomePane:
         except Exception:
             pass
         self._teardown()
+        # Skipped before the speech model was there: leave a way back to it.
+        try:
+            self.app._maybe_show_setup_cue()
+        except Exception:
+            pass
 
     def _teardown(self) -> None:
         self._destroyed = True

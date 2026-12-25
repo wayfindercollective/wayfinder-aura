@@ -199,6 +199,22 @@ class TestConfigLoading:
         # Should have default for missing keys
         assert config["sample_rate"] == DEFAULT_CONFIG["sample_rate"]
 
+    def test_store_facts_come_from_the_app_never_from_the_saved_file(
+        self, temp_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """An installed copy kept showing the price it was first installed with."""
+        import wayfinder.config as cfg
+
+        cfg.save_config({**cfg.DEFAULT_CONFIG, "premium_url": "https://wayfinder.dev/ultra",
+                         "hotkey_key": 88})
+        monkeypatch.setitem(cfg.DEFAULT_CONFIG, "premium_price", "$60")
+
+        config = cfg.load_config()
+
+        assert config["premium_price"] == "$60"
+        assert config["premium_url"] == cfg.DEFAULT_CONFIG["premium_url"]
+        assert config["hotkey_key"] == 88
+
     def test_old_chunk_profile_migrates_to_safer_defaults(self, temp_config_dir: Path):
         from wayfinder.config import CONFIG_FILE, load_config
 

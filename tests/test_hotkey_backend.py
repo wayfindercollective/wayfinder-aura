@@ -169,3 +169,66 @@ def test_kde_taking_over_stops_the_x11_fallback(monkeypatch):
                           _start_pynput_listener=lambda: pytest.fail("restarted"))
     wm.WayfinderApp._start_evdev_listener(app)
     assert stop_this.is_set() and app._hotkey_backend == "evdev"
+
+
+# ── A readable game controller is not a readable keyboard ───────────────────
+
+def _controller_only(monkeypatch, session):
+    """Three unreadable nodes and one controller, which udev opens to the user."""
+    from wayfinder.hotkeys import readiness
+    wm = _x11(monkeypatch, readable=False)
+    monkeypatch.setenv("XDG_SESSION_TYPE", session)
+    monkeypatch.setattr(readiness.glob, "glob",
+                        lambda pattern: [f"/dev/input/event{n}" for n in range(4)])
+    monkeypatch.setattr(readiness.os, "access", lambda path, mode: path.endswith("event3"))
+    return wm
+
+
+def test_a_controller_does_not_turn_the_x11_fallback_off(monkeypatch):
+    wm = _controller_only(monkeypatch, "x11")
+    assert wm.WayfinderApp._x11_without_input_devices() is True
+
+
+@pytest.mark.parametrize("session", ["x11", "wayland"])
+def test_detect_uses_the_windows_own_keys_with_only_a_controller(monkeypatch, session):
+    from types import SimpleNamespace
+    wm = _controller_only(monkeypatch, session)
+    monkeypatch.setattr(wm, "HAS_EVDEV", True)
+    monkeypatch.setattr(wm, "evdev", SimpleNamespace(list_devices=lambda: ["/dev/input/event3"]),
+                        raising=False)
+    monkeypatch.setitem(wm._HOTKEY_CAPTURE, "armed", False)
+    monkeypatch.setitem(wm._HOTKEY_CAPTURE, "suppress_until", 0)
+    bound = []
+    app = SimpleNamespace(
+        log=lambda m: None, config={}, _hotkey_thread=None, _detect_btn_record=None,
+        _cancel_detect_timeout=lambda: None, _stop_capture_listener=lambda: None,
+        _on_tk_detect_key=None, bind=lambda *a, **k: bound.append(a[0]), after=lambda *a: "id")
+    wm.WayfinderApp._start_hotkey_detect(app, "record")
+    assert bound == ["<KeyPress>"] and app._tk_capture_active
+
+
+# ── A source install without evdev ──────────────────────────────────────────
+
+@pytest.mark.parametrize("session, kde, starts", [
+    ("x11", False, 1), ("wayland", False, 0), ("x11", True, 0)])
+def test_a_source_install_without_evdev_uses_the_x11_listener(monkeypatch, session, kde, starts):
+    from types import SimpleNamespace
+    wm = _x11(monkeypatch, readable=True)
+    monkeypatch.setenv("XDG_SESSION_TYPE", session)
+    monkeypatch.setattr(wm, "HAS_EVDEV", False)
+    monkeypatch.setattr(wm, "_IS_LINUX", True)
+    started, logs = [], []
+    app = SimpleNamespace(log=logs.append, _hotkey_backend="evdev", _hotkey_thread=None,
+                          _x11_session=wm.WayfinderApp._x11_session,
+                          _x11_without_input_devices=wm.WayfinderApp._x11_without_input_devices,
+                          _compositor_owns_hotkeys=lambda: kde)
+    app._start_pynput_listener = lambda: started.append(True) or setattr(
+        app, "_pynput_listener_started", True)
+    wm.WayfinderApp._start_evdev_listener(app)
+    wm.WayfinderApp._start_evdev_listener(app)   # a config-change restart
+    assert len(started) == starts
+    if not kde:
+        assert "evdev not installed" in logs[0]
+    # Wayland has no other listener: the notice names the missing piece.
+    problem = wm.WayfinderApp._find_shortcut_problem(app)
+    assert problem == ("evdev-missing" if session == "wayland" else None)

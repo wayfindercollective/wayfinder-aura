@@ -15,6 +15,7 @@ import sys
 import textwrap
 import time
 import uuid
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -1160,16 +1161,102 @@ def test_dictation_is_not_pasted_into_aura_itself(monkeypatch):
 
     clip, sent = [], []
     monkeypatch.setattr(w, "_foreground_is_own_process", lambda: True)
-    monkeypatch.setattr(w, "_clipboard_set_windows", lambda text, transient=False: clip.append(text) or True)
+    monkeypatch.setattr(w, "_clipboard_set_windows",
+                        lambda text, transient=False: clip.append((text, transient)) or True)
     monkeypatch.setattr(w, "_send", lambda inputs: sent.append(inputs))
     monkeypatch.setattr(w._user32, "GetForegroundWindow", lambda: 1)
     with pytest.raises(InjectionError, match="Wayfinder Aura was frontmost"):
         w.inject_text_paste_windows("hello")
     with pytest.raises(InjectionError, match="press Ctrl\+V"):
         w.inject_text_windows("hello")
-    assert clip == ["hello", "hello"] and sent == []   # nothing typed into Aura
+    # Nothing typed into Aura; the text left behind is marked like any paste.
+    assert clip == [("hello", True), ("hello", True)] and sent == []
     monkeypatch.setattr(w, "_foreground_is_own_process", lambda: False)
     assert os.getpid() > 0
+
+
+def test_a_dictation_stopped_from_the_tray_stays_on_the_clipboard(monkeypatch):
+    """The window behind the tray's arrow is still in front then: the paste went
+    into it, the text was lost, and Aura said "Text inserted"."""
+    import ctypes
+
+    import wayfinder_main
+    from wayfinder.core import injector_windows as w
+    from wayfinder.core.injector import InjectionError
+
+    front, writes = ["TopLevelWindowForOverflowXamlIsland"], []
+
+    class User32:
+        def GetForegroundWindow(self):
+            return 1
+
+        def GetClassNameW(self, _hwnd, buf, _n):
+            buf.value = front[0]
+
+    monkeypatch.setattr(w, "_user32", User32())
+    monkeypatch.setattr(w, "ctypes", ctypes, raising=False)
+    monkeypatch.setattr(w, "_foreground_is_own_process", lambda: False)
+    monkeypatch.setattr(w, "_clipboard_set_windows",
+                        lambda text, transient=False: writes.append((text, transient)) or True)
+    with pytest.raises(InjectionError, match="taskbar was frontmost.*press Ctrl\\+V") as err:
+        w._refuse_own_window("from the tray")
+    assert writes == [("from the tray", True)]
+    shown = wayfinder_main.WayfinderApp._error_guidance(SimpleNamespace(config={}), f"Injection: {err.value}")
+    assert shown == str(err.value)
+    front[0] = "Notepad"
+    w._refuse_own_window("into Notepad")
+    assert len(writes) == 1
+
+
+def test_the_menu_of_auras_tray_icon_counts_as_aura(monkeypatch):
+    """The menu belongs to the pill's process: the paste went into it, the text
+    was lost, and Aura said "Text inserted"."""
+    from wayfinder.core import injector_windows as w
+
+    class User32:
+        def GetForegroundWindow(self):
+            return 1
+
+        def GetWindowThreadProcessId(self, _hwnd, _pid):
+            return 1   # another process: pid stays 0
+
+    monkeypatch.setattr(w, "_user32", User32())
+    monkeypatch.setattr(w, "ctypes", SimpleNamespace(byref=lambda value: value), raising=False)
+    monkeypatch.setattr(w, "wintypes", SimpleNamespace(DWORD=lambda: SimpleNamespace(value=0)),
+                        raising=False)
+    for front, aura in (("Wayfinder Aura.exe/#32768", True), ("notepad.exe/Notepad", False),
+                        ("-", False)):
+        monkeypatch.setattr(w, "_window_app", lambda _hwnd: front)
+        assert w._foreground_is_own_process() is aura
+
+
+def test_text_left_on_the_clipboard_is_kept_out_of_history_and_sync(monkeypatch):
+    """Aura in front, or a paste that hung: the dictation stays on the
+    clipboard, marked so Win+V history and other devices skip it."""
+    import wayfinder_main
+    from wayfinder.core import injector_windows as w
+    from wayfinder.core.injector import InjectionError
+
+    writes = []
+    monkeypatch.setattr(w, "_clipboard_set_windows",
+                        lambda text, transient=False: writes.append((text, transient)) or True)
+    monkeypatch.setattr(w, "_foreground_is_own_process", lambda: True)
+    with pytest.raises(InjectionError, match="press Ctrl\\+V"):
+        w._refuse_own_window("own window")
+
+    monkeypatch.setattr(wayfinder_main, "IS_WINDOWS", True)
+    monkeypatch.setattr(wayfinder_main, "IS_MACOS", False)
+    plain, errors = [], []
+    app = SimpleNamespace(
+        app_state=wayfinder_main.AppState.PASTING, session_generation=7,
+        _pasting_text="hung paste", _paste_watchdog_job="job", executor=None,
+        clipboard_clear=plain.clear, clipboard_append=plain.append,
+        on_error=lambda msg, gen: errors.append(msg))
+    wayfinder_main.WayfinderApp._on_paste_timeout(app, 7)
+
+    assert writes == [("own window", True), ("hung paste", True)]
+    assert plain == []   # no second, unmarked copy
+    assert errors == ["The paste didn't finish. Your text is on the clipboard: press Ctrl+V."]
 
 
 def test_reduce_motion_holds_the_idle_hero_only_on_windows(monkeypatch):
@@ -1242,6 +1329,24 @@ def test_lifecycle_window_turns_end_session_into_quit():
         assert seen == ["quit"]
     finally:
         observer.stop()
+
+
+@windows_only
+def test_a_second_lifecycle_window_calls_its_own_callbacks():
+    import ctypes
+
+    from wayfinder.utils.windows_lifecycle import WindowsLifecycleObserver
+
+    seen, observers = [], []   # the first stays referenced, so its callbacks stay callable
+    for name in ("first", "second"):
+        observer = WindowsLifecycleObserver.start(on_end_session=lambda n=name: seen.append(n))
+        observers.append(observer)
+        try:
+            ctypes.windll.user32.SendMessageW(observer._hwnd, 0x0016, 1, 1)
+        finally:
+            observer.stop()
+            observer._thread.join(timeout=5)
+    assert seen == ["first", "second"]
 
 
 def test_installer_ends_a_running_aura_before_replacing_files():
@@ -2142,6 +2247,9 @@ class _FakeWindows:
 
     def GetForegroundWindow(self):
         return self.foreground
+
+    def GetClassNameW(self, _hwnd, buf, _n):
+        buf.value = "Notepad"
 
     def MapVirtualKeyW(self, vk, _map):
         return vk   # a fake scan code: good enough to tell keys apart
@@ -3565,3 +3673,13 @@ def test_new_paste_refuses_an_unknown_snapshot_before_emptying_clipboard(monkeyp
     _schedule_manual_paste(w, "second dictation")
     w._pending_restore.flush()
     assert fake.clipboard == "original clipboard"
+
+
+def test_releasing_alt_does_not_open_the_window_menu_on_windows():
+    """Tk hands the release of Alt to Windows, whose menu then holds the main
+    thread until another key: Right Alt, the shortcut, looked dead."""
+    src = Path(__file__).resolve().parents[1].joinpath("wayfinder_main.py").read_text(encoding="utf-8")
+    block = src.split('self.bind_all("<Control-comma>"', 1)[1].split("if IS_MACOS:", 1)[0]
+    assert "self.bind_all(alt_up, lambda _e: None)" in block
+    for sequence in ("<Alt-KeyRelease>", "<KeyRelease-Alt_L>", "<KeyRelease-Alt_R>"):
+        assert f'"{sequence}"' in block

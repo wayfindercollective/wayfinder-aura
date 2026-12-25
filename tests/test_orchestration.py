@@ -191,6 +191,7 @@ class FakeApp:
     do_inject = WApp.do_inject
     on_injection_done = WApp.on_injection_done
     _finish_injection = WApp._finish_injection
+    _on_processing_timeout = WApp._on_processing_timeout
     _error_guidance = WApp._error_guidance
     on_error = WApp.on_error
     handle_event = WApp.handle_event
@@ -216,6 +217,7 @@ class FakeApp:
         # transition + log capture
         self.states = []           # list[AppState] passed to update_state
         self.logs = []
+        self.banners = []          # texts shown on the Dictate tab's banner
 
         # timers / jobs
         self._finish_injection_job = None
@@ -285,6 +287,9 @@ class FakeApp:
 
     def _add_to_voice_learning(self, text):
         self.voice_learned.append(text)
+
+    def _show_error_banner(self, text):
+        self.banners.append(text)
 
     # --- test helpers ------------------------------------------------------
     def run_after(self):
@@ -617,7 +622,7 @@ class TestStopSimplePath:
         app.stop_recording_and_process()
         assert transcribed["called"] is False
         assert app.recorder.cleaned is True
-        # The silence message names the device / points at Settings → Audio.
+        # The silence message names the device / points at Settings → Microphone.
         assert any("audio" in m.lower() or "mic" in m.lower() for m in app.logs)
 
 
@@ -1268,6 +1273,352 @@ class TestChunkedFinalize:
         assert event_type == wayfinder_main.EventType.CHUNKED_TRANSCRIPTION_DONE
         assert text == "ready now"
         assert sleeps == [0.05]
+
+
+class TestKeepWhatWasHeard:
+    """One stuck piece threw away the whole long dictation, and a failed piece
+    left a silent gap in the typed text."""
+
+    PART_MISSING = "Part of this dictation couldn't be transcribed. Please check the text."
+
+    def _stuck(self, app, store, recorder):
+        app.app_state = AppState.PROCESSING
+        app.session_generation = 4
+        app.chunk_transcriptions = store
+        app.chunked_recorder = recorder
+        app._on_processing_timeout(4, 120.0)
+
+    def test_a_timeout_keeps_the_finished_chunks(self, app, monkeypatch):
+        monkeypatch.setattr(wayfinder_main, "inject_text",
+                            lambda *a, **k: pytest.fail("a timed-out dictation was typed"))
+        store = ["one two three.", "four five six.", "seven eight nine.", ""]
+        self._stuck(app, store, FakeChunkedRecorder())
+        assert app.last_transcription == "one two three. four five six. seven eight nine."
+        assert app.banners == [
+            "This took too long. What Aura heard so far is on the Dictate tab."]
+        assert app.session_generation == 5   # the late chunk is dropped
+
+    def test_a_one_piece_timeout_never_shows_an_older_dictation(self, app):
+        app.last_transcription = "the last text"
+        self._stuck(app, ["an older chunked dictation"], None)
+        assert app.last_transcription == "the last text"
+        assert len(app.banners) == 1 and "Dictate tab" not in app.banners[0]
+
+    @pytest.mark.parametrize("store, banners", [
+        (["hello there.", "[error]", "general store."], [PART_MISSING]),
+        (["hello there.", "[empty]", "general store."], []),
+    ])
+    def test_a_failed_chunk_is_named_after_typing(self, app, monkeypatch, store, banners):
+        typed = []
+
+        def inject(text, **_k):
+            assert app.banners == [], "shown before the text was typed"
+            typed.append(text)
+
+        monkeypatch.setattr(wayfinder_main, "inject_text", inject)
+        app.app_state = AppState.PROCESSING
+        app._finalize_chunked_transcription(3, app.session_generation, store,
+                                            FakeChunkedRecorder())
+        app.pump_events()
+        assert typed == ["hello there. general store."]
+        assert app.banners == banners
+
+    def test_every_chunk_failed_does_not_blame_the_microphone(self, app):
+        app.app_state = AppState.PROCESSING
+        app._finalize_chunked_transcription(1, app.session_generation, ["[error]"],
+                                            FakeChunkedRecorder())
+        app.pump_events()
+        assert app.banners == ["This dictation couldn't be transcribed. Please try again."]
+
+    def test_every_chunk_failed_names_the_reason(self, app, monkeypatch, tmp_path):
+        """The general sentence hid "processor too old" and "engine missing"."""
+        def fail(*_a, **_k):
+            raise RuntimeError("whisper.cpp failed: ")
+
+        monkeypatch.setattr(wayfinder_main, "transcribe_with_config", fail)
+        monkeypatch.setattr(wayfinder_main, "IS_APPIMAGE", True)
+        monkeypatch.setattr(wayfinder_main, "processor_problem", lambda: "This processor is too old.")
+        monkeypatch.setattr(app, "_error_guidance",
+                            lambda m: wayfinder_main.WayfinderApp._error_guidance(app, m),
+                            raising=False)
+        app.app_state = AppState.PROCESSING
+        store = []
+        app._transcribe_chunk(str(tmp_path / "chunk.wav"), 0, app.session_generation, store)
+        app._finalize_chunked_transcription(1, app.session_generation, store,
+                                            FakeChunkedRecorder())
+        app.pump_events()
+        assert app.banners == ["This processor is too old."]
+
+
+class TestLostMicrophone:
+    """The counter ran on the clock, so an unplugged microphone went unnoticed
+    and everything said after it was lost without a word."""
+
+    NOTICE = ("Your microphone stopped sending sound (unplugged or muted). "
+              "Aura typed what it heard until then.")
+
+    def _tick(self, app, times, on_tick=lambda: None):
+        for _ in range(times):
+            on_tick()
+            app.run_after()
+
+    @pytest.mark.parametrize("chunked", [False, True])
+    def test_a_recording_without_new_sound_is_typed_once(self, app, monkeypatch, chunked):
+        typed = []
+        monkeypatch.setattr(wayfinder_main, "inject_text", lambda text, **_k: typed.append(text))
+        monkeypatch.setattr(wayfinder_main, "transcribe_with_config",
+                            lambda *_a, **_k: "what was heard")
+        closed = []   # what was typed when the dead stream was closed
+        app.warm_mic.close = lambda: closed.append(list(typed))
+        rec = FakeRecorder(duration=1.0)
+        app.recorder = rec
+        if chunked:
+            app.config["chunked_mode"] = "on"
+            rec = FakeChunkedRecorder(duration=1.0, chunk_count=0)
+            monkeypatch.setattr(wayfinder_main, "ChunkedRecorder", lambda **_k: rec)
+
+        def grow():
+            rec._duration += 1.0
+
+        app.start_recording()
+        self._tick(app, 5, grow)
+        self._tick(app, 2)
+        assert app.app_state == AppState.RECORDING, "two quiet seconds are not a loss"
+        self._tick(app, 1)
+        assert rec.stopped and AppState.PROCESSING in app.states
+        assert closed == [], "a close that hangs restarts Aura on a Mac"
+        app.pump_events()
+        self._tick(app, 5)
+        assert typed == ["what was heard"]
+        assert app.states.count(AppState.PROCESSING) == 1
+        assert app.banners == [self.NOTICE]
+        assert closed == [["what was heard"]]
+
+    @pytest.mark.parametrize("mac, seconds, lost", [
+        (True, 11, True), (True, 8, False), (False, 11, False)])
+    def test_exact_zeros_after_sound_end_a_recording_on_the_mac(
+            self, app, monkeypatch, mac, seconds, lost):
+        """macOS delivers exact zeros, not nothing, once the microphone is gone."""
+        import numpy as np
+
+        from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder
+
+        monkeypatch.setattr(wayfinder_main, "IS_MACOS", mac)
+        clock = [100.0]
+        monkeypatch.setattr("wayfinder.core.recorder.time",
+                            SimpleNamespace(monotonic=lambda: clock[0]))
+        for rec in (AudioRecorder(), ChunkedRecorder(on_chunk_ready=lambda *_a: None)):
+            zeros, voice = np.zeros(160, np.float32), np.full(160, 0.2, np.float32)
+            rec._audio_callback(zeros, 160, None, None)
+            assert rec.zeros_since is None, "zeros before any sound are a slow start"
+            rec._audio_callback(voice, 160, None, None)
+            rec._audio_callback(zeros, 160, None, None)
+            now = clock[0]
+            clock[0] += seconds
+            rec._audio_callback(zeros, 160, None, None)
+            app.recorder, app.chunked_recorder = rec, None
+            with monkeypatch.context() as m:
+                m.setattr(wayfinder_main.time, "monotonic", lambda: now + seconds)
+                gone = wayfinder_main.WayfinderApp._microphone_went_quiet(app)
+            assert gone is lost
+            rec._audio_callback(voice, 160, None, None)
+            assert rec.zeros_since is None, "unmuted in time: go on"
+
+    @pytest.mark.parametrize("growth", [1.0, 0.0], ids=["silence", "nothing yet"])
+    def test_a_quiet_or_slow_microphone_is_left_alone(self, app, growth):
+        # Silence still arrives as data; a Bluetooth headset may start late.
+        app.recorder = FakeRecorder(duration=0.0, peak=0.0)
+
+        def grow():
+            app.recorder._duration += growth
+
+        app.start_recording()
+        self._tick(app, 10, grow)
+        assert app.app_state == AppState.RECORDING
+        assert app.banners == []
+
+
+class TestResetDuringALongRequest:
+    """The old request kept the only worker, so the next dictation timed out unheard."""
+
+    def test_the_next_dictation_does_not_wait_for_it(self, app, monkeypatch):
+        from concurrent.futures import ThreadPoolExecutor
+
+        old_request, heard = threading.Event(), threading.Event()
+        calls = []
+
+        def transcribe(*_a, **_k):
+            calls.append(True)
+            if len(calls) == 1:
+                old_request.wait(10)
+                return "old words"
+            heard.set()
+            return "new words"
+
+        monkeypatch.setattr(wayfinder_main, "transcribe_with_config", transcribe)
+        app.warm_mic.close = lambda: None
+        app.overlay_controller._stop_audio_polling = lambda: None
+        app.overlay_controller.refresh = lambda: True
+        first_worker = app.executor = ThreadPoolExecutor(max_workers=1)
+        try:
+            app.start_recording()
+            app.stop_recording_and_process()
+            app._do_force_reset()
+            assert app.app_state == AppState.IDLE
+            app.start_recording()
+            app.stop_recording_and_process()
+            assert heard.wait(5), "the new dictation waits behind the abandoned one"
+        finally:
+            old_request.set()
+            first_worker.shutdown()
+            app.executor.shutdown()
+        app.executor = SyncExecutor()   # for the typing
+        app.pump_events()
+        assert app.last_transcription == "new words"
+
+
+class TestFullDisk:
+    """A full disk was reported as "No speech detected"."""
+
+    FULL = ("Your disk is full, so this dictation couldn't be saved. "
+            "Free some space and try again.")
+    END_LOST = ("Your disk is full, so the end of this dictation couldn't be saved. "
+                "Free some space before you dictate again.")
+
+    @pytest.fixture
+    def disk(self, monkeypatch, tmp_path):
+        """A disk with room for ``disk.room`` more WAV files, then half of one."""
+        import errno
+
+        from wayfinder.core import recorder as rec
+
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        real_open = wave.open
+        state = SimpleNamespace(room=0)
+
+        def full_open(path, mode):
+            if state.room > 0:
+                state.room -= 1
+                return real_open(path, mode)
+            with open(path, "wb") as f:
+                f.write(b"half a recording")
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        monkeypatch.setattr(rec, "wave", SimpleNamespace(open=full_open, Error=wave.Error))
+        from wayfinder.utils.fs_security import get_app_temp_dir
+        state.files = lambda: list(get_app_temp_dir().iterdir())
+        return state
+
+    def _recorder(self, app, chunked, seconds):
+        import numpy as np
+
+        from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder
+
+        rate = 16000
+        t = np.arange(int(rate * seconds)) / rate
+        # Loud and quiet stretches, like speech.
+        audio = (np.random.default_rng(1).normal(0, 0.2, t.size)
+                 * (np.sin(2 * np.pi * 1.5 * t) > 0)).astype(np.float32)
+        warm = SimpleNamespace(release=lambda: None)
+        if chunked:
+            app.chunked_recorder = recorder = ChunkedRecorder(warm_mic=warm, chunk_duration=15.0)
+            recorder._buffer = [audio]
+        else:
+            app.recorder = recorder = AudioRecorder(warm_mic=warm)
+            recorder.frames = [audio]
+        recorder._active = True
+        app.app_state = AppState.RECORDING
+        return recorder
+
+    @pytest.mark.parametrize("chunked", [False, True])
+    def test_the_message_names_the_disk_and_nothing_is_left(self, app, disk, chunked):
+        self._recorder(app, chunked, 20)
+        app.stop_recording_and_process()
+        app.pump_events()
+        assert app.banners == [self.FULL]
+        assert disk.files() == []
+
+    def test_a_lost_end_is_named_after_the_beginning_is_typed(self, app, disk, monkeypatch):
+        typed = []
+        monkeypatch.setattr(wayfinder_main, "inject_text", lambda text, **_k: typed.append(text))
+        disk.room = 1
+        recorder = self._recorder(app, True, 25)
+        recorder.on_chunk_ready = lambda path, index: app.chunk_transcriptions.append("the start")
+        app.stop_recording_and_process()
+        app.pump_events()
+        assert typed == ["the start"]
+        assert app.banners == [self.END_LOST]
+        assert disk.files() == []
+
+    def test_a_chunk_saved_on_a_later_try_is_no_loss(self, app, disk):
+        recorder = self._recorder(app, True, 15)
+        recorder._emit_ready_chunks()
+        assert recorder.disk_full and disk.files() == []
+        disk.room = 1
+        recorder._emit_ready_chunks()
+        assert not recorder.disk_full and len(disk.files()) == 1
+
+    @pytest.mark.parametrize("free, banners", [
+        (49_000_000, ["Your disk is almost full. A long dictation may not be saved."]),
+        (51_000_000, []),
+    ])
+    def test_a_nearly_full_disk_is_named_before_recording(self, app, monkeypatch, free, banners):
+        import shutil
+
+        monkeypatch.setattr(shutil, "disk_usage", lambda _path: SimpleNamespace(free=free))
+        app._hide_error_banner = app.banners.clear   # a new dictation clears the old banner
+        app.start_recording()
+        assert app.app_state == AppState.RECORDING
+        assert app.banners == banners
+
+
+class TestWhereTheTextIs:
+    """"Your text is in History" was not true: History is the activity log and
+    holds the first few words. The full text is on the Dictate tab."""
+
+    @pytest.mark.parametrize("front, reset", [("another window", False), ("the game", True)])
+    def test_a_stopped_game_paste_points_to_the_dictate_tab(
+        self, app, monkeypatch, front, reset
+    ):
+        def paste_clipboard(guard):
+            generation = app.session_generation
+            app.session_generation += reset
+            try:
+                guard()
+            finally:
+                app.session_generation = generation
+
+        monkeypatch.setattr(wayfinder_main, "_game_chat_module", lambda: SimpleNamespace(
+            frontmost_app=lambda: (front, "", ""), paste_clipboard=paste_clipboard))
+        app._set_clipboard_from_worker = lambda _text: True
+        app._inject_into_game_chat = lambda text, gen: WApp._linux_paste_into_game(
+            app, text, "the game", gen)
+        for flag, value in (("_IS_LINUX", True), ("IS_MACOS", False), ("IS_WINDOWS", False)):
+            monkeypatch.setattr(wayfinder_main, flag, value)
+        text = "a long message for the raid " * 12
+        app.app_state = AppState.PROCESSING
+        app.on_transcription_done(text, app.session_generation)
+        app.pump_events()
+        assert len(app.banners) == 1
+        assert app.banners[0].startswith("Game paste stopped: ")
+        assert app.banners[0].endswith("Your text is on the Dictate tab (press Copy).")
+        assert app.last_transcription == text.strip()
+
+    def test_no_message_says_the_text_is_in_history(self):
+        import ast
+        from pathlib import Path
+
+        root = Path(wayfinder_main.__file__).resolve().parent
+        found = []
+        for path in [root / "wayfinder_main.py", *(root / "src/wayfinder").rglob("*.py")]:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            docs = {id(node.value) for node in ast.walk(tree)
+                    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)}
+            found += [f"{path.name}:{node.lineno}" for node in ast.walk(tree)
+                      if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                      and id(node) not in docs
+                      and ("in History" in node.value or "in Aura History" in node.value)]
+        assert found == []
 
 
 class TestChunkRetryAfterReset:
@@ -2260,7 +2611,7 @@ class TestSilentMicMessage:
         self._stop(app, recorder, chunked)
 
         expected = ("Your mic “Wireless Stereo Headset” sent no sound at all — "
-                    "it may be muted or switched off (Settings → Audio)")
+                    "it may be muted or switched off (Settings → Microphone)")
         assert self.transcribed == []
         assert f"⚠ {expected}" in app.logs
         assert self.banners == [expected]
@@ -2456,7 +2807,7 @@ class TestSilentMicMessage:
         self._stop(app, self._recorder_from_wav(_all_zero_wav(tmp_path), False), False)
 
         assert self.banners == ["Your mic sent no sound at all — it may be muted or "
-                                "switched off (Settings → Audio)"]
+                                "switched off (Settings → Microphone)"]
 
     def test_blocked_mac_microphone_still_gets_the_permission_message(
         self, app, tmp_path, monkeypatch
@@ -2476,9 +2827,9 @@ class TestSilentMicMessage:
 
     @pytest.mark.parametrize("message", [
         "No speech detected from “USB Type-C Headset” — check the mic's mute/gain, "
-        "reduce steady background noise, or pick another in Settings → Audio",
+        "reduce steady background noise, or pick another in Settings → Microphone",
         "Your mic “USB Type-C Headset” sent no sound at all — it may be muted or "
-        "switched off (Settings → Audio)",
+        "switched off (Settings → Microphone)",
     ])
     def test_device_name_never_reads_as_a_paste_failure(self, message):
         guidance = WApp._error_guidance(None, message)
@@ -3078,3 +3429,24 @@ class TestCleanupAfterAReset:
         else:
             assert len(seen.restarts) == 1 and len(seen.cli) == 1
             assert events == [wayfinder_main.EventType.CHUNKED_TRANSCRIPTION_DONE]
+
+
+def test_clear_in_history_also_empties_the_activity_log_file(tmp_path):
+    path = tmp_path / "activity.log"
+    path.write_text("")
+    path.chmod(0o600)
+    mode = path.stat().st_mode
+    app = SimpleNamespace(
+        _activity_log_path=path, event_queue=queue.Queue(),
+        log_textbox=SimpleNamespace(configure=lambda **_kw: None, delete=lambda *_a: None),
+        _update_log_placeholder=lambda: None)
+    app._append_activity_log = lambda line: WApp._append_activity_log(app, line)
+
+    WApp.log(app, "my private words")
+    assert "my private words" in path.read_text(encoding="utf-8")
+    WApp.clear_log(app)
+    assert path.read_text(encoding="utf-8") == ""
+
+    WApp.log(app, "after clearing")
+    assert path.read_text(encoding="utf-8").splitlines()[0].endswith("] after clearing")
+    assert path.stat().st_mode == mode

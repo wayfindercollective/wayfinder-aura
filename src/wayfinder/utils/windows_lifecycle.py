@@ -157,7 +157,7 @@ class WindowsLifecycleObserver:
             wc.lpfnWndProc = self._proc
             wc.hInstance = hinst
             wc.lpszClassName = self._CLASS_NAME
-            user32.RegisterClassW(ctypes.byref(wc))  # already registered is fine
+            user32.RegisterClassW(ctypes.byref(wc))
             self._hwnd = user32.CreateWindowExW(
                 0, self._CLASS_NAME, "Wayfinder Aura lifecycle", 0,
                 0, 0, 0, 0, None, None, hinst, None)
@@ -180,6 +180,10 @@ class WindowsLifecycleObserver:
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(msg))
             user32.DispatchMessageW(ctypes.byref(msg))
+        # A class keeps the window procedure it was registered with: left behind,
+        # the next observer's window would call this one's callbacks.
+        user32.UnregisterClassW.argtypes = [wintypes.LPCWSTR, wintypes.HINSTANCE]
+        user32.UnregisterClassW(self._CLASS_NAME, hinst)
 
     def stop(self) -> None:
         if self._hwnd:

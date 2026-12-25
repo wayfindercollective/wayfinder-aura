@@ -9,6 +9,121 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Long dictations no longer lose whole passages.** Aura sent the speech engine
+  a short hint with every recording. On recordings longer than 30 seconds that
+  hint now and then made the engine skip half a minute of speech without a word.
+  Aura no longer sends it there.
+- **Linux: Aura now tells you when the shortcut cannot work yet.** On many
+  desktops a new user pressed the shortcut and nothing happened, with no word
+  why. The welcome tour and the Dictate tab now name the reason and the one
+  step that fixes it on your desktop, with the command ready to copy. They
+  also stop showing a key that your desktop never gave to Aura.
+- **Mac and Windows: words are no longer lost while the menu of Aura's icon is
+  open.** The paste went into the menu and Aura said "Text inserted". The text
+  now stays on the clipboard and Aura says so.
+- **Windows: the shortcut works every time while Aura's own window is in
+  front.** Now and then a tap of Right Alt did nothing until another key was
+  pressed, often in the welcome tour.
+- **The first words after opening Aura are no longer cut off.** With "Show
+  advanced settings" on, Aura could be busy for about 4 seconds right after
+  opening, and a key press waited that long.
+- **"Tell us the rest" stays "Tell us the rest".** Everyday words such as us,
+  rest and led were typed in capitals, as if they were short forms.
+- **Linux: the screen no longer locks in the middle of a long dictation.** Nobody
+  touches the keyboard while speaking, so the desktop locked after five minutes.
+  The text was then typed into the password field of the lock screen (KDE), or
+  not at all (GNOME). The screen now stays unlocked until the text has arrived.
+- **GNOME on Wayland: Aura still types after the screen was locked.** GNOME ends
+  Aura's permission to type at every lock, and until a restart no dictation was
+  typed: Ubuntu 24.04 showed "Couldn't type the text", 22.04 said nothing. Aura
+  now takes it up again when you unlock (22.04 asks you once more). If you stop
+  it yourself in the top bar, it stays stopped.
+- **Linux on KDE: Insert, Delete, Home, End, Page Up and Page Down are shown as
+  your shortcut.** If you chose one of them in KDE's settings, Aura went on
+  showing its own default, which did nothing.
+- **AppImage on Ubuntu 24.04: the microphone works.** Aura asked the system's
+  recorder for an option that this older version doesn't have, so on a normal
+  Ubuntu 24.04 it could not record at all.
+- **AppImage on X11: the shortcut works.** A part of the package was missing, so
+  on X11 the AppImage only had a shortcut for accounts in the `input` group.
+- **AppImage on X11: the recording indicator shows up.** A library was missing
+  from the package, so on Ubuntu the indicator never appeared, and Aura was so
+  busy restarting it that the first words of a dictation could be lost.
+- **Linux on X11: the shortcut works in two more cases.** A plugged-in game
+  controller no longer makes Aura listen in the wrong place, and running Aura
+  from source without the evdev package no longer leaves you without a
+  shortcut.
+- **Flatpak: Settings no longer offers shortcut changes that do nothing.** Your
+  desktop owns the shortcut there, so Settings says where to change it.
+- **Steam Deck: the back-button help is back.** The card is in Settings again,
+  its text is no longer cut off, and the installer names the Game Mode switch
+  that lasts.
+- **Error messages name the real problem.** A microphone or speech engine
+  failure on your computer was sometimes reported as no internet, a busy cloud
+  service or a missing model.
+- **Linux: the welcome tour ends honestly.** If you close it before the speech
+  model is downloaded, the Dictate tab shows a Finish Setup button that takes
+  you back to the download. On X11 without xdotool, the last step tells you to
+  install it.
+- **Directions to a setting lead somewhere.** Messages used the names of an
+  older Settings page. They now match the page you see.
+- **Long dictations get the time they need.** On a slower computer, a dictation
+  of several minutes could run into a fixed time limit and be lost. The limit
+  now grows with the length of the recording.
+- **What Aura already heard is kept.** If one part of a long dictation gets
+  stuck, the parts that were done are now on the Dictate tab. If a part
+  couldn't be transcribed, Aura says so instead of leaving a silent gap.
+- **Aura notices when your only microphone goes away.** If it dies while you
+  dictate, Aura stops after a few seconds, types what it heard and tells you.
+  Before, a Linux PC went on with the sound of its own speakers. If there is a
+  second microphone, Linux switches to it and Aura records on. A Mac takes
+  about 10 seconds to tell, and there a microphone muted by its own button for
+  that long ends the dictation too.
+- **A full disk is named.** Aura used to say "No speech detected". Now it says
+  the disk is full, and it warns you before a dictation when space is low.
+- **Linux: typing stops when you switch windows.** The rest of a long dictation
+  no longer lands in another chat or terminal. The full text is on the Dictate
+  tab. This does not work yet with "Type into every app" on Wayland, or with
+  Wayland apps where Aura can't see which window is in front. There it types
+  on as before.
+- **Messages point to the right place for your text.** They said "History",
+  which holds only the first few words. The full text is on the Dictate tab.
+- **Cleanup no longer deletes real words.** "I went to the ER." was typed as
+  "I went to the.", and with an Ultra style "Turn right." became "Turn ." Aura now
+  removes a sound like "um" or "er" only where it is a filler, and leaves words
+  such as "the ER" and "6 mm" alone.
+- **Sentences that repeat a pattern are typed whole.** "We need to go to the
+  store and to the bank and to the post office" came out as "We need store and
+  to the post office", and lists and phone numbers could lose words the same
+  way. Aura took them for a stuck speech engine. Now only the same words five
+  times in a row count as stuck. To keep even those, switch off "Remove
+  repetition loops" in Settings.
+- **Aura listens in the language you chose.** With a multilingual speech model,
+  Aura still listened in English, so German came out as English. Now it uses
+  your language, or detects it if you chose that. "Multilingual" in the welcome
+  tour now does the same.
+- **Names keep their capitals.** "iPhone", "McDonald" and "O'Brien" are typed the
+  way they are written, also at the start of a sentence.
+- **Your Ultra settings survive a license check without an answer.** When Aura
+  couldn't reach the license server, it could put your settings back to Free. Now
+  they stay as you left them, and Aura dictates with the Base model until it can
+  check again.
+- **Aura says when a processor is too old.** The AppImage and the Flatpak need
+  AVX2. Without it, dictation failed with an empty message.
+- **The price and store links are always current.** An updated Aura could go on
+  showing an old saved price.
+- **Mac and Windows: text Aura leaves on the clipboard stays private.** When a
+  paste can't finish, or on Windows when Aura itself is in front, your text no
+  longer shows up in clipboard history or on your other devices.
+- **Windows: a dictation stopped from the tray is no longer lost.** With Aura's
+  icon behind the taskbar's arrow, the text went into that little window while
+  Aura said it was inserted. Now it stays on the clipboard, and Aura says so.
+- **Linux on KDE: a dictation no longer runs as keyboard shortcuts.** On a busy
+  computer KDE could go on counting Alt or Ctrl as held after you pressed
+  Aura's shortcut. The words then opened KDE's search and other windows instead
+  of being typed. Aura now takes those keys off before it types.
+- **Clear in History also empties the log file.** It used to clear only the
+  screen.
 - **Mac and Windows: dictations longer than 30 seconds no longer lose
   words.** With Chunk Processing off (always the case on the free tier), a
   long dictation goes to Whisper in one piece. Whisper hears it 30 seconds
@@ -61,6 +176,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **One less connection.** Aura no longer contacts Hugging Face every week to
+  look for model updates.
+- **Plainer words about what leaves your computer.** The Beta choice says it
+  sends crash reports, and the Groq panel says your recordings go to Groq. The
+  privacy page, support page and README now match what the app does, and the
+  Ubuntu guide is shorter.
 - **Gemma 3 1B cleans up faster and more often.** Aura now talks to Gemma in
   the chat format it was trained on. In testing, typical cleanup time fell
   from 1.8 s to 1.2 s, and it fixed more dictations instead of handing them

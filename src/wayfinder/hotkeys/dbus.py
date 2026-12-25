@@ -126,6 +126,7 @@ _KEYSYM_BY_CODE = {
     65: "F7", 66: "F8", 67: "F9", 68: "F10", 87: "F11", 88: "F12",
     57: "space", 28: "Return", 15: "Tab", 14: "BackSpace", 1: "Escape",
     70: "Scroll_Lock", 119: "Pause",
+    110: "Insert", 111: "Delete", 102: "Home", 107: "End", 104: "Prior", 109: "Next",
 }
 
 # Config modifier names → shortcuts-spec modifier tokens.
@@ -164,6 +165,9 @@ def encode_trigger(key_code: object, modifiers: object) -> str:
 
 # Inverse lookup for parse_trigger_description: lowercase keysym -> keycode.
 _CODE_BY_KEYSYM_LOWER = {v.lower(): k for k, v in _KEYSYM_BY_CODE.items()}
+# KDE describes these keys with Qt's names instead.
+_CODE_BY_KEYSYM_LOWER.update({"ins": 110, "del": 111, "pgup": 104, "pgdown": 109,
+                              "esc": 1, "scrolllock": 70})
 
 # Compositor trigger-description modifier words -> config modifier names.
 # KDE writes "Meta"; the spec's LOGO and plain "Super" mean the same key.
@@ -376,7 +380,8 @@ def wayland_hotkey_listener(
         closed_paths: set = set()
         # Mutable cells shared with handlers across the setup and listen phases.
         target = {"path": create_path}
-        state = {"session_handle": "", "loop": None, "waiting_path": "", "closed": ""}
+        state = {"session_handle": "", "loop": None, "waiting_path": "", "closed": "",
+                 "triggers": {}}
 
         def _quit_loop() -> None:
             loop = state["loop"]
@@ -447,9 +452,13 @@ def wayland_hotkey_listener(
                 return
             if session_handle != state["session_handle"]:
                 return
-            live = triggers_from_bound_shortcuts(changed)
-            if live:
-                event_queue.put((EventType.PORTAL_TRIGGERS, live))
+            # The signal may name only the shortcuts that changed, and one whose
+            # key was removed has no description: keep the rest, drop that one.
+            named = {str(item[0]) for item in changed if item}
+            live = {k: v for k, v in state["triggers"].items() if k not in named}
+            live.update(triggers_from_bound_shortcuts(changed))
+            state["triggers"] = live
+            event_queue.put((EventType.PORTAL_TRIGGERS, dict(live)))
 
         shortcuts_changed_sub = bus.signal_subscribe(
             _PORTAL_DEST,
@@ -540,6 +549,7 @@ def wayland_hotkey_listener(
                 _call_configure_shortcuts(bus, session_handle, Gio, GLib)
                 log("🖥 Opened your desktop's shortcut settings")
             except Exception as exc:
+                event_queue.put((EventType.PORTAL_NOTICE, "no-editor"))
                 log(
                     "⚠️ Your desktop could not open shortcut settings "
                     f"({type(exc).__name__}) — open your desktop's keyboard shortcut settings"
@@ -696,20 +706,22 @@ def wayland_hotkey_listener(
                 # wished for; discarding it here was how the app ended up
                 # displaying "Space" while F3 did the work.
                 live = triggers_from_bound_shortcuts(bresults.get("shortcuts"))
-                if live:
-                    event_queue.put((EventType.PORTAL_TRIGGERS, live))
+                state["triggers"] = live
+                event_queue.put((EventType.PORTAL_TRIGGERS, dict(live)))
                 missing = [s.shortcut_id for s in shortcuts if s.shortcut_id not in returned]
                 for spec in shortcuts:
                     if spec.shortcut_id in returned:
                         actual = live.get(spec.shortcut_id)
                         log(f"✓ Shortcut registered: {spec.shortcut_id}"
-                            f" (trigger: {actual or spec.trigger or 'choose in System Settings'})")
+                            f" (trigger: {actual or 'none, choose one in your desktop settings'})")
                 if missing:
                     log(f"⚠️ Portal did not bind: {', '.join(missing)}"
                         " — set them in your desktop's keyboard shortcut settings")
             elif bcode == _RESPONSE_CANCELLED:
+                event_queue.put((EventType.PORTAL_NOTICE, "refused"))
                 log("⚠️ Shortcut bind cancelled — set them in your desktop's keyboard shortcut settings")
             else:
+                event_queue.put((EventType.PORTAL_NOTICE, "refused"))
                 log(f"⚠️ Shortcut bind failed (code {bcode})"
                     " — set them in your desktop's keyboard shortcut settings")
 

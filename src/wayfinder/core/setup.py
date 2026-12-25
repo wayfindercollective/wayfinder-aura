@@ -644,6 +644,15 @@ def check_whisper_model(config: dict) -> DependencyStatus:
             return DependencyStatus(True, detail=f"{best.name} ({size_mb:.0f} MB)",
                                     warning="Configured model not found, but others available")
 
+    # A saved model the license does not allow right now: the engine dictates with
+    # the Base model this lookup finds (bundled, or beside the saved model).
+    if not _usable(model_path):
+        from wayfinder.config import free_whisper_model_fallback
+
+        base = Path(os.path.expanduser(free_whisper_model_fallback(model_path)))
+        if base.exists():
+            return DependencyStatus(True, detail=base.name)
+
     return DependencyStatus(False, error="No usable Whisper model — download the Free Base model")
 
 

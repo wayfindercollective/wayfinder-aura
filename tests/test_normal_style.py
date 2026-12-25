@@ -77,6 +77,70 @@ def test_fillers_after_quotes_and_brackets(text, expected):
     assert P.normal_filler_removal(text) == expected
 
 
+def _dictate(monkeypatch, heard, **settings):
+    """What Aura types for *heard*, through the whole Free text path."""
+    from types import SimpleNamespace
+
+    import wayfinder.license as lic
+    from wayfinder.core import transcriber as T
+
+    monkeypatch.setattr(lic, "get_feature_gate",
+                        lambda *a, **k: SimpleNamespace(is_premium=False, has_feature=lambda f: False))
+    monkeypatch.setattr(T, "get_backend",
+                        lambda cfg: SimpleNamespace(transcribe=lambda path, context="": heard))
+    return T.transcribe_with_config("unused.wav", {
+        "post_processing_enabled": True, "output_tone": "minimal",
+        "model_path": "ggml-base.bin", **settings})
+
+
+@pytest.mark.parametrize("language,heard,typed", [
+    ("auto", "Er kommt um acht Uhr, um mit uns zu essen.", None),
+    ("de", "Ich glaube, er kommt um zehn Uhr.", None),
+    ("de", "Ich, uhm, komme um acht.", "Ich komme um acht."),
+    ("de", "Hmm. Ich weiß, dass das das Problem ist.", "Ich weiß, dass das das Problem ist."),
+    ("pt", "Eu tenho um carro e um filho.", None),
+    ("nl", "Er is niemand thuis en er staat een auto.", None),
+    ("fr", "C'est un homme avec un chien.", None),
+    ("it", "Ho visto i bambini.", None),
+    ("auto", "Um, so we should ship it.", None),   # keeping a sound beats losing a word
+    ("en", "I was taken to the ER last night.", None),
+    ("en", "We need a 6 mm bolt.", None),
+    ("en", "Er, I think, um, the the plan works.", "I think the plan works."),
+])
+def test_cleanup_never_deletes_a_real_word(monkeypatch, language, heard, typed):
+    assert _dictate(monkeypatch, heard, language=language) == (typed or heard)
+
+
+def test_an_english_only_model_is_cleaned_as_english(monkeypatch):
+    """It hears English whatever the language setting says; the cloud does not use it."""
+    model = {"language": "auto", "model_path": "~/models/ggml-base.en.bin"}
+    assert _dictate(monkeypatch, "Um, we ship it.", **model) == "We ship it."
+    assert _dictate(monkeypatch, "Er kommt um acht.", **model,
+                    transcription_backend="groq_whisper") == "Er kommt um acht."
+
+
+@pytest.mark.parametrize("language,said,typed", [
+    ("en", "Turn right.", "Turn right."),
+    ("en", "Um, turn right.", "Turn right."),
+    ("de", "Er kommt um", "Er kommt um"),
+    ("de", "Er kommt um acht Uhr, uhm, nach Hause.", "Er kommt um acht Uhr nach Hause."),
+])
+def test_styles_never_delete_a_real_word(monkeypatch, language, said, typed):
+    """Up to three words skip the cleanup model; longer text is repaired after it."""
+    from types import SimpleNamespace
+
+    import wayfinder.license as lic
+
+    monkeypatch.setattr(lic, "get_feature_gate",
+                        lambda *a, **k: SimpleNamespace(is_premium=True, has_feature=lambda f: True))
+    monkeypatch.setattr(P, "effective_style", lambda cfg: ("professional", "standard", ""))
+    monkeypatch.setattr(P, "get_backend", lambda cfg: SimpleNamespace(
+        is_available=lambda: True, process=lambda text, prompt: text))
+    assert P.process_with_config(said, {
+        "post_processing_enabled": True, "output_tone": "professional", "language": language,
+        "model_path": "ggml-base.bin"}) == typed
+
+
 class TestCleanupResidency:
     """The cleanup model is only kept loaded when the chosen style uses it."""
 

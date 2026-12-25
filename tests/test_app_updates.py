@@ -730,6 +730,35 @@ class TestUpdateChannelSetting:
         assert saved and saved[-1]["update_channel"] == "beta"
         assert ("hide",) in calls and ("check", True) in calls
 
+    def test_the_beta_choice_says_it_sends_crash_reports(self, monkeypatch):
+        """Beta turns crash reports on: said beside the choice, in its hint and
+        in the log line, and no app text calls a report with a fixed ID anonymous."""
+        import wayfinder_main as wm
+        from wayfinder.core import crash_reports
+        from wayfinder.ui.components import SETTING_TOOLTIPS
+
+        settings = (REPO / "src/wayfinder/ui/basic_settings.py").read_text(encoding="utf-8")
+        beta_row = settings.split('"Update channel"')[1].split("advanced=True")[0]
+        assert "Beta also sends crash reports" in beta_row
+        assert "Beta also sends crash reports" in SETTING_TOOLTIPS["update_channel"]
+        assert "anonymous crash reports" not in settings
+
+        logged = []
+        monkeypatch.setattr(wm, "save_config", lambda cfg: None)
+        monkeypatch.setattr(crash_reports, "_is_packaged", lambda: True)
+        for choice, config in (("Beta", {}), ("Stable", {"update_channel": "beta"}),
+                               ("Beta", {"crash_reports": "off"})):
+            app, _calls = self._app(wm, config)
+            app.log = logged.append
+            wm.WayfinderApp._on_update_channel_changed(app, choice)
+        assert logged == ["⟳ Updates: Beta, crash reports on", "⟳ Updates: Stable",
+                          "⟳ Updates: Beta"]
+
+    def test_groq_panel_makes_no_unmeasured_claims(self):
+        main = (REPO / "wayfinder_main.py").read_text(encoding="utf-8")
+        assert "10x faster" not in main and "14,400" not in main
+        assert "Your recordings are sent to Groq, using your own key." in main
+
     def test_an_answer_for_an_old_channel_never_reaches_the_banner(self):
         import wayfinder_main as wm
         shown = []
@@ -844,3 +873,34 @@ class TestMacUpdateActions:
         info = {"update_available": True, "latest_version": "v9.9.9"}
         wm.WayfinderApp._report_app_update_check(app, info)
         assert shown == [("tab", "dictate"), ("banner", info)]
+
+
+def test_the_startup_model_hint_needs_no_network(monkeypatch):
+    """The Qwen 2.5 hint comes from the file name. The weekly Hugging Face call
+    that ran beside it had no reader, and no customer text mentions it now."""
+    import queue
+    import threading
+    from types import SimpleNamespace
+
+    import requests
+
+    import wayfinder_main
+    from wayfinder.core import model_updates
+
+    calls = []
+    monkeypatch.setattr(requests, "get", lambda url, **_kw: calls.append(url))
+    monkeypatch.setattr(model_updates, "_load_cache", lambda: None)
+    monkeypatch.setattr(model_updates, "_save_cache", lambda _data: None)
+    # Run the check in line instead of on its thread.
+    monkeypatch.setattr(threading, "Thread", lambda target, daemon: SimpleNamespace(start=target))
+    app = SimpleNamespace(
+        config={"llama_cpp_model_path": "/models/qwen2.5-1.5b-instruct-q4_k_m.gguf"},
+        event_queue=queue.Queue())
+    wayfinder_main.WayfinderApp._check_model_updates_background(app)
+
+    assert "Qwen 3.5 2B is available" in app.event_queue.get_nowait()[1]
+    assert calls == []
+    for name in ("PRIVACY.md", "README.md", "WEBSITE_COPY_BRIEF.md",
+                 "flatpak/io.wayfindercollective.WayfinderAura.metainfo.xml"):
+        text = " ".join((Path(__file__).parents[1] / name).read_text(encoding="utf-8").lower().split())
+        assert "model-update" not in text and "model updates" not in text, name

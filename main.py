@@ -429,9 +429,10 @@ if "--app-import-self-test" in sys.argv:
         sys.exit(1)
 
 
-# Linux typing and Gamer mode import PyGObject (Gio) and python-xlib behind
-# try/except: a package missing either silently types with xdotool only or never
-# sees a game. Release artifacts must prove both import.
+# Linux typing, Gamer mode and the X11 shortcut import PyGObject (Gio),
+# python-xlib and pynput behind try/except: a package missing one silently types
+# with xdotool only, never sees a game or has no shortcut. Release artifacts must
+# prove all three import.
 if "--linux-input-self-test" in sys.argv:
     try:
         import Xlib.display  # noqa: F401
@@ -441,6 +442,9 @@ if "--linux-input-self-test" in sys.argv:
             raise RuntimeError("PyGObject Gio/GLib did not load (portal typing)")
         if not linux_game_chat.game_list():
             raise RuntimeError("the Games list is empty")
+        if getattr(sys, "frozen", False):
+            # The AppImage's shortcut on X11. Needs a display (CI: xvfb-run).
+            from pynput.keyboard._xorg import Listener  # noqa: F401
         print("LINUX_INPUT_SELF_TEST_OK", flush=True)
         sys.exit(0)
     except Exception as _linux_input_error:

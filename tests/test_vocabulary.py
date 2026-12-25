@@ -308,11 +308,35 @@ def test_sound_alike_names_in_one_list_never_replace_each_other():
 
 
 def test_lowercased_terms_get_their_spelling_back():
-    """normalize_whisper_caps lowercases inner capitals ("PyTorch" -> "pytorch")."""
+    """normalize_whisper_caps lowercases a run of capitals ("ChatGPT" -> "chatgpt")."""
     text = T.normalize_whisper_caps("Check PyTorch and ChatGPT and OpenAI with GitHub.")
     assert T.snap_near_vocabulary(text, [], T.DEV_VOCABULARY) == (
         "Check PyTorch and ChatGPT and OpenAI with GitHub.")
     assert T.snap_near_vocabulary("ask arawn", TERMS) == "ask Arawn"
+
+
+@pytest.mark.parametrize("name", [
+    "McDonald", "O'Brien", "iPhone", "iPhones", "MacBook", "YouTube", "d'Arc", "LeBron",
+    "PyTorch", "McDonald's,", "O'Brien's",
+])
+def test_names_keep_their_inner_capital(name):
+    assert T.normalize_whisper_caps(f"we met {name} there") == f"we met {name} there"
+    assert T.ensure_punctuation_postprocess(f"iPhone and {name}. iPhone too") == (
+        f"iPhone and {name}. iPhone too.")
+
+
+@pytest.mark.parametrize("noise", ["WeLL", "cAn't", "MaiNE'S", "OkaY", "CaN", "mE", "dICTATION", "lAst",
+                                   "THis", "WHat", "HEllo"])
+def test_stray_capitals_are_still_repaired(noise):
+    assert T.normalize_whisper_caps(f"we met {noise} there") == f"we met {noise.lower()} there"
+
+
+def test_everyday_words_are_not_acronyms():
+    said = "They gave us the rest of the food, and she led the team. Rest now."
+    assert T.normalize_whisper_caps(said) == said
+    written = "The US army, an LED lamp, a REST API and more RAM."
+    assert T.normalize_whisper_caps(written) == written
+    assert T.normalize_whisper_caps("the api and the gpu") == "the API and the GPU"
 
 
 def test_common_word_terms_keep_the_texts_casing():

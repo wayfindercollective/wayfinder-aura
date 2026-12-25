@@ -273,3 +273,37 @@ def test_log_lines_buffer_until_history_tab_exists():
     WayfinderApp._do_log(app, "first\n")
     WayfinderApp._do_log(app, "second\n")
     assert app._pending_ui_logs == ["first\n", "second\n"]
+
+
+def test_a_menu_nobody_sees_yet_does_not_lay_out_the_window(monkeypatch):
+    """Settings built in the background held the first key press for 4 s on a
+    Steam Deck: every hidden drop-down flushed the layout of the whole window."""
+    import wayfinder_main
+
+    flushed, drawn = [], []
+
+    class Canvas:
+        def update_idletasks(self):
+            flushed.append(True)
+
+    def draw(self, no_color_updates=False):
+        drawn.append(no_color_updates)
+        self._canvas.update_idletasks()
+
+    menu_class = wayfinder_main.InlineOptionMenu
+    monkeypatch.setattr(menu_class.__mro__[1], "_draw", draw)
+    menu = menu_class.__new__(menu_class)
+    menu.__dict__["_canvas"] = Canvas()
+    window_open = []
+    monkeypatch.setattr(menu_class, "winfo_toplevel", lambda self: SimpleNamespace(
+        winfo_viewable=lambda: bool(window_open)), raising=False)
+    # Before the window itself is open every flush must happen: without them a
+    # new user's Settings rows resized each other for ever and no window came.
+    for opened, viewable, flushes in ((0, 0, 1), (1, 0, 1), (1, 1, 2)):
+        window_open[:] = [1] * opened
+        monkeypatch.setattr(menu_class, "winfo_viewable", lambda self, v=viewable: v, raising=False)
+        menu_class._draw(menu, True)
+        assert len(flushed) == flushes
+    assert drawn == [True] * 3
+    menu.__dict__["_canvas"].update_idletasks()   # back to normal afterwards
+    assert len(flushed) == 3

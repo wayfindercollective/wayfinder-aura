@@ -51,6 +51,47 @@ def test_command_capture_stream_delivers_float_frames_and_closes():
     assert not stream.active
 
 
+@pytest.mark.linux_only
+@pytest.mark.parametrize(
+    ("recorder", "asked", "microphone", "speaker"),
+    [
+        ("pw-record", "wpctl", '* media.class = "Audio/Source"', '* media.class = "Audio/Sink"'),
+        ("parec", "pactl", "alsa_input.usb-headset", "alsa_output.hdmi.monitor"),
+    ],
+)
+def test_capture_ends_when_the_desktop_swaps_a_lost_microphone_for_the_speakers(
+    tmp_path, recorder, asked, microphone, speaker
+):
+    from wayfinder.utils.audio_input import CommandCaptureStream
+
+    source = tmp_path / "source"
+    for name, script in (
+        (recorder, "while head -c 4096 /dev/zero; do sleep 0.05; done"),
+        (asked, f"cat '{source}'"),
+    ):
+        (tmp_path / name).write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}")
+
+    def stream_with(first_source):
+        source.write_text(first_source, encoding="utf-8")
+        stream = CommandCaptureStream(
+            "test capture", [str(tmp_path / recorder)], env, MagicMock(), channels=1)
+        stream.start()
+        time.sleep(1.5)
+        source.write_text(speaker, encoding="utf-8")
+        return stream
+
+    lost, on_purpose = stream_with(microphone), stream_with(speaker)
+    try:
+        time.sleep(2.0)
+        assert not lost.active
+        assert on_purpose.active
+    finally:
+        lost.close()
+        on_purpose.close()
+
+
 def test_command_capture_stream_stall_is_killable():
     from wayfinder.utils.audio_input import CommandCaptureStream, PackagedCaptureStalled
 
@@ -159,3 +200,30 @@ def test_device_refresh_preserves_desktop_source_or_auto_mode(saved_name):
     assert app._resolved_audio_device == 7
     warm_mic.set_device.assert_called_once_with(7, preferred_name=saved_name)
     assert app.recorder is recorder
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="host pw-record is Linux only")
+@pytest.mark.parametrize("usage, raw", [
+    ("pw-record [options] [<file>|-]\\n  -a, --raw   RAW mode", ["--raw"]),   # newer
+    ("pw-record [options] [<file>|-]", []),                                 # Ubuntu 24.04
+    ("pw-record [options] <file>", None),                                   # Ubuntu 22.04
+])
+def test_pw_record_is_asked_only_for_what_it_knows(tmp_path, monkeypatch, usage, raw):
+    """Ubuntu 24.04's pw-record exits on --raw, and that system has no parec and
+    no PortAudio: the AppImage could not record there at all."""
+    from wayfinder.utils import audio_input, hostexec
+    from wayfinder.utils import platform as wayfinder_platform
+
+    tool = tmp_path / "pw-record"
+    tool.write_text(f"#!/bin/sh\nprintf '{usage}\\n'\n")
+    tool.chmod(0o755)
+    monkeypatch.setattr(hostexec, "host_env", lambda: {"PATH": f"{tmp_path}:/nowhere"})
+    monkeypatch.setattr(wayfinder_platform, "get_wayfinder_appimage_dir", lambda: tmp_path)
+
+    candidates = audio_input._capture_candidates(16000, 1, None)
+
+    if raw is None:
+        assert candidates == []
+    else:
+        [(_backend, command, _env)] = candidates
+        assert command[1:-1] == [*raw, "--rate", "16000", "--channels", "1", "--format", "f32"]

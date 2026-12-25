@@ -34,15 +34,16 @@ does not regress the Linux app.
 
 - **Local by default.** Out of the box, speech-to-text runs locally — no audio
   uploads. Optional cleanup also runs locally when enabled. Cloud backends
-  (OpenAI/Groq/Anthropic) are opt-in and off by default. The app checks online
-  for model updates weekly (off via `check_for_model_updates` in `config.json`)
-  and fetches the model catalog at launch, and activating a license contacts the
-  activation server.
+  (OpenAI/Groq/Anthropic) are opt-in and off by default. The app
+  fetches the model catalog at launch, checks GitHub for a new version once a
+  day, and contacts the activation server for a license. Beta builds send crash
+  reports unless you turn them off. [PRIVACY.md](PRIVACY.md) lists every
+  connection.
 - **Reliable where it counts.** Free runs the broadly compatible Base model on
   CPU. Ultra unlocks Vulkan acceleration on supported AMD, Intel, and NVIDIA
   systems plus additional, more accurate speech models.
-- **Writes like you, only cleaner.** Local cleanup strips the "um"s and fixes
-  punctuation. Ultra adds larger cleanup models and selectable tones, from
+- **Writes like you, only cleaner.** Free removes the "um"s and doubled small
+  words. Ultra adds cleanup models that tidy punctuation and match a tone, from
   boardroom-professional to commit-message-dev.
 - **Made for Linux, including the weird parts.** Targets Wayland and X11, KDE
   and GNOME, desktop PCs and Steam Deck workflows. On AppImage and source
@@ -63,14 +64,14 @@ does not regress the Linux app.
 | 🖥️ **Glassmorphic overlay** | Always-visible recording status, designed for Wayland |
 | 🎧 **Smart mic handling** | Picker shows exactly the mics your OS sees; selections survive device renumbering |
 | 🕹️ **Steam Deck workflow** | Trigger dictation from a back button with the bundled host helper |
-| 📋 **Flexible output** | Instant paste or simulated typing at your preferred speed |
+| 📋 **Flexible output** | Typed at your cursor at the speed you choose |
 
 ## Free vs Ultra
 
 The free tier is a focused, usable local dictation experience — not a timed or
 watermarked demo. Ultra adds speed, model choice, long-form tools, and styles.
 
-| | Free | Ultra ($60 one-time — **$29.99 launch price**) |
+| | Free | Ultra (one-time: **$29.99 until 30 June 2027**, then $60) |
 |---|---|---|
 | Base/Base.en transcription on CPU | ✅ | ✅ |
 | GPU acceleration (Vulkan) | — | ✅ |
@@ -81,22 +82,24 @@ watermarked demo. Ultra adds speed, model choice, long-form tools, and styles.
 | Large models (medium, large-v3-turbo) — GPU-accelerated too | — | ✅ |
 | Faster-Whisper backend (CTranslate2) | — | ✅ |
 | Cloud transcription (Groq / OpenAI, your keys) | — | ✅ |
-| Unlimited-length chunked recording | — | ✅ |
+| Long dictations processed in chunks while you talk | — | ✅ |
 | Tone presets & voice profiles | — | ✅ |
 | Custom vocabulary | — | ✅ |
 | Audio preprocessing | ✅ | ✅ |
 
-Ultra is a one-time purchase — no subscription, ever. It's $60, and **$29.99
-during launch**. Hit **Get Ultra** in the app, enter your license key, done.
-Keys activate online once and keep working offline.
+Ultra is a one-time purchase — no subscription, ever. It costs **$29.99 until
+30 June 2027, then $60 from 1 July 2027**. Hit **Get Ultra** in the app, enter your license key, done.
+Keys activate online. Ultra then works offline for a limited time, and Aura
+renews the license when it can reach the activation server.
 
 ## Install
 
 Every download, for each platform and for both channels, is on
 **[wayfindercollective.io/aura/download](https://wayfindercollective.io/aura/download)**.
 **Stable** is the default. **Beta** builds are newer, released as often as
-daily, and may have bugs; switch channels any time in Settings → Advanced →
-System → Updates. All builds are also on the
+daily, and may have bugs. Beta builds send crash reports unless you turn them
+off. To switch channels, turn on **Show advanced settings**, then open Settings →
+Updates & Diagnostics → Update channel. All builds are also on the
 [Releases page](https://github.com/wayfindercollective/wayfinder-aura/releases)
 (betas are marked Pre-release).
 
@@ -113,13 +116,15 @@ System → Updates. All builds are also on the
    **Ctrl+Alt+Space** and start talking.
 4. On a Wayland desktop the shortcut reads your keyboard directly, so add
    yourself to the `input` group once: `sudo usermod -aG input $USER`, then log
-   out and back in. X11 sessions need nothing extra. The desktop also asks once
+   out and back in. Bazzite and Silverblue need a longer command; Aura shows the
+   right one for your system, ready to copy. X11 sessions need nothing extra. The desktop also asks once
    whether Aura may type into every app (KDE: Remote Control); allow it.
 
 Works on Linux distributions from 2022 onward — Ubuntu 22.04+, Debian 12+,
-Fedora 35+, Bazzite, and the Steam Deck. Wayland and X11. Each release also
-carries a Flatpak bundle (`io.wayfindercollective.WayfinderAura.flatpak`). For
-the beta, pick the newest Pre-release on the
+Fedora 35+, Bazzite, and the Steam Deck. Wayland and X11. The processor needs
+AVX2: Intel Core since 2013 and AMD Ryzen have it, many Celeron and Pentium
+chips don't. Each release also carries a Flatpak bundle
+(`io.wayfindercollective.WayfinderAura.flatpak`). For the beta, pick the newest Pre-release on the
 [Releases page](https://github.com/wayfindercollective/wayfinder-aura/releases).
 
 ### Flatpak (GitHub release bundle)
@@ -168,20 +173,20 @@ without warnings. (The "latest AppImage" link above is the Linux app.)
    it's held. **Fn+Enter** cycles the Ultra styles. Both can be changed in
    Settings.
 
-An Ultra key works on Mac, Windows and Linux: Settings → Ultra → Activate.
+An Ultra key works on Mac, Windows and Linux: paste it under License at the bottom of Settings and press Activate.
 
 ### Windows
 
 **[⬇ Download for Windows](https://github.com/wayfindercollective/wayfinder-aura/releases)**:
-`WayfinderAura-Setup-<version>.exe` on the newest release that has one (until
-the next Stable release, that's a Beta, marked Pre-release). For Windows 10 and
+`WayfinderAura-Setup-<version>.exe` on the newest release. For Windows 10 and
 11 on x64. It installs for your user only, without administrator rights.
 
 1. Run the installer. It isn't code-signed yet, so SmartScreen says "Windows
    protected your PC": click **More info → Run anyway**.
 2. Tap **Right Alt** (Alt Gr) to start and stop dictating, or hold it while you
    talk. You can change it in Settings.
-3. Updates install from inside the app (Settings → Advanced → System → Updates).
+3. Updates install from inside the app (turn on **Show advanced settings**, then
+   Settings → Updates & Diagnostics).
 
 Building the installer yourself: see
 [packaging/windows/README.md](packaging/windows/README.md).
@@ -208,7 +213,8 @@ python main.py
 
 ## Quick start
 
-1. Launch Wayfinder Aura — it lives in your system tray.
+1. Launch Wayfinder Aura. It puts an icon in your system tray. On Linux, closing
+   the window quits Aura, so minimize it instead.
 2. Press **Ctrl+Alt+Space**, speak, press **Ctrl+Alt+Space** again. To discard a
    recording instead, press **Shift+Esc** (in the Flatpak it is a desktop
    shortcut you can rebind; AppImage and source installs also take a bare
@@ -221,7 +227,8 @@ python main.py
 First run walks you through model download, microphone selection, and — where
 your system allows it — sets up the background typing service with one click,
 no terminal needed. The defaults (base.en + auto-detected mic) work well on
-most machines, and hotkeys are fully rebindable in Settings.
+most machines. You can change the hotkeys in Settings; in the Flatpak, change
+them in your desktop's keyboard shortcut settings.
 
 ### Dictation defaults and safety
 
@@ -237,8 +244,8 @@ most machines, and hotkeys are fully rebindable in Settings.
 
 ## Output styles (Ultra)
 
-Normal needs no model; the other styles use the local LLM to guide your
-transcript without rewriting it:
+Normal needs no model. The other styles reword your transcript with a local
+language model, and need Qwen3 4B (a 2.5 GB download):
 
 - **Normal** — instantly removes um/uh and doubled small words, no model needed.
 - **Professional** — clean, business-appropriate phrasing.
@@ -253,7 +260,7 @@ third one. Try typing something on the Style tab.)
 
 Wayfinder Aura runs on SteamOS with a CPU-tuned build that avoids the APU's
 instruction-set pitfalls. Bind a back button (R4 works great) to toggle
-dictation from Game Mode. Voice-to-chat in any game, no keyboard needed.
+dictation from Game Mode.
 
 For a fresh Deck, use the GitHub Flatpak plus the rootless host-helper
 installer from Desktop Mode:
@@ -268,7 +275,9 @@ It downloads/installs the latest release Flatpak if needed and enables the
 controller trigger and Desktop/Game Mode lifecycle. It never unlocks the
 SteamOS root filesystem or installs pacman/Python packages. Afterwards, bind
 R4 (or another back/custom button) to **Right Joystick Click** in Steam's
-Desktop Layout. Game Mode uses per-game controller layouts, so repeat that
+Desktop Layout. Dictation in Game Mode is off until you turn it on: turn on
+**Show advanced settings**, then Settings → Recording Indicator → Game Mode
+dictation. Game Mode uses per-game controller layouts, so repeat that
 assignment in each game or apply a reusable layout template. The game may also
 receive its normal right-stick-click action. See
 [`scripts/steamdeck/README.md`](scripts/steamdeck/README.md) for Game Mode and
@@ -298,7 +307,8 @@ macOS uses `~/Library/Application Support/wayfinder-aura/config.json`.
 ## Troubleshooting
 
 - **"No audio detected" after recording** — your mic is muted or the wrong
-  input device is selected. Settings → Audio, or pick "Auto-detect".
+  input device is selected. Pick yours in Settings → Microphone, or choose
+  "Auto-detect".
 - **Hotkey does nothing on Wayland** — Flatpak installs register hotkeys
   through the GlobalShortcuts portal: approve the shortcut prompt from your
   desktop, or bind it in System Settings → Shortcuts. From-source and
@@ -308,14 +318,16 @@ macOS uses `~/Library/Application Support/wayfinder-aura/config.json`.
   expected to work, not yet verified) Aura types through the desktop's
   RemoteDesktop portal. Approve the remote-control prompt (the activity log
   says "Your desktop is asking whether Aura may type in every app"); if you
-  declined, Aura says so and turns **Settings → Advanced → System → Type into every app**
-  off; turn it back on to be asked again. Text goes to whatever window has keyboard focus. X11 sessions
+  declined, Aura says so and turns **Settings → Hotkey & System → Type into every app**
+  off (turn on **Show advanced settings** to see it); turn it back on to be asked again. Text goes to whatever window has keyboard focus. X11 sessions
   and SteamOS Game Mode use xdotool; `ydotool` and `wtype` are only fallbacks
   for AppImage and from-source installs when the portal is unavailable.
 - **"No input devices found" (AppImage and from-source installs)** —
-  `sudo usermod -aG input $USER`, then log out and back in. This is for the
+  run the command Aura shows on the Dictate tab (on most systems
+  `sudo usermod -aG input $USER`), then log out and back in. This is for the
   hotkey listener (evdev), not for typing.
-- **UI too small on 4K** — Ctrl+Plus, or Settings → Advanced → System → UI Scale.
+- **UI too small on 4K** — Ctrl+Plus, or turn on **Show advanced settings** and open
+  Settings → Hotkey & System → UI scale.
 
 ## For developers
 

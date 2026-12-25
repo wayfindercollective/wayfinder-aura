@@ -121,6 +121,29 @@ def typing_chunks(text: str, seconds) -> list:
     return chunks
 
 
+def _pieces_for_one_window(text: str, seconds):
+    """``enumerate(typing_chunks(...))`` that stops once another window is in
+    front: the rest of a long text used to go into whatever the user switched
+    to. A window nobody can name (most native Wayland apps: no id, or 0) never
+    stops the typing."""
+    pieces = typing_chunks(text, seconds)
+    first = _known_window() if len(pieces) > 1 else None
+    for index, piece in enumerate(pieces):
+        if index and first:
+            now = _known_window()
+            if now and now != first:
+                err = InjectionError("Typing stopped because you switched windows. "
+                                     "The full text is on the Dictate tab.")
+                err.uncertain_delivery = True   # part of it landed: no fallback
+                raise err
+        yield index, piece
+
+
+def _known_window() -> "str | None":
+    window = get_active_window()
+    return None if window == "0" else window
+
+
 # xdotool's own default when a key/keyup/keydown/type command gets no explicit
 # --delay (cmd_key.c / cmd_type.c): 12ms per key event. The estimator below
 # must charge this even for commands build_xdotool_type_command never passes
@@ -879,10 +902,11 @@ def _inject_text_pyautogui(text: str, typing_speed: str = "instant", cancelled=N
         focused = macos_paste.frontmost_window_id()
     except Exception:
         focused = None
-    if focused and focused.partition(":")[0] == str(os.getpid()):
+    if ((focused and focused.partition(":")[0] == str(os.getpid()))
+            or macos_paste.aura_menu_open()):
         copied = _leave_on_macos_clipboard(text, cancelled)
         where = ("on the clipboard — click a text field in another app and press ⌘V"
-                 if copied else "in Aura History")
+                 if copied else "on the Dictate tab (press Copy)")
         raise InjectionError(
             f"Wayfinder Aura was frontmost, so there was no external paste target. "
             f"Your text is {where}."
@@ -1474,7 +1498,7 @@ def _inject_text_xdotool(text: str, typing_speed: str = "instant", target_window
     def seconds(piece):
         return xdotool_scheduled_seconds(scheduled(piece))
 
-    for index, piece in enumerate(typing_chunks(text, seconds)):
+    for index, piece in _pieces_for_one_window(text, seconds):
         cmd = scheduled(piece)
         with _piece_of_a_typing(index):
             try:
@@ -1526,7 +1550,7 @@ def _inject_text_wtype(text: str) -> None:
     # same way it corrupts XTEST typing.
     _require_modifier_release()
     # wtype has no delay: about a millisecond a character.
-    for index, piece in enumerate(typing_chunks(text, lambda p: len(p) / 1000)):
+    for index, piece in _pieces_for_one_window(text, lambda p: len(p) / 1000):
         with _piece_of_a_typing(index):
             try:
                 result = _run_key_tool(
@@ -1702,6 +1726,7 @@ def _restore_portal_clipboard(text: str, previous) -> None:
 
 def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
     """Type through the RemoteDesktop portal (see core/portal_keyboard.py)."""
+    from ..utils.platform import is_kde
     from . import portal_keyboard
 
     key_delay = TYPING_SPEEDS.get(typing_speed, (2, 2))[0]
@@ -1709,6 +1734,11 @@ def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
     _require_modifier_release()
     layout = portal_keyboard.X11Layout()
     try:
+        if is_kde():
+            try:
+                portal_keyboard.keyboard().clear_modifiers()
+            except portal_keyboard.PortalKeyboardError as e:
+                raise _portal_key_error(e) from e
         missing = portal_keyboard.untypeable_chars(text, layout) if layout.available else set()
         if missing:
             if _PORTAL_CLIPBOARD_WRITE is not None:
@@ -2044,7 +2074,7 @@ def _inject_text_type_linux(
         # compositor exactly like the other backends.
         _require_modifier_release()
         per_char_s = (key_delay + key_hold) / 1000
-        for index, piece in enumerate(typing_chunks(text, lambda p: len(p) * per_char_s)):
+        for index, piece in _pieces_for_one_window(text, lambda p: len(p) * per_char_s):
             cmd = [
                 ydotool_bin, "type",
                 "--key-delay", str(key_delay),

@@ -2,8 +2,11 @@
 Tests for the transcription module.
 """
 
+import contextlib
 import os
 import subprocess
+import sys
+import wave
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -1143,6 +1146,77 @@ class TestWhisperServerBackend:
 
         assert urlopen.call_args.kwargs.get("timeout") == expected_timeout
 
+    @pytest.mark.parametrize("dur_s,extra", [(20, 0), (30, 0), (60, 15), (300, 135)])
+    def test_long_recordings_get_longer_limits(self, tmp_path, monkeypatch, dur_s, extra):
+        """A fixed 30 s limit failed the same way on every attempt for a recording
+        that needs 31 s of computing, and the dictation was lost. Each attempt now
+        gains 15 s per further 30 s of audio, and the app's PROCESSING timer stays
+        longer than all of them together."""
+        import wave as _wave
+        from types import SimpleNamespace
+
+        from wayfinder.core import transcriber as t
+
+        wav = tmp_path / "clip.wav"
+        with _wave.open(str(wav), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * int(16000 * dur_s))
+        for name in ("whisper-server", "whisper-cli", "model.bin"):
+            (tmp_path / name).write_text("x")
+
+        clock = [1000.0]   # stands still: each limit is read exactly
+        monkeypatch.setattr(t.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(t.WhisperServerBackend, "_server_disabled", False)
+        monkeypatch.setattr(t.WhisperCppBackend, "_supported_flags", lambda *a, **k: set())
+        deadlines = []
+
+        def fake_start(self, deadline=None, **_k):
+            t.WhisperServerBackend._server_port = 8178
+            if deadline is not None:
+                deadlines.append(deadline - clock[0])
+
+        cli_deadlines, cli_limits = [], []
+        real_cli = t.WhisperCppBackend.transcribe
+
+        def cli(self, path, context="", deadline=None):
+            cli_deadlines.append(deadline - clock[0])
+            return real_cli(self, path, context, deadline)
+
+        def run(cmd, **kwargs):
+            cli_limits.append(kwargs["timeout"])
+            return SimpleNamespace(returncode=0, stdout="saved", stderr="")
+
+        posts = MagicMock(side_effect=TimeoutError("slow"))
+        monkeypatch.setattr(t.WhisperServerBackend, "_start_server", fake_start)
+        monkeypatch.setattr(t.WhisperCppBackend, "transcribe", cli)
+        monkeypatch.setattr(t, "run_tracked", run)
+        monkeypatch.setattr(t, "urlopen_loopback", posts)
+
+        backend = t.WhisperServerBackend(
+            whisper_server_binary=str(tmp_path / "whisper-server"),
+            model_path=str(tmp_path / "model.bin"), use_gpu=False, timeout=30)
+        assert backend.transcribe(str(wav)) == "saved"
+
+        assert [c.kwargs["timeout"] for c in posts.call_args_list] == [30 + extra] * 2
+        assert deadlines == [30 + extra]
+        assert cli_limits == [30 + extra]
+        assert cli_deadlines == [45 + extra]
+
+        wayfinder_main = pytest.importorskip("wayfinder_main")
+        app = SimpleNamespace(
+            config={}, session_generation=1, _cancel_processing_watchdog=lambda: None,
+            chunked_recorder=None, recorder=SimpleNamespace(get_duration=lambda: dur_s - 0.2),
+            after=MagicMock())
+        app._processing_extra_s = wayfinder_main.WayfinderApp._long_audio_extra_s(app)
+        wayfinder_main.WayfinderApp._start_processing_watchdog(app)
+        timer_s = app.after.call_args.args[0] / 1000
+        attempts = posts.call_args_list[0].kwargs["timeout"] + deadlines[0] + cli_deadlines[0]
+        assert timer_s > attempts
+        if dur_s == 20:
+            assert timer_s == 120
+
     def test_gpu_retry_state_is_thread_safe(self):
         """M1: _schedule_gpu_retry mutates the module-global _gpu_retry_state, which
         is touched by both chunk-transcription workers and the background GPU-probe
@@ -1438,13 +1512,39 @@ class TestWhisperArtifactCleanup:
     def test_repetition_cleanup_defaults_on_but_can_be_disabled(self):
         from wayfinder.core.transcriber import clean_whisper_artifacts
 
-        alphabet = "A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, and Z."
-        assert clean_whisper_artifacts(alphabet) != alphabet  # established default
-        assert clean_whisper_artifacts(alphabet, collapse_repetitions=False) == alphabet
+        looped = "He said thank you. " + "Thank you. " * 6 + "Then he left."
+        assert clean_whisper_artifacts(looped) == "He said thank you. Then he left."
+        assert clean_whisper_artifacts(looped, collapse_repetitions=False) == looped
         # The switch affects only loop removal, not other basic artifact guards.
         assert clean_whisper_artifacts(
             "Hello [MUSIC] world.", collapse_repetitions=False
         ) == "Hello world."
+
+    @pytest.mark.parametrize("text", [
+        "We need to go to the store and to the bank and to the post office.",
+        "Please buy the milk, buy the bread, and buy the eggs.",
+        "Call him, call her, call them.",
+        "My number is five five five five five five one two.",
+        "My number is 555 555 555 12.",
+        "No, no, no, no, no, no, I mean it.",
+        "It was very, very, very, very, very, very good.",
+        "I ran and ran and ran and ran until dark.",
+        "Thank you. Thank you. Thank you. Thank you. See you on Monday.",
+        "I like the red one, the blue one, the green one, and the black one.",
+        "Do cats eat bats? Do cats eat bats? And sometimes, do bats eat cats?",
+        "A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, and Z.",
+    ])
+    def test_repeated_words_that_people_say_are_typed_whole(self, text):
+        from wayfinder.core.transcriber import clean_whisper_artifacts
+
+        assert clean_whisper_artifacts(text) == text
+
+    @pytest.mark.parametrize("copy", ["the the", "go home,", "I mean it.", "and then we went"])
+    def test_a_short_stuck_loop_becomes_one_copy(self, copy):
+        from wayfinder.core.transcriber import clean_whisper_artifacts
+
+        looped = f"Before that {' '.join([copy] * 8)} Afterwards nothing."
+        assert clean_whisper_artifacts(looped) == f"Before that {copy} Afterwards nothing."
 
     def test_a_sentence_length_repetition_loop_is_collapsed(self):
         from wayfinder.core.transcriber import clean_whisper_artifacts
@@ -2805,6 +2905,24 @@ class TestMacServerRequestFields:
             assert (b'name="no_timestamps"\r\n\r\ntrue' in body) is one_window
             assert (b'name="split_on_word"\r\n\r\ntrue' in body) is not one_window
 
+    @pytest.mark.parametrize("seconds, prompted", [(30, True), (31, False)])
+    def test_no_prompt_past_one_30s_window(self, seconds, prompted, tmp_path, monkeypatch):
+        # Measured 2026-12-24: with a prompt whisper.cpp now and then drops whole
+        # 30 s windows of a longer recording (129 of 236 words typed, no warning).
+        import wave as _wave
+
+        wav = tmp_path / "long.wav"
+        with _wave.open(str(wav), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\x00\x00" * 16000 * seconds)
+        monkeypatch.setattr("wayfinder.core.transcriber.WhisperServerBackend._build_prompt",
+                            lambda self, context="": "Dictation with natural speech.")
+        for platform in ("linux", "darwin", "win32"):
+            body = self._body_for(platform, wav, monkeypatch)
+            assert (b'name="prompt"' in body) is prompted
+
 
 @pytest.mark.usefixtures("no_host_binaries")
 class TestGreedyDecoding:
@@ -3206,7 +3324,10 @@ class TestARetiredDictationsActions:
         monkeypatch.setattr(cls, "_server_process", None)
         monkeypatch.setattr(cls, "_disabled_now", staticmethod(lambda: False))
         backend = cls(use_gpu=False, timeout=5)
-        audio = tmp_path / "a.wav"; audio.write_bytes(b"\x00")
+        audio = tmp_path / "a.wav"
+        with contextlib.closing(wave.open(str(audio), "wb")) as recording:
+            recording.setparams((1, 2, 16000, 0, "NONE", ""))
+            recording.writeframes(b"\x00\x00" * 160)
         return backend, str(audio)
 
     @pytest.mark.parametrize("at", ["initial", "recovery"])
@@ -4633,3 +4754,91 @@ class TestVocabularyPromptEcho:
                 (prompted, unprompted)
             verdicts.append(expected)
         assert 50 < sum(verdicts) < 450
+
+
+def _fake_whisper_cli(tmp_path, output):
+    """A whisper-cli that prints *output*, and the file its arguments land in."""
+    asked, printed = tmp_path / "asked", tmp_path / "printed"
+    printed.write_text(output)
+    if sys.platform == "win32":
+        cli = tmp_path / "whisper-cli.cmd"
+        cli.write_text(f'@echo off\necho %* > "{asked}"\ntype "{printed}"\n')
+    else:
+        cli = tmp_path / "whisper-cli"
+        cli.write_text(f'#!/bin/sh\necho "$@" > "{asked}"\ncat "{printed}"\n')
+        cli.chmod(0o755)
+    return cli, asked
+
+
+@pytest.mark.usefixtures("no_host_binaries")
+class TestChosenLanguageReachesWhisper:
+    """Multilingual (auto) was sent as English: German speech came back in English."""
+
+    CASES = pytest.mark.parametrize("language,model,heard", [
+        ("auto", "ggml-base.bin", "auto"),
+        ("de", "ggml-base.bin", "de"),
+        ("en", "ggml-base.bin", "en"),
+        ("auto", "ggml-base.en.bin", "en"),   # this model hears nothing else
+    ])
+
+    @CASES
+    def test_whisper_cli(self, tmp_path, language, model, heard):
+        from wayfinder.core.transcriber import WhisperCppBackend
+
+        cli, asked = _fake_whisper_cli(tmp_path, "text\n")
+        for name in (model, "a.wav"):
+            (tmp_path / name).write_bytes(b"\x00")
+        WhisperCppBackend(whisper_binary=str(cli), model_path=str(tmp_path / model),
+                          language=language).transcribe(str(tmp_path / "a.wav"))
+        assert f"--language {heard}" in asked.read_text()
+
+    @CASES
+    def test_whisper_server(self, sample_audio_file, monkeypatch, language, model, heard):
+        """On every request too, so a change needs no restart of the server."""
+        import json as _json
+        from unittest.mock import MagicMock
+        from wayfinder.core import transcriber
+
+        backend = transcriber.WhisperServerBackend(language=language, model_path=f"/m/{model}")
+        cmd = backend._server_cmd_attempts(8178)[0]
+        assert cmd[cmd.index("-l") + 1] == heard
+
+        sent = []
+
+        def answer(request, timeout):
+            sent.append(request.data)
+            return MagicMock(read=lambda: _json.dumps({"text": "hello"}).encode())
+
+        monkeypatch.setattr(transcriber, "urlopen_loopback", answer)
+        monkeypatch.setattr(backend, "is_available", lambda: True)
+        monkeypatch.setattr(backend, "_start_server", lambda *a, **k: None)
+        monkeypatch.setattr(transcriber.WhisperServerBackend, "_server_disabled", False)
+        backend.transcribe(str(sample_audio_file))
+        assert f'name="language"\r\n\r\n{heard}\r\n'.encode() in sent[0]
+
+
+@pytest.mark.usefixtures("no_host_binaries")
+@pytest.mark.parametrize("seconds,flag", [(29, True), (31, False)])
+def test_whisper_cli_keeps_timestamps_past_one_30s_window(tmp_path, seconds, flag):
+    """Without them whisper.cpp skips speech between windows. They are never typed."""
+    import wave as _wave
+    from wayfinder.core.transcriber import WhisperCppBackend
+
+    # What whisper-cli v1.9.1 prints with timestamps, blank line first.
+    cli, asked = _fake_whisper_cli(tmp_path, """
+[00:00:00.000 --> 00:00:29.980]   The garden was full of bro
+[00:00:29.980 --> 00:00:31.000]  ken branches. It is 10:30 [sic].
+""")
+    model, wav = tmp_path / "ggml-base.bin", tmp_path / "a.wav"
+    model.write_bytes(b"\x00")
+    with _wave.open(str(wav), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\x00\x00" * 16000 * seconds)
+    text = WhisperCppBackend(whisper_binary=str(cli), model_path=str(model),
+                             prompt="Dictation with natural speech.").transcribe(str(wav))
+    assert text == "The garden was full of broken branches. It is 10:30 [sic]."
+    assert ("--no-timestamps" in asked.read_text().split()) is flag
+    # A prompt makes whisper.cpp drop windows of a longer recording.
+    assert ("natural speech" in asked.read_text()) is flag

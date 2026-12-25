@@ -13,6 +13,8 @@ Source runs keep their existing PortAudio path.
 
 from __future__ import annotations
 
+import functools
+import os
 import shutil
 import subprocess
 import threading
@@ -45,6 +47,42 @@ def should_use_packaged_capture() -> bool:
     return get_wayfinder_appimage_dir() is not None or is_wayfinder_flatpak_env()
 
 
+@functools.lru_cache(maxsize=4)
+def _pw_record_raw_args(pw_record: str) -> tuple[str, ...] | None:
+    """What makes this ``pw-record`` write bare samples to its output, or None.
+
+    Older PipeWire (Ubuntu 24.04 has 1.0.5) has no ``--raw`` and exits on
+    it, but always writes bare samples to ``-``. Older still (Ubuntu 22.04), it
+    takes ``-`` for a file name."""
+    from wayfinder.utils.hostexec import host_env
+
+    try:
+        usage = subprocess.run([pw_record, "--help"], capture_output=True, text=True,
+                               timeout=3, env=host_env())
+    except (OSError, subprocess.SubprocessError):
+        return ("--raw",)
+    text = usage.stdout + usage.stderr
+    if "--raw" in text:
+        return ("--raw",)
+    return () if "|-]" in text else None
+
+
+def _source_is_speaker(command: list[str], env: dict) -> bool:
+    """Whether the desktop's current "microphone" is really a speaker's output.
+
+    That is what the desktop connects a recorder to once the last microphone is
+    gone. False when it can't be told."""
+    pulse = os.path.basename(command[0]) == "parec"
+    query = (["pactl", "get-default-source"] if pulse
+             else ["wpctl", "inspect", "@DEFAULT_AUDIO_SOURCE@"])
+    try:
+        answer = subprocess.run(
+            query, capture_output=True, text=True, timeout=3, env=env).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return answer.strip().endswith(".monitor") if pulse else '"Audio/Sink"' in answer
+
+
 def _capture_candidates(
     sample_rate: int,
     channels: int,
@@ -63,10 +101,11 @@ def _capture_candidates(
     # Fedora/Bazzite libraries from mixing with the Ubuntu-built bundle.
     if is_appimage:
         pw_record = shutil.which("pw-record", path=env.get("PATH"))
-        if pw_record:
+        raw_args = _pw_record_raw_args(pw_record) if pw_record else None
+        if raw_args is not None:
             command = [
                 pw_record,
-                "--raw",
+                *raw_args,
                 "--rate", str(int(sample_rate)),
                 "--channels", str(int(channels)),
                 "--format", "f32",
@@ -154,6 +193,24 @@ class CommandCaptureStream:
         finally:
             self._startup_event.set()
 
+    def _watch_source(self) -> None:
+        """End the capture when the last microphone goes away.
+
+        The desktop then records the speakers instead, so sound data would never
+        stop and the loss would go unnoticed. Two looks in a row, because a
+        headset can vanish for a moment. A speaker's output that was the source
+        from the start was chosen on purpose."""
+        process = self._process
+        had_microphone, looks = False, 0
+        while process is not None and not self._stop_event.wait(1.0) and process.poll() is None:
+            if not _source_is_speaker(self.command, self.env):
+                had_microphone, looks = True, 0
+                continue
+            looks += 1
+            if had_microphone and looks >= 2:
+                process.terminate()
+                return
+
     def _read_stderr(self) -> None:
         process = self._process
         if process is None or process.stderr is None:
@@ -207,6 +264,9 @@ class CommandCaptureStream:
             raise PackagedCaptureUnavailable(
                 detail or f"{self.backend} exited before microphone capture (status {code})"
             )
+        threading.Thread(
+            target=self._watch_source, daemon=True, name="packaged-mic-source"
+        ).start()
 
     def stop(self) -> None:
         self.close()

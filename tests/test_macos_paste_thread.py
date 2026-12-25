@@ -87,12 +87,31 @@ def _app(state, gen=7, text="hello world"):
 @pytest.mark.parametrize("is_windows, keys", [(False, "⌘V"), (True, "Ctrl+V")])
 def test_hung_paste_hands_the_text_over_and_resets(monkeypatch, is_windows, keys):
     monkeypatch.setattr(wayfinder_main, "IS_WINDOWS", is_windows)
+    # The marked write refused: the plain copy still hands the text over.
+    monkeypatch.setattr(wayfinder_main, "_copy_dictation_marked", lambda text: False)
     app, errors, clip = _app(wayfinder_main.AppState.PASTING)
     wayfinder_main.WayfinderApp._on_paste_timeout(app, 7)
     assert clip == ["hello world"]
     assert app.session_generation == 8  # the stuck worker's late result is dropped
     assert app.executor != "stuck-executor"  # later pastes don't queue behind it
     assert errors == [(f"The paste didn't finish. Your text is on the clipboard: press {keys}.", 8)]
+
+
+def test_hung_paste_on_a_mac_leaves_a_marked_copy(monkeypatch):
+    from wayfinder.core import injector
+
+    monkeypatch.setattr(wayfinder_main, "IS_WINDOWS", False)
+    monkeypatch.setattr(wayfinder_main, "IS_MACOS", True)
+    appkit = ModuleType("AppKit")
+    appkit.NSPasteboard = SimpleNamespace(generalPasteboard=lambda: "general")
+    monkeypatch.setitem(__import__("sys").modules, "AppKit", appkit)
+    marked = []
+    monkeypatch.setattr(injector, "_write_macos_pasteboard_text",
+                        lambda board, text: marked.append((board, text)) or 1)
+    app, errors, clip = _app(wayfinder_main.AppState.PASTING)
+    wayfinder_main.WayfinderApp._on_paste_timeout(app, 7)
+    assert marked == [("general", "hello world")] and clip == []
+    assert errors == [("The paste didn't finish. Your text is on the clipboard: press ⌘V.", 8)]
 
 
 @pytest.mark.parametrize("state,gen", [

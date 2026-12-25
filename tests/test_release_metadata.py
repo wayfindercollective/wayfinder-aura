@@ -382,6 +382,29 @@ def test_appimage_native_binaries_use_the_steam_deck_cpu_baseline():
     assert '"${GGML_CPU_BASELINE_OPTS[@]}"' in script
 
 
+def test_appimage_carries_the_x11_shortcut():
+    """pynput loads its X11 part by name. PyInstaller's hook misses it on a build
+    machine without a display, so no released AppImage had a shortcut on X11."""
+    spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")
+    main = (REPO / "main.py").read_text(encoding="utf-8")
+    job = _workflow_job_body("build-appimage")
+
+    assert "'pynput.keyboard._xorg'" in spec and "'pynput.mouse._xorg'" in spec
+    # The finished package proves it, and only a display lets it.
+    assert "from pynput.keyboard._xorg import Listener" in main
+    assert re.search(r"xvfb-run -a squashfs-root/AppRun \\\n\s+--linux-input-self-test", job)
+
+
+def test_appimage_carries_the_x11_recording_indicator():
+    """Qt's X11 plugin needs libxcb-cursor, which neither the build container nor
+    a stock Ubuntu has: the indicator died at every start on X11."""
+    job = _workflow_job_body("build-appimage")
+    install, smoke = job.split("Smoke-test AppImage contents")
+
+    assert "libxcb-cursor0" in re.sub(r"#.*", "", install)
+    assert 'grep -Fq "libxcb-cursor.so.0" /tmp/pyi-contents.txt' in smoke
+
+
 def test_appimage_uses_host_player_without_mixing_recording_libraries():
     """Playback crosses the bundle boundary via a host-clean process."""
     spec = (REPO / "wayfinder-aura.spec").read_text(encoding="utf-8")
@@ -535,8 +558,8 @@ def test_support_documents_activation_slot_recovery_without_full_key_disclosure(
     support = (REPO / "SUPPORT.md").read_text(encoding="utf-8")
     normalized = " ".join(support.split())
 
-    assert "up to three activated devices" in normalized
-    assert "does not release a server activation slot" in normalized
+    assert "up to five activated devices" in normalized  # LICENSE-SERVICE-CONTRACT.md
+    assert "Aura then says whether the slot was freed" in normalized
     assert "support@wayfindercoaching.net" in normalized
     assert "last four characters" in normalized
     assert "Never post your purchase email or full license key" in normalized
@@ -563,13 +586,108 @@ def test_premium_storefront_defaults_are_consistent_across_release_surfaces():
     assert regular_price in readme
     assert "wayfinder.dev" not in readme
 
-    for key, fallback in (
+    # Changing one is one line in config.py, so the app keeps no second copy.
+    for key, value in (
         ("premium_url", checkout),
         ("premium_info_url", info_url),
         ("premium_price", launch_price),
         ("premium_price_regular", regular_price),
     ):
-        assert f'self.config.get("{key}", "{fallback}")' in main
+        assert f'self.config["{key}"]' in main
+        assert f'"{value}"' not in main
+
+
+def test_price_dates_are_the_same_in_every_customer_text():
+    """The website's price story, word for word, in the texts that ship."""
+    from wayfinder.config import DEFAULT_CONFIG
+
+    story = (
+        f"{DEFAULT_CONFIG['premium_price']} until 30 June 2027, "
+        f"then {DEFAULT_CONFIG['premium_price_regular']} from 1 July 2027"
+    )
+    for path in (FLATPAK_METAINFO, REPO / "README.md", REPO / "WEBSITE_COPY_BRIEF.md"):
+        text = " ".join(path.read_text(encoding="utf-8").split())
+        assert story in text, path.name
+        assert "31 December 2026" not in text, path.name
+        assert "1 January 2027" not in text, path.name
+
+
+def test_privacy_policy_names_what_the_code_does():
+    policy = " ".join((REPO / "PRIVACY.md").read_text(encoding="utf-8").split())
+    for fact in (
+        "**Groq**, **OpenAI** and **Anthropic** for cleanup",
+        "up to 20 words and short phrases Aura learned",
+        "kept in the Keychain on a Mac and in Credential Manager on Windows",
+        "last 100 dictations",
+        "**only three fields**",
+        "Removing a license also contacts the server",
+        "the Python version",
+        "first words of each dictation, and of each part of a long one",
+        "`app.log`",
+        "## Clipboard (Mac and Windows)",
+    ):
+        assert fact in policy, fact
+
+
+def test_free_is_never_described_as_an_ai_cleanup_model():
+    """Free runs no cleanup model (postprocessor: Normal is rules only)."""
+    handoff = (REPO / "docs" / "STOREFRONT-MARKETING-HANDOFF.md").read_text(encoding="utf-8")
+    table = handoff.split("| Free includes | Ultra unlocks |")[1].split("\n\n")[0]
+    free = [row.split("|")[1] for row in table.splitlines() if row.count("|") >= 3]
+    free += handoff.split("### Free bullets")[1].split("###")[0].splitlines()
+    free += [line for line in (REPO / "README.md").read_text(encoding="utf-8").splitlines()
+             if "Free" in line and "Ultra" not in line]
+    assert len(free) > 10
+    assert not [line for line in free if "LLM" in line]
+    support = (REPO / "SUPPORT.md").read_text(encoding="utf-8")
+    assert "Fn+Space" not in support
+
+
+def test_ubuntu_guide_never_sends_a_download_user_to_a_compiler():
+    """The AppImage and the Flatpak carry their own engine: an engine built by
+    hand is never used by them."""
+    guide = (REPO / "INSTALL-UBUNTU.md").read_text(encoding="utf-8")
+    downloads, source = guide.split("\n## From source\n")
+    assert "cmake" not in downloads and "nvidia-cuda-toolkit" not in guide
+    assert "Nothing needs compiling" in downloads
+    assert "usermod -aG input" in downloads and "xdotool" in downloads
+    # Free runs on the processor, so the plain build comes before the GPU one.
+    assert source.index("cmake -B build\n") < source.index("-DGGML_VULKAN=ON")
+    assert "3090" not in guide
+
+
+def test_documents_do_not_promise_more_than_the_app_does():
+    texts = {
+        name: " ".join((REPO / name).read_text(encoding="utf-8").split())
+        for name in ("README.md", "WEBSITE_COPY_BRIEF.md", "docs/STOREFRONT-MARKETING-HANDOFF.md",
+                     f"flatpak/{APP_ID}.metainfo.xml")
+    }
+    for name, text in texts.items():
+        for claim in ("keep working offline", "works offline after activation",
+                      "Activate online once", "nlimited-length", "nstant paste",
+                      "without rewriting it", "in any game"):
+            assert claim not in text, (name, claim)
+    # The signed license expires and is renewed online (license.load_stored_license).
+    assert "Ultra then works offline for a limited time" in texts["README.md"]
+
+
+def test_documents_name_the_limits_the_app_has():
+    """What the app does on Linux, said where a customer decides or gets stuck."""
+    texts = {
+        name: " ".join((REPO / name).read_text(encoding="utf-8").split())
+        for name in ("README.md", "SUPPORT.md", "INSTALL-UBUNTU.md", "WEBSITE_COPY_BRIEF.md",
+                     f"flatpak/{APP_ID}.metainfo.xml")
+    }
+    for name, text in texts.items():  # utils.system_info.processor_problem
+        assert "AVX2" in text, name
+    readme = texts["README.md"]
+    # WM_DELETE_WINDOW quits on Linux; the desktop owns the Flatpak's shortcuts;
+    # game_mode_dictation starts off.
+    assert "On Linux, closing the window quits Aura" in readme
+    assert "in the Flatpak, change them in your desktop's keyboard shortcut settings" in readme
+    assert "Dictation in Game Mode is off until you turn it on" in readme
+    # The plain usermod line adds nobody on Bazzite (hotkeys.readiness).
+    assert "Bazzite and Silverblue" in readme and "Bazzite and Silverblue" in texts["SUPPORT.md"]
 
 
 def test_pyinstaller_spec_keeps_linux_tray_dbus_integrations_optional():
@@ -858,10 +976,10 @@ DEFAULT_CONFIG = {
     readme.write_text("Ultra is $29.99 at launch and $60 regularly.", encoding="utf-8")
     main.write_text(
         """
-self.config.get("premium_url", "https://wayfindercollective.io/checkout/product")
-self.config.get("premium_info_url", "https://wayfindercollective.io/aura")
-self.config.get("premium_price", "$29.99")
-self.config.get("premium_price_regular", "$60")
+self.config["premium_url"]
+self.config["premium_info_url"]
+self.config["premium_price"]
+self.config["premium_price_regular"]
 """,
         encoding="utf-8",
     )

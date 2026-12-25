@@ -18,27 +18,27 @@ _Source of truth for public product copy. Keep in sync with `README.md` Free vs 
 ### 1. Local by default
 - Speech-to-text runs locally out of the box; optional AI cleanup also runs locally when enabled
 - No audio uploads unless you enable cloud backends and supply your own keys
-- Weekly model-update checks are toggleable; license activation contacts the server once
+- The app fetches its model list at launch and checks for a new version daily; license activation contacts the server, and again from time to time to renew
 
 ### 2. Fast where it counts
 - Ultra unlocks Vulkan GPU acceleration (AMD / Intel / NVIDIA) with CPU auto-fallback
 - Chunked recording (Ultra) for long dictations with live feedback
 
 ### 3. Writes like you, only cleaner
-- Normal cleanup on by default: strips um/uh instantly, no model. Optional local LLM cleanup (Gemma 3 1B) fixes punctuation and matches tone
-- Output styles: Minimal, Professional, Casual, Dev, Personal
-- Cycle styles with Super+F3
+- Normal cleanup on by default: strips um/uh instantly, no model. Ultra adds local cleanup models that tidy punctuation and match a tone
+- Output styles (Ultra): Normal, Professional, Casual, Dev, Personal
+- Cycle styles with Ctrl+Alt+Enter
 
 ### 4. Made for Linux
 - Wayland and X11, KDE and GNOME
 - Steam Deck workflow (back-button trigger, Game Mode–aware hotkeys)
-- System tray; hotkeys pause while a GameMode game is running
+- System tray; a single-key hotkey (such as F3) pauses while a GameMode game is running (AppImage and source installs)
 
 ## Free vs Ultra
 
 Public product name for the paid tier: **Ultra** only.
 
-| | Free | Ultra ($60 one-time — **$29.99 launch**) |
+| | Free | Ultra (one-time: **$29.99 until 30 June 2027**, then $60) |
 |---|---|---|
 | Base/Base.en transcription on CPU | ✅ | ✅ |
 | GPU acceleration | — | ✅ |
@@ -49,12 +49,12 @@ Public product name for the paid tier: **Ultra** only.
 | Large models (medium, large-v3-turbo) | — | ✅ |
 | Faster-Whisper backend | — | ✅ |
 | Cloud transcription (your keys) | — | ✅ |
-| Unlimited-length chunked recording | — | ✅ |
+| Long dictations processed in chunks while you talk | — | ✅ |
 | Tone presets & voice profiles | — | ✅ |
 | Custom vocabulary | — | ✅ |
 | Accuracy controls & audio preprocessing | ✅ | ✅ |
 
-Ultra is one-time — no subscription. Activate a key in-app; works offline after activation.
+Ultra is one-time — no subscription: **$29.99 until 30 June 2027, then $60 from 1 July 2027**. Activate a key in-app; works offline for a limited time between license checks.
 
 ## Defaults to advertise
 
@@ -72,9 +72,9 @@ Ultra is one-time — no subscription. Activate a key in-app; works offline afte
 Must prove the product in ~5 seconds:
 
 1. Hero still or GIF: record → process → text at cursor  
-2. Privacy claim with honest caveats (local default; optional cloud; model-update check; license activation)  
-3. Price: one-time Ultra, launch vs regular if claimed  
-4. Install path (Flatpak when ready)  
+2. Privacy claim with honest caveats (local default; optional cloud; model list and new-version check; license activation)  
+3. Price: one-time Ultra, $29.99 until 30 June 2027, then $60 from 1 July 2027  
+4. Install path (Flatpak when ready), with the requirement: a processor with AVX2 (Intel Core since 2013, AMD Ryzen)  
 5. Screenshots from `screenshots/` (recording + overlay preferred)
 
 Checkout copy must not claim UI elements the storefront does not show (confirm fee treatment vs `$60` regular price).

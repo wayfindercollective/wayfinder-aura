@@ -54,6 +54,7 @@ _REGISTRY_IFACE = "org.freedesktop.host.portal.Registry"
 
 DEVICE_KEYBOARD = 1
 KEY_LEFTSHIFT = 42  # evdev; used when the layout has no Shift_L
+KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTMETA = 29, 56, 125
 # Pause after every Shift press and release when typing by key code. On KDE
 # the virtual keyboard (plasma-keyboard, KWin's default input method on Fedora
 # KDE and Bazzite) receives each key and modifier change and echoes the
@@ -63,6 +64,11 @@ KEY_LEFTSHIFT = 42  # evdev; used when the layout has no Shift_L
 # Stress test 2026-11-10 (KWin 6.7.5): 5 stuck lines in 200 with no pause,
 # 0 with this pause, 0 with the virtual keyboard turned off.
 SHIFT_SETTLE_S = 0.012
+# The same echo can leave Ctrl, Alt or Meta on after the user's own shortcut:
+# with Ctrl+Alt+Space the text then ran as shortcuts (Alt+Space opened KRunner)
+# and none of it was typed. A press and release takes the modifier off again.
+# Under load the echo itself came some 0.1 s late, so each step gives it time.
+MODIFIER_SETTLE_S = 0.06
 _MAIN_BLOCK_LAST = 88  # evdev KEY_F12: Esc..F12 incl. letters, digits, keypad
 PERSIST_UNTIL_REVOKED = 2
 _RESPONSE_OK = 0
@@ -681,6 +687,19 @@ class PortalKeyboard:
                 return
             token = results.get("restore_token")
             save_state({"declined": False, "restore_token": str(token or "")}, self._state_path)
+            def on_screen(locked: bool) -> None:
+                if locked:
+                    waiting["closed"] = "the desktop ended the session"
+                    quit_loop()
+
+            try:
+                from wayfinder.utils import linux_idle, platform
+                # GNOME ends the session at every screen lock. Ubuntu 22.04's does
+                # not say so, and keys sent afterwards are lost without an error.
+                if platform.is_gnome():
+                    subs.append(linux_idle.watch_screen(bus, on_screen))
+            except Exception:
+                pass
             self._bus = bus
             self._set(self.READY)
             # Stay alive to notice the session ending (revoked, portal restart).
@@ -787,6 +806,27 @@ class PortalKeyboard:
                         time.sleep(SHIFT_SETTLE_S)  # before Auto-Enter or the user's next key
                     except PortalKeyboardError:
                         pass
+
+    def clear_modifiers(self) -> None:
+        """Take off modifiers KDE still counts as held although no key is down.
+
+        Alt and Meta go inside Ctrl: tapped alone they open a menu or the
+        launcher. No Shift, which with Ctrl or Alt can switch the layout.
+        """
+        with self._type_lock:
+            self._key(KEY_LEFTCTRL, True)
+            try:
+                time.sleep(MODIFIER_SETTLE_S)
+                for code in (KEY_LEFTALT, KEY_LEFTMETA):
+                    self._key(code, True)
+                    try:
+                        time.sleep(MODIFIER_SETTLE_S)
+                    finally:
+                        self._key(code, False)
+                    time.sleep(MODIFIER_SETTLE_S)
+            finally:
+                self._key(KEY_LEFTCTRL, False)
+            time.sleep(MODIFIER_SETTLE_S)
 
     def press_keys(self, combo: str, hold_s: float = 0.0,
                    layout: Optional[X11Layout] = None) -> None:
