@@ -707,7 +707,7 @@ class BasicSettingsView:
 
         slot = self._row(
             parent, "Remove repetition loops",
-            description="Removes near-duplicate phrases if speech recognition loops.",
+            description="Keeps one copy when the same words come 5 times in a row.",
             advanced=True,
         )
         self.repetition_var = ctk.BooleanVar(

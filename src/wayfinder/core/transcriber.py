@@ -3144,69 +3144,35 @@ def get_backend(config: dict) -> TranscriptionBackend:
 
 
 def _collapse_whisper_repetitions(text: str) -> str:
-    """
-    Detect and collapse Whisper repetition loops.
+    """Collapse a stuck decode that repeats 2-4 words over and over to one copy.
 
-    Whisper sometimes gets stuck repeating a phrase with slight variations:
-    "Loud noise Lud noise Lou noise Brd usic Bir muic Bird usi"
-
-    This uses a sliding window to detect when consecutive word groups
-    are similar to each other, keeping only the best version.
+    Same bar as the longer loops in chunking.py: LOOP_MIN_RUN copies in a row,
+    word for word (case and punctuation aside). Anything less is speech. Three
+    neighbours that only looked alike used to count, which silently cut "to the
+    store and to the bank and to the post office", phone numbers and lists.
+    A garbled loop left in the text can be seen; missing words can't.
     """
-    import re
-    from difflib import SequenceMatcher
+    from wayfinder.core.chunking import LOOP_MIN_RUN, _loop_norm
 
     words = text.split()
-    if len(words) < 6:
-        return text
-
-    # Try window sizes of 2-4 words to detect repeating patterns
-    for window_size in (2, 3, 4):
-        if len(words) < window_size * 2:
-            continue
-
-        # Slide through words looking for consecutive similar groups
+    changed = False
+    for size in (2, 3, 4):
+        norm = [_loop_norm(word) for word in words]
+        kept = []
         i = 0
-        result_words = []
         while i < len(words):
-            # Get current window
-            if i + window_size > len(words):
-                result_words.extend(words[i:])
-                break
-
-            current = " ".join(words[i:i + window_size]).lower()
-
-            # Look ahead for similar windows
-            repeat_end = i + window_size
-            best_version = " ".join(words[i:i + window_size])
-            best_char_count = sum(len(w) for w in words[i:i + window_size])
-
-            while repeat_end + window_size <= len(words):
-                candidate = " ".join(words[repeat_end:repeat_end + window_size]).lower()
-                ratio = SequenceMatcher(None, current, candidate).ratio()
-
-                if ratio >= 0.55:
-                    # This window is a repetition — keep the version with most total chars
-                    # (longer words = more complete transcription)
-                    candidate_chars = sum(len(w) for w in words[repeat_end:repeat_end + window_size])
-                    if candidate_chars > best_char_count:
-                        best_version = " ".join(words[repeat_end:repeat_end + window_size])
-                        best_char_count = candidate_chars
-                    repeat_end += window_size
-                else:
-                    break
-
-            if repeat_end > i + window_size * 2:
-                # Found 3+ occurrences (a real repetition loop) — keep only the best
-                result_words.extend(best_version.split())
-                i = repeat_end
+            end = i + size
+            while norm[end:end + size] == norm[i:i + size]:
+                end += size
+            if end - i >= size * LOOP_MIN_RUN:
+                kept.extend(words[i:i + size])
+                i = end
+                changed = True
             else:
-                result_words.append(words[i])
+                kept.append(words[i])
                 i += 1
-
-        words = result_words
-
-    return " ".join(words)
+        words = kept
+    return " ".join(words) if changed else text
 
 
 def _collapse_repeated_sentences_for_phrase_match(text: str) -> str:
@@ -3535,9 +3501,8 @@ def clean_whisper_artifacts(
     # e.g., ". . ." at the end becomes nothing
     text = re.sub(r'\s+\.\s*$', '.', text)
     
-    # This heuristic can mistake deliberately dictated lists for repetition.
-    # Keep its established default, but let the user opt out without disabling
-    # the other artifact/silence guards in this function.
+    # Someone may really say the same words five times in a row, so let the
+    # user opt out without disabling the other guards in this function.
     if collapse_repetitions:
         text = _collapse_whisper_repetitions(text)
         # _collapse_whisper_repetitions only tries 2-4 word windows, so a stuck

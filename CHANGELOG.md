@@ -92,6 +92,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   "I went to the.", and with an Ultra style "Turn right." became "Turn ." Aura now
   removes a sound like "um" or "er" only where it is a filler, and leaves words
   such as "the ER" and "6 mm" alone.
+- **Sentences that repeat a pattern are typed whole.** "We need to go to the
+  store and to the bank and to the post office" came out as "We need store and
+  to the post office", and lists and phone numbers could lose words the same
+  way. Aura took them for a stuck speech engine. Now only the same words five
+  times in a row count as stuck. To keep even those, switch off "Remove
+  repetition loops" in Settings.
 - **Aura listens in the language you chose.** With a multilingual speech model,
   Aura still listened in English, so German came out as English. Now it uses
   your language, or detects it if you chose that. "Multilingual" in the welcome

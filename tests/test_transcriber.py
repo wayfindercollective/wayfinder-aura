@@ -1512,13 +1512,39 @@ class TestWhisperArtifactCleanup:
     def test_repetition_cleanup_defaults_on_but_can_be_disabled(self):
         from wayfinder.core.transcriber import clean_whisper_artifacts
 
-        alphabet = "A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, and Z."
-        assert clean_whisper_artifacts(alphabet) != alphabet  # established default
-        assert clean_whisper_artifacts(alphabet, collapse_repetitions=False) == alphabet
+        looped = "He said thank you. " + "Thank you. " * 6 + "Then he left."
+        assert clean_whisper_artifacts(looped) == "He said thank you. Then he left."
+        assert clean_whisper_artifacts(looped, collapse_repetitions=False) == looped
         # The switch affects only loop removal, not other basic artifact guards.
         assert clean_whisper_artifacts(
             "Hello [MUSIC] world.", collapse_repetitions=False
         ) == "Hello world."
+
+    @pytest.mark.parametrize("text", [
+        "We need to go to the store and to the bank and to the post office.",
+        "Please buy the milk, buy the bread, and buy the eggs.",
+        "Call him, call her, call them.",
+        "My number is five five five five five five one two.",
+        "My number is 555 555 555 12.",
+        "No, no, no, no, no, no, I mean it.",
+        "It was very, very, very, very, very, very good.",
+        "I ran and ran and ran and ran until dark.",
+        "Thank you. Thank you. Thank you. Thank you. See you on Monday.",
+        "I like the red one, the blue one, the green one, and the black one.",
+        "Do cats eat bats? Do cats eat bats? And sometimes, do bats eat cats?",
+        "A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, and Z.",
+    ])
+    def test_repeated_words_that_people_say_are_typed_whole(self, text):
+        from wayfinder.core.transcriber import clean_whisper_artifacts
+
+        assert clean_whisper_artifacts(text) == text
+
+    @pytest.mark.parametrize("copy", ["the the", "go home,", "I mean it.", "and then we went"])
+    def test_a_short_stuck_loop_becomes_one_copy(self, copy):
+        from wayfinder.core.transcriber import clean_whisper_artifacts
+
+        looped = f"Before that {' '.join([copy] * 8)} Afterwards nothing."
+        assert clean_whisper_artifacts(looped) == f"Before that {copy} Afterwards nothing."
 
     def test_a_sentence_length_repetition_loop_is_collapsed(self):
         from wayfinder.core.transcriber import clean_whisper_artifacts
