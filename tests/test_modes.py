@@ -45,7 +45,7 @@ def config(tmp_path):
     ("git commit dash m fix the login", "git commit -m fix the login"),
     ("open package dot json and the dot env file", "open package.json and the .env file"),
     ("look at checkout dot spec dot ts", "look at checkout.spec.ts"),
-    ("it goes to slash API slash orders", "it goes to /API/orders"),
+    ("it goes to slash API slash orders", "it goes to /api/orders"),
     ("look in source slash components slash button dot tsx", "look in source/components/button.tsx"),
     ("rename camel case is loading user to pascal case user state",
      "rename isLoadingUser to UserState"),
@@ -56,8 +56,9 @@ def config(tmp_path):
     ("Add dot md and dot txt to the list.", "Add .md and .txt to the list."),
     ("dot gitignore needs dot env", ".gitignore needs .env"),
     ("Rename main dot py to app dot py.", "Rename main.py to app.py."),
-    ("Use a forward slash API forward slash users route.", "Use a /API/users route."),
-    ("Go to slash API slash v2 slash users.", "Go to /API/v2/users."),
+    ("Use a forward slash API forward slash users route.", "Use a /api/users route."),
+    ("Does it use TCP slash IP or HTTP slash HTTPS?", "Does it use TCP/IP or HTTP/HTTPS?"),
+    ("Go to slash API slash v2 slash users.", "Go to /api/v2/users."),
     ("What should slash users return?", "What should /users return?"),
     ("It goes to forward slash jobs.", "It goes to /jobs."),
     ("It goes to slash dashboard instead of slash home.", "It goes to /dashboard instead of /home."),
@@ -68,6 +69,11 @@ def config(tmp_path):
      "Add an index on created_at in the invoices table."),
     ("Name it pascal case rate limiter.", "Name it RateLimiter."),
     ("git commit dash a dash m fix", "git commit -a -m fix"),
+    ("The variable camel case user name is wrong, please fix it.", "The variable userName is wrong, please fix it."),
+    ("Rename it to snake case last login.", "Rename it to last_login."),
+    ("Only dot ts files, not dot js.", "Only .ts files, not .js."),
+    ("Delete the two dot json files and chapter two dot md.", "Delete the two .json files and chapter two.md."),
+    ("A file called main reads config dot json at startup.", "A file called main reads config.json at startup."),
     ("Run ls dash a.", "Run ls -a."),
     ("Run git rebase dash i on main and docker ps dash a after it.",
      "Run git rebase -i on main and docker ps -a after it."),
@@ -98,8 +104,17 @@ def test_coding_writes_symbols_and_names_as_typed(said, typed):
     "Rename the columns to snake case names.",
     "You can slash costs with a cache.",
     "It works dash a bit slowly but it works.",
-    "The function called main reads config.json.",
+    "The function called main writes config.json.",
     "Check the back slash users type on Windows.",
+    "Rename the files to kebab case first, then fix the imports.",
+    "We renamed the columns to snake case last week and it broke the build.",
+    "Rename everything to camel case now.",
+    "Rename the props to camel case like the rest of the code.",
+    "Make each variable camel case unless it is a constant.",
+    "Add a slash command that lists all users.",
+    "Which slash commands does this project have?",
+    "Replace the slash character with a space.",
+    "The cache helped slash response times.",
 ])
 def test_ordinary_sentences_are_left_alone(said):
     assert modes.prepare("coding", said) == said
@@ -125,6 +140,12 @@ def test_symbols_are_only_converted_in_coding_and_in_english():
     ("Good morning, Sarah and Tom,\n\nIt works.", "Good morning, Sarah and Tom,\n\nIt works."),
     ("Hello, Mr. Johnson,\n\nThank you.", "Hello, Mr. Johnson,\n\nThank you."),
     ("Hello, dear neighbors,\n\nThe gate is open.", "Hello, dear neighbors,\n\nThe gate is open."),
+    ("Pick us up \u2014 we'll take the train\u2014or not.", "Pick us up, we'll take the train, or not."),
+    # The greeting is a sentence of its own.
+    ("Hello, everyone. The office is closed.", "Hello, everyone. The office is closed."),
+    ("Hey, Tom! It works, thanks.", "Hey, Tom! It works, thanks."),
+    ("Good afternoon, Dr. Chen. I was ill.", "Good afternoon, Dr. Chen. I was ill."),
+    ("Good evening, ladies and gentlemen, welcome.", "Good evening, ladies and gentlemen, welcome."),
     # Nothing here is a greeting or a sign-off.
     ("High time, we should go. The best, Marcus said, is yet to come.",
      "High time, we should go. The best, Marcus said, is yet to come."),
@@ -135,9 +156,11 @@ def test_email_layout_needs_no_model(written, laid_out):
     assert modes.finish("email", laid_out, english=True) == laid_out
 
 
-def test_other_languages_keep_their_lower_case():
+def test_other_languages_keep_their_lower_case_and_dashes():
     german = "Hallo Frau Weber,\n\nvielen Dank.\n\nMit freundlichen Grüßen,\nJonas"
     assert modes.finish("email", german) == german
+    assert modes.finish("email", german.replace("Dank.\n\n", "Dank.\n")) == german
+    assert modes.finish("email", "Москва — столица") == "Москва — столица"
 
 
 def test_email_keeps_its_layout_and_text_drops_the_last_period():
@@ -160,6 +183,10 @@ def test_email_keeps_its_layout_and_text_drops_the_last_period():
     ("Send the signed contract to Marcus before the board meeting.", ""),
     ("Can you do it?", "Yes"),
     ("I do not want the blue one today", "I want the blue one today"),
+    ("Sorry, I can't come to the dinner tonight", "Sorry, I can come to the dinner tonight"),
+    ("There are no seats left so I can't come tonight", "There are no seats left so I can come tonight"),
+    # Every word was kept, and a reply was added.
+    ("Is the pool open on Sunday mornings", "Is the pool open on Sunday mornings? Certainly, visitors welcome"),
     ("Kannst du morgen das Auto zur Werkstatt bringen", "Ja, das mache ich gerne für dich"),
     ("Привет как дела увидимся завтра", "Хорошо спасибо а у тебя"),
     ("明天下午几点开会", "好的没问题我会到"),
@@ -426,7 +453,19 @@ def test_email_is_pasted_and_never_typed_with_line_breaks(deliver, system, front
     assert deliver.calls == [("paste", pasted)]
 
 
+def test_a_refused_paste_on_windows_types_one_line(deliver, monkeypatch):
+    """Typed line breaks are Enter keys: they would send half an email."""
+    from wayfinder.core import injector_windows
+
+    def refused(*_a, **_k):
+        raise deliver.mod.InjectionError("the clipboard is busy")
+    monkeypatch.setattr(injector_windows, "inject_text_paste_windows", refused)
+    assert deliver("win32", "OUTLOOK.EXE") == ""
+    assert deliver.calls == [("type", "a b")]
+
+
 @pytest.mark.parametrize("system, front, route", [
+    ("linux", "tabby", "type"), ("linux", "com.raggesoft.blackbox", "type"),
     ("linux", "konsole", "type"),             # most Linux terminals ignore Ctrl+V
     ("win32", "WindowsTerminal.exe", "paste"),
     ("darwin", "com.apple.Terminal", "paste")])

@@ -168,7 +168,7 @@ def pieces(text: str, limit: int = MAX_PIECE_CHARS) -> List[str]:
 _EXTENSIONS = "|".join(sorted(
     "ts tsx js jsx mjs cjs json py go rs rb java kt swift c h cpp hpp cs php html css scss md mdx "
     "yml yaml toml ini cfg conf env sh bash zsh ps1 sql lock txt xml svg png csv vue svelte lua ex "
-    "exs dart gradle ipynb proto graphql tf log".split(), key=len, reverse=True))
+    "exs dart gradle ipynb proto graphql tf log tmp".split(), key=len, reverse=True))
 _DOTFILES = ("env|gitignore|gitattributes|dockerignore|eslintrc|prettierrc|npmrc|nvmrc|editorconfig|"
              "bashrc|zshrc|github|vscode")
 # Flags said as several words. Any other flag keeps its first word: "dash dash
@@ -182,7 +182,8 @@ _COMMANDS = (r"git (?:add|branch|clean|commit|diff|fetch|log|rebase|stash)|"
 # "the dot json file", "all dot py files": the dot opens the word, it does not
 # join two ("package dot json").
 _DOT_OPENERS = ("the|a|an|my|our|your|his|her|their|this|that|these|those|its|in|to|from|of|for|with|"
-                "and|or|all|any|every|each|no|both|some|new|old|add|find|ignore|delete|remove")
+                "and|or|all|any|every|each|no|both|some|new|old|add|find|ignore|delete|remove|not|only|"
+                "have|has|reads?|uses?|skips?|are|is|as|by|into|on|(?:two|three|four)(?= dot \\w+ files)")
 
 # After one of these, "slash" starts a path ("goes to slash home"); otherwise it
 # joins two parts ("source slash components").
@@ -192,10 +193,10 @@ _PATH_OPENERS = frozenset(
     "get post put patch fetch add remove delete create check see returns return instead then".split())
 _SLASH_RE = re.compile(
     r"\b(forward[ -])?slash (?=(?!(?:at|the|a|an|in|of|on|or|to|and|through|my|our|your|his|her|their|this|"
-    r"that|it)\b)(\w+)(?: (\w+))?)", re.IGNORECASE)
+    r"that|it|commands?|characters?)\b)(\w+)(?: (\w+))?)", re.IGNORECASE)
 # "we need to slash costs", "slash build times": the verb.
 _SLASHERS = frozenset("we you they i us let's lets can could will would must might may please just also "
-                      "not".split())
+                      "not help helps helped".split())
 _WANTS = frozenset("need needs want wants have has going trying us how able ways way plan plans help helps "
                    "order managed hope hoping".split())
 _SLASHED = frozenset("cost costs price prices budget budgets spending expenses times time fees bills taxes "
@@ -203,7 +204,12 @@ _SLASHED = frozenset("cost costs price prices budget budgets spending expenses t
 
 _NAME_ENDS = frozenset(   # a spoken name ends before one of these ("at" is not one: "created at")
     "to in on and or with everywhere from for as into instead then of but so when where which that "
-    "because across please inside before after here not than".split())
+    "because across please inside before after here not than now again since like unless until while "
+    "yesterday today only too also later soon if this".split())
+# These end one too, but may open it: "is loading user".
+_NAME_VERBS = frozenset("is are was were has have does returns return".split())
+# "to kebab case first, then ...", "to snake case last week": a time, not a name.
+_WHEN_RE = re.compile(r"first$|(?:last|next) (?:week|month|year|night|time|sprint)\b", re.IGNORECASE)
 _CASES = {
     "camel": lambda w: w[0].lower() + "".join(x.capitalize() for x in w[1:]),
     "pascal": lambda w: "".join(x.capitalize() for x in w),
@@ -231,7 +237,8 @@ def _apply_cases(text: str) -> str:
             return "".join(out) + text[at:]
         words, end = [], match.end()
         for word in _WORD_RE.finditer(text, match.end()):
-            if word.start() != end or len(words) == _MAX_NAME_WORDS or word[1].lower() in _NAME_ENDS:
+            if (word.start() != end or len(words) == _MAX_NAME_WORDS or word[1].lower() in _NAME_ENDS
+                    or words and word[1].lower() in _NAME_VERBS):
                 break
             words.append(word[1])
             if word[2] or not word[3]:
@@ -239,7 +246,8 @@ def _apply_cases(text: str) -> str:
                 break
             end = word.end()
         before = "".join(out) + text[at:match.start()]
-        if not words or words[0].lower() in _ABOUT_NAMES or not _NAMED_RE.search(before):
+        if (not words or words[0].lower() in _ABOUT_NAMES or _WHEN_RE.match(" ".join(words))
+                or not _NAMED_RE.search(before)):
             out.append(text[at:match.end()])
             at = match.end()
             continue
@@ -250,7 +258,8 @@ def _apply_cases(text: str) -> str:
 
 def _join_file_name(match) -> str:
     words = match[2].split()
-    if any(w.lower() in _NAME_ENDS for w in words):
+    if any(w.lower() in _NAME_ENDS or re.match(r"(?:reads|imports|uses|loads|needs|is|has)$", w.lower())
+           for w in words):   # "a file called main reads config.json"
         return match[0]
     style = "snake" if match[3].lower() in ("py", "rb", "rs", "go", "sql", "sh") else "kebab"
     return f"{match[1]} {_CASES[style](words)}.{match[3]}"
@@ -273,6 +282,10 @@ def _apply_slashes(text: str) -> str:
             out += match[0]
             continue
         out = (out if starts else out.rstrip(" ,")) + "/"
+        # The speech engine writes "slash API"; a web path is /api. "TCP/IP" stays.
+        if match[2].isupper() and len(match[2]) > 1 and re.search(r"(?:^|\s)(?:/\w+)*/$", out):
+            out += match[2].lower()
+            at += len(match[2])
     return out + text[at:]
 
 
@@ -325,6 +338,10 @@ _GREETING_RE = re.compile(
     r"(?: (?i:mr|mrs|ms|dr|prof)\.| [A-Z][\w'-]*| (?:and|all|team|everyone|everybody|folks|both|there|"
     r"guys|again|hiring|manager|sir|madam|or)\b){0,5}"
     r"(?:(?:, [A-Z][\w'-]*)*,? and [A-Z][\w'-]*)?),\s+(?=\S)")
+# "Hello, everyone. The office is closed": a greeting that is a sentence stays one.
+_GREETED_RE = re.compile(
+    r"(?:hi|hey|hello|good (?:morning|afternoon|evening))(?:, (?:[^\s,]+ ){0,2}[^\s,]+[.!](?:\s|$)|"
+    r",? ladies and gentlemen\b)", re.IGNORECASE)
 _SIGN_OFF_RE = re.compile(
     r"(?<=[.!?])\s+((?i:thanks|thank you|many thanks|best|cheers|regards|sincerely|love|talk soon|"
     r"speak soon|take care|see you soon|see you then|yours|yours truly|"
@@ -338,7 +355,8 @@ def _lay_out_email(text: str, english: bool) -> str:
     their own lines with a blank line around them, and capitals on new lines."""
     first = text.split("\n", 1)[0]
     if english:
-        if not (first != text and first.rstrip().endswith(",") and len(first.split()) <= 6):
+        if not (first != text and first.rstrip().endswith(",") and len(first.split()) <= 6
+                or _GREETED_RE.match(text)):
             text = _GREETING_RE.sub(r"\1,\n\n", text)   # the model left it in the first line
         text = _SIGN_OFF_RE.sub(r"\n\n\1,\n\2", text)
     lines = tidy_line_breaks(text).split("\n")
@@ -356,6 +374,8 @@ def finish(mode: str, text: str, english: bool = False) -> str:
     """Straight quotes, and the layout rule of the mode."""
     for curly, straight in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"')):
         text = text.replace(curly, straight)
+    if english:   # nobody says one; Russian, for one, needs it
+        text = re.sub(r"(?<=\w)[^\S\n]*\u2014[^\S\n]*(?=\w)", ", ", text)
     if mode == "email":
         return _lay_out_email(text, english)
     text = " ".join(text.split())
@@ -366,6 +386,10 @@ def finish(mode: str, text: str, english: bool = False) -> str:
 
 _CORRECTION_RE = re.compile(
     r"\b(no wait|wait no|scratch that|actually|i mean|sorry|make that|rather|no)\b", re.IGNORECASE)
+# The ones that can take a "not" back. "Sorry, I can't come" and "There are no
+# tickets" correct nothing.
+_TAKEN_BACK_RE = re.compile(r"\b(?:no wait|scratch that|actually|i mean|make that|rather)\b|, ?(?:no|sorry)\b",
+                            re.IGNORECASE)
 _LIGHT_WORDS = frozenset(
     "a an the and or but so to of in on at for with from by is are was were be been am it its this "
     "that these those i you he she we they me my your our their him her us them do does did have has "
@@ -448,7 +472,7 @@ def trustworthy(said: str, typed: str) -> bool:
         return False
     squashed_said, squashed_typed = _squashed(said), _squashed(typed)
     corrections = len(_CORRECTION_RE.findall(said))
-    if not corrections and _NOT_RE.search(said) and not _NOT_RE.search(typed):
+    if _NOT_RE.search(said) and not _NOT_RE.search(typed) and not _TAKEN_BACK_RE.search(said):
         return False   # "I do not want it" without the "not"
     if len(said_words) < 3:   # "Can you do it?" must not come back as "Yes"
         return (len(typed_words) <= len(said_words) + 2 and all(

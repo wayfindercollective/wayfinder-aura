@@ -2124,7 +2124,7 @@ def _app_clipboard_reaches(tool: str) -> bool:
 _TERMINAL_RE = re.compile(
     r"term(?:inal|inator)?\d*\b|\bterm|konsole|\bkitty\b|alacritty|tilix|guake|yakuake|ptyxis|ghostty|"
     r"gnome\.console|\bkgx\b|\bwarp\b|rxvt|^foot(?:client)?$|^st(?:-256color)?$|mintty|^cmd\.exe$|"
-    r"powershell|pwsh|conhost|\bhyper\b", re.IGNORECASE)
+    r"powershell|pwsh|conhost|\bhyper\b|\btabby\b|blackbox|^rio$|^putty|^contour$", re.IGNORECASE)
 
 
 def _front_app() -> str:
