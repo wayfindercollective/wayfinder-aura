@@ -9126,6 +9126,7 @@ class WayfinderApp(ctk.CTk):
         if text:
             self.clipboard_clear()
             self.clipboard_append(text)
+            self._restored_copy_held = False   # a dictation, not the user's copy
             self.log("📋 Transcription copied to clipboard")
 
     def _build_earlier_dictations(self, card) -> None:
@@ -26324,6 +26325,7 @@ class WayfinderApp(ctk.CTk):
         self.clipboard_append(text)
         # Tk does not tell a watched write that this one took over from it.
         self._watched_clipboard = ("", None)
+        self._restored_copy_held = False
 
     def _serve_watched_clipboard(self, offset, size) -> str:
         """Somebody fetches the text of _set_clipboard_from_worker(watch=...)."""
@@ -26368,6 +26370,7 @@ class WayfinderApp(ctk.CTk):
                         self._write_tk_clipboard(text)
                     else:
                         self._watched_clipboard = (text, watch)
+                        self._restored_copy_held = False
                         self.selection_handle(self._serve_watched_clipboard,
                                               selection="CLIPBOARD")
                         self.selection_own(selection="CLIPBOARD",
@@ -26410,15 +26413,16 @@ class WayfinderApp(ctk.CTk):
         # GNOME keeps Aura's window told, and so does KWin while an X11 program is
         # in front. Otherwise the window may read an old clipboard. Another X11
         # program's copy is still taken (it is old only if something was copied in
-        # a Wayland program since), but never what Aura itself put there, which is
-        # often the last dictation.
+        # a Wayland program since), and so is that copy after Aura put it back,
+        # but never a dictation Aura put there itself.
         sure = bool(kind) or wayland_clipboard.own_window_sees_it()
         done = threading.Event()
         value = [None]
 
         def _get():
             try:
-                if sure or not self._aura_holds_x11_clipboard():
+                if (sure or getattr(self, "_restored_copy_held", False)
+                        or not self._aura_holds_x11_clipboard()):
                     value[0] = self.clipboard_get(**({"type": kind} if kind else {}))
             except Exception:
                 pass
@@ -26440,10 +26444,6 @@ class WayfinderApp(ctk.CTk):
         made in between stays. True when it restored."""
         from wayfinder.core import wayland_clipboard
 
-        # Tk 8.6 would hand a long text with an emoji back broken: better to leave
-        # the dictation there than to change what the user had copied.
-        if tk.TkVersion < 9 and _long_with_emoji(previous):
-            return False
         # Aura's window is not told of a copy made while another is in front.
         real = wayland_clipboard.desktop_read(timeout=timeout)
         if real is not None and real.text != pasted:
@@ -26458,6 +26458,7 @@ class WayfinderApp(ctk.CTk):
                 if (real is not None or (held == pasted and not watch.lost)
                         or self.clipboard_get() == pasted):
                     self._write_tk_clipboard(previous)
+                    self._restored_copy_held = True
                     self.update_idletasks()
                     restored[0] = True
             except Exception:

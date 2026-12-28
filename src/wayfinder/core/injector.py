@@ -1897,7 +1897,11 @@ def _take_off_modifiers(stuck: "bool | None") -> None:
 
     def still_held():
         time.sleep(_MODIFIER_ECHO_S)
-        _require_modifier_release()   # a key really held meanwhile is not a stuck one
+        try:
+            _require_modifier_release()   # a key really held meanwhile is not a stuck one
+        except InjectionError as e:
+            e.uncertain_delivery = True   # KWin was not asked again: no other tool types
+            raise
         return kwin_keys.stuck_modifiers()
 
     if not still_held():

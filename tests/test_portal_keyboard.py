@@ -756,6 +756,48 @@ def test_a_key_still_held_after_the_tap_is_not_typed_into(portal_ready, monkeypa
     assert wait >= 0.25 and slow >= 0.3     # longer than the latest echo measured
 
 
+def test_a_key_pressed_after_the_tap_stops_every_other_tool_too(portal_ready, monkeypatch):
+    """No other tool asks KWin, so it would type into a modifier still stuck."""
+    import wayfinder.core.injector as injector
+    from wayfinder.core import kwin_keys
+    checks = []
+
+    def release(*_a):
+        checks.append(1)
+        if len(checks) > 1:   # held down by hand while the tap echoed
+            raise injector.InjectionError("A Shift, Ctrl, Alt, or Super key is still held.")
+
+    monkeypatch.setattr(kwin_keys, "stuck_modifiers", lambda *_a: True)
+    monkeypatch.setattr(injector, "_require_modifier_release", release)
+    monkeypatch.setattr(injector, "_MODIFIER_ECHO_S", 0)
+    monkeypatch.setattr(injector, "_fallback_after_portal_error",
+                        lambda err: pytest.fail(f"another tool would type it: {err}"))
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    with pytest.raises(injector.InjectionError, match="still held") as e:
+        injector._inject_text_type_linux("Our bus")
+    assert e.value.uncertain_delivery and portal_ready.typed == []
+
+
+def test_a_portal_that_dies_during_the_tap_hands_over_to_the_next_tool(portal_ready,
+                                                                       monkeypatch):
+    import wayfinder.core.injector as injector
+    from wayfinder.core import kwin_keys
+
+    def dies(settle_s=None):
+        raise pk.PortalKeyboardError("gone")
+
+    monkeypatch.setattr(portal_ready, "clear_modifiers", dies)
+    monkeypatch.setattr(kwin_keys, "stuck_modifiers", lambda *_a: True)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    _selection_without_a_failed_portal(monkeypatch, portal_ready)
+    used = []
+    monkeypatch.setattr(injector, "_inject_text_xdotool",
+                        lambda text, speed, target: used.append(text))
+    injector._inject_text_type_linux("hello")
+    assert used == ["hello"] and portal_ready.typed == []
+    assert "did not reach the desktop" in portal_ready.failed
+
+
 @pytest.mark.parametrize("held", [False, True], ids=["cleared", "still held"])
 def test_an_email_paste_takes_a_stuck_key_off_first(portal_ready, monkeypatch, held):
     """An email is pasted, not typed: with Alt stuck, Ctrl+V pasted nothing and

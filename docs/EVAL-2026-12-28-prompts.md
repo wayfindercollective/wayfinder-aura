@@ -145,8 +145,13 @@ One case is left there: after a copy in an X11 app and a later one in a Wayland
 app, the X11 window still reads the X11 copy, and that older text comes back.
 The clipboard portal would close it and is not used yet.
 
-Tk 8.6, which the Flatpak uses, can cut a long text in the middle of an emoji
-when it hands it out, so such a text is not put back.
+A copy Aura has put back is trusted on the next dictation too, so it comes back
+after every dictation in a row. A dictation, also one copied with the Copy
+button, is never taken for the user's copy.
+
+Tk 8.6, which the Flatpak uses, can damage one emoji of a long text it hands
+out, when the emoji happens to straddle a 4,000-byte step. Such a copy is still
+put back: holding it back lost the whole copy every time.
 
 ## KDE's stuck modifiers
 
@@ -180,6 +185,10 @@ Sentences that arrived whole, Alt or Ctrl stuck, on 6.7.6 and 6.8.4 together:
 At 0.1 s the one-tap runs mostly could not be set up, the key being stuck from
 the run before, so only 4 count. An email paste gets the same check before its
 Ctrl+V.
+
+The table is typed sentences only. With a late echo an email's Ctrl+V can type
+"v" instead of pasting, stuck key or not. That is older behaviour, not changed
+here. The test keyboard delays only the modifiers, so a real one may not do it.
 
 An echo later than the 0.3 s Aura waits for it (0.8 s in the test) still loses
 the text unnoticed. The latest seen on a busy desktop was about 0.1 s.

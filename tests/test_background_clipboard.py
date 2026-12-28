@@ -38,12 +38,18 @@ class _Compositor:
         self.server.bind(self.path)
         self.server.listen()
         self.held = []
-        threading.Thread(target=self._accept, daemon=True).start()
+        self.closing = False
+        self.accepting = threading.Thread(target=self._accept, daemon=True)
+        self.accepting.start()
 
     def copy(self, text, types=_TEXT):
         self.text, self.types = text, types
 
     def close(self):
+        self.closing = True                         # wake the accept thread and see it end
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as wake:
+            wake.connect(self.path)
+        self.accepting.join(5)
         self.server.close()
         for fd in self.held:
             os.close(fd)
@@ -54,6 +60,9 @@ class _Compositor:
             try:
                 conn, _ = self.server.accept()
             except OSError:
+                return
+            if self.closing:
+                conn.close()
                 return
             threading.Thread(target=self._serve, args=(conn,), daemon=True).start()
 
@@ -211,6 +220,8 @@ class _Background:
     def clipboard_get(self, type=None):
         if self.other_x11 is not None:
             return self.other_x11
+        if self.serve:                      # a watched write holds it
+            return self.serve("0", "4000")
         return self.own_text                # stale once a Wayland program has copied
 
     def selection_handle(self, serve, selection):
@@ -263,11 +274,13 @@ def aura(monkeypatch, compositor):
     import wayfinder_main
 
     app = _Background(compositor)
+    app.log = lambda *_a: None
     monkeypatch.setitem(sys.modules, "Xlib", _x_server(
         lambda: 0x400001 if app.other_x11 is not None else 0x200007))
     for name in ("_write_tk_clipboard", "_serve_watched_clipboard", "_set_clipboard_from_worker",
                  "_aura_holds_x11_clipboard",
-                 "_get_clipboard_from_worker", "_restore_clipboard_from_worker"):
+                 "_get_clipboard_from_worker", "_restore_clipboard_from_worker",
+                 "_copy_dictation"):
         method = getattr(wayfinder_main.WayfinderApp, name)
         setattr(app, name, method.__get__(app))
     monkeypatch.setattr(portal_keyboard, "host_is_wayland_desktop", lambda: True)
@@ -315,6 +328,32 @@ def test_an_x11_programs_copy_comes_back_where_the_desktop_cannot_say(aura, comp
     assert compositor.text == "copied in an X11 program"
 
 
+def test_an_x11_copy_comes_back_after_every_dictation_in_a_row(aura, compositor):
+    """After the first restore Aura itself holds that copy: it was then refused,
+    and the second dictation stayed on the clipboard."""
+    compositor.manager = None                       # the Flatpak on KDE
+    aura.x11_copy("copied in an X11 program")
+    for dictation in ("first", "second", "third"):
+        aura.paste(dictation)
+        assert compositor.text == "copied in an X11 program", dictation
+
+
+@pytest.mark.parametrize("by", ["a paste that stayed", "a watched write", "the Copy button"])
+def test_a_dictation_written_after_a_restore_is_not_put_back(aura, compositor, by):
+    compositor.manager = None
+    aura.x11_copy("copied in an X11 program")
+    aura.paste("first")                             # restored: Aura holds the copy
+    if by == "a paste that stayed":
+        aura._write_tk_clipboard("an older dictation")
+    elif by == "a watched write":
+        assert aura._set_clipboard_from_worker("an older dictation", watch=injector.PasteWatch())
+    else:
+        aura._copy_dictation("an older dictation")
+    compositor.copy("copied in a Wayland program")  # Aura is not told
+    aura.paste("the new dictation")
+    assert compositor.text != "an older dictation"
+
+
 @unix_only
 def test_what_the_window_holds_is_asked_for_by_kind(aura, compositor):
     compositor.copy("", types=("image/png",))
@@ -343,15 +382,15 @@ def test_a_watched_write_that_was_taken_over_protects_nothing(aura, compositor):
 
 
 @unix_only
-@pytest.mark.parametrize("tk_version, restored", [(8.6, False), (9.0, True)])
-def test_a_long_text_with_emoji_is_not_handed_back_broken(aura, compositor, monkeypatch,
-                                                          tk_version, restored):
+def test_a_long_copy_with_emoji_comes_back_on_the_old_tk_too(aura, compositor, monkeypatch):
+    """Tk 8.6 rarely damages one emoji of such a text; leaving the dictation
+    there instead lost the whole copy every time."""
     import wayfinder_main
 
-    monkeypatch.setattr(wayfinder_main.tk, "TkVersion", tk_version)
+    monkeypatch.setattr(wayfinder_main.tk, "TkVersion", 8.6)
     compositor.copy("the dictation")
-    assert aura._restore_clipboard_from_worker("the dictation", "party 🎉 " * 500) is restored
-    assert (compositor.text == "the dictation") is not restored
+    assert aura._restore_clipboard_from_worker("the dictation", "party 🎉 " * 500)
+    assert compositor.text == "party 🎉 " * 500
 
 
 @unix_only
