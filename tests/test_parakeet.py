@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 import wave
 from pathlib import Path
+from queue import Queue
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -17,7 +21,7 @@ import wayfinder_main as wm
 
 from wayfinder import config as app_config
 from wayfinder import models_cdn
-from wayfinder.core import parakeet, transcriber
+from wayfinder.core import parakeet, setup, transcriber
 from wayfinder.core.transcriber import (
     ParakeetCppBackend,
     RequestAbandoned,
@@ -26,6 +30,7 @@ from wayfinder.core.transcriber import (
     WhisperServerBackend,
     get_backend,
 )
+from wayfinder.utils.fs_security import cleanup_app_temp_dir, get_app_temp_dir
 
 REPO = Path(__file__).resolve().parent.parent
 MODEL_FILE = f"ggml-{parakeet.MODEL_ID}.bin"
@@ -39,7 +44,9 @@ def licence(monkeypatch, *features):
 
 
 @pytest.fixture(autouse=True)
-def fresh_engine_state(monkeypatch):
+def fresh_engine_state(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))   # Aura's temp folder
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setattr(transcriber, "_CPU_FALLBACK_ACTIVE", {})
     monkeypatch.setattr(transcriber, "_gpu_retry_state", {})
     monkeypatch.setattr(transcriber, "_parakeet_notices", set())
@@ -285,6 +292,147 @@ def test_a_run_cut_short_by_the_callers_budget_marks_nothing(install, monkeypatc
     assert transcriber._CPU_FALLBACK_ACTIVE == {}
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a shell script stands in for parakeet-cli")
+def test_a_hung_graphics_card_costs_one_wait_and_no_dictation(install, monkeypatch, audio):
+    licence(monkeypatch, *ULTRA)
+    calls = install.bin / "calls.log"
+    (install.bin / "parakeet-cli").write_text(
+        "#!/bin/sh\n"
+        f'echo "$*" >> "{calls}"\n'
+        'case " $* " in *" -ng "*) echo "cpu words";; *) exec sleep 30;; esac\n')
+    # The app's 120 s timer and the GPU's 45 s limit, scaled down.
+    monkeypatch.setattr(ParakeetCppBackend, "GPU_ATTEMPT_LIMIT", 3.0)
+    install.config["timeout"] = 8
+    backend = get_backend(install.config)
+
+    def dictate():
+        app_timer = threading.Timer(6, WhisperServerBackend.abandon_requests)
+        app_timer.start()
+        try:
+            with transcriber.dictation_requests(WhisperServerBackend.request_token()):
+                return backend.transcribe(audio)
+        finally:
+            app_timer.cancel()
+
+    assert dictate() == "cpu words"
+    assert dictate() == "cpu words"
+    on_processor = [run.split()[-1] == "-ng" for run in calls.read_text().splitlines()]
+    assert on_processor == [False, True, True]
+
+
+@pytest.mark.parametrize("seconds", [5, 29, 100, 600])
+def test_the_gpu_attempt_gives_up_a_minute_before_the_apps_timer(
+        install, monkeypatch, tmp_path, seconds):
+    licence(monkeypatch, *ULTRA)
+    long_audio = recording(tmp_path / "r.wav", seconds=seconds)[0]
+    runs = Runs(monkeypatch, subprocess.TimeoutExpired("parakeet-cli", 1),
+                lambda cmd: done("x\n" * cmd.count("-f")))
+    delays = []
+    app = SimpleNamespace(
+        config={}, session_generation=0, chunked_recorder=None,
+        recorder=SimpleNamespace(get_duration=lambda: seconds),
+        after=lambda ms, _fn: delays.append(ms / 1000), _cancel_processing_watchdog=lambda: None)
+    app._processing_extra_s = wm.WayfinderApp._long_audio_extra_s(app)
+    wm.WayfinderApp._start_processing_watchdog(app)
+    get_backend(install.config).transcribe(long_audio)
+    gpu, cpu = [kwargs["timeout"] for _cmd, kwargs in runs.calls]
+    assert gpu <= delays[0] - 60
+    assert cpu == 120 + 15 * transcriber.extra_windows(seconds)
+
+
+def test_a_graphics_card_run_that_used_its_whole_limit_falls_back(install, monkeypatch, audio):
+    licence(monkeypatch, *ULTRA)
+    hung = subprocess.TimeoutExpired("parakeet-cli", 45)
+    hung.execution_budget = 44.9   # what run_tracked records: it had all 45 s
+    Runs(monkeypatch, hung, done("on the processor\n"))
+    assert get_backend(install.config).transcribe(audio) == "on the processor"
+
+
+def whisper_cli_backend(install, use_gpu=True):
+    return WhisperCppBackend(
+        whisper_binary=install.config["whisper_binary"],
+        model_path=str(install.models / "ggml-base.en.bin"), use_gpu=use_gpu)
+
+
+def whisper_runs(monkeypatch, *results):
+    """Runs that answers whisper-cli's --help probe apart from its two attempts."""
+    answers, heard = list(results), []
+
+    def answer(cmd):
+        if "--help" in cmd:
+            return done("")
+        heard.append(cmd)
+        return answers.pop(0)
+
+    return Runs(monkeypatch, answer), heard
+
+
+def test_whisper_keeps_its_full_limit_on_the_graphics_card(install, monkeypatch, audio):
+    program(install.bin / "whisper-cli-cpu")
+    runs, heard = whisper_runs(
+        monkeypatch, subprocess.TimeoutExpired("whisper-cli", 120), done("ok\n"))
+    assert whisper_cli_backend(install).transcribe(audio) == "ok"
+    assert [kwargs["timeout"] for cmd, kwargs in runs.calls if cmd in heard] == [120, 120]
+
+
+def test_whisper_still_falls_back_on_a_vulkan_error(install, monkeypatch, audio):
+    program(install.bin / "whisper-cli-cpu")
+    _runs, heard = whisper_runs(
+        monkeypatch, done("", 1, "ggml_vulkan: device lost"), done("on the processor\n"))
+    assert whisper_cli_backend(install).transcribe(audio) == "on the processor"
+    assert heard[1][0] == str(install.bin / "whisper-cli-cpu")
+
+
+@pytest.mark.parametrize("missing,message", [
+    ("binary", "whisper.cpp binary not found"),
+    ("model", "Model file not found"),
+    ("audio", "Audio file not found"),
+])
+def test_whisper_still_checks_its_files_before_running(
+        install, monkeypatch, audio, missing, message):
+    backend = whisper_cli_backend(install)
+    Path({"binary": backend.whisper_binary, "model": backend.model_path,
+          "audio": audio}[missing]).unlink()
+    runs = Runs(monkeypatch, done())
+    with pytest.raises(TranscriptionError, match=message):
+        backend.transcribe(audio)
+    assert runs.calls == []
+
+
+def test_a_missing_program_is_named_parakeet(install, monkeypatch, audio):
+    licence(monkeypatch, *ULTRA)
+    backend = get_backend(install.config)
+    Runs(monkeypatch, FileNotFoundError())
+    with pytest.raises(TranscriptionError, match="Could not execute parakeet.cpp"):
+        backend.transcribe(audio)
+    Path(install.cli).unlink()
+    with pytest.raises(TranscriptionError, match="parakeet.cpp binary not found"):
+        backend.transcribe(audio)
+
+
+def test_after_a_fallback_the_graphics_card_is_tested_and_taken_back(install, monkeypatch, audio):
+    licence(monkeypatch, *ULTRA)
+    healed = []
+
+    def answer(cmd):
+        if "-ng" in cmd:
+            return done("processor\n")
+        if not healed:
+            return done("", -11)
+        return done("card\n" if cmd[cmd.index("-f") + 1] == audio else b"\n")
+
+    Runs(monkeypatch, answer)
+    backend = get_backend(install.config)
+    assert backend.transcribe(audio) == "processor"
+    healed.append(True)
+    transcriber._gpu_retry_state[install.cli]["next_retry"] = 0
+    assert backend.transcribe(audio) == "processor"   # the test runs off to the side
+    for thread in threading.enumerate():
+        if thread.name == "wayfinder-gpu-probe":
+            thread.join(timeout=10)
+    assert backend.transcribe(audio) == "card"
+
+
 def test_quit_and_a_retired_dictation_start_nothing(install, monkeypatch, audio):
     licence(monkeypatch, *ULTRA)
     runs = Runs(monkeypatch, done())
@@ -322,7 +470,7 @@ def test_a_long_recording_is_heard_in_parts_by_one_run(install, monkeypatch, tmp
     assert 110 <= heard["seconds"][0] <= 111  # cut in the pause
     assert heard["audio"] == samples.tobytes()  # nothing lost or repeated
     assert not any(Path(part).exists() for part in heard["parts"])
-    assert runs.calls[0][1]["timeout"] == 120 + 15 * transcriber.extra_windows(310)
+    assert runs.calls[0][1]["timeout"] == 45 + 15 * transcriber.extra_windows(310)
 
 
 def test_a_part_that_was_not_heard_fails_the_whole_recording(install, monkeypatch, tmp_path):
@@ -331,6 +479,81 @@ def test_a_part_that_was_not_heard_fails_the_whole_recording(install, monkeypatc
     Runs(monkeypatch, done("one\ntwo\n", 0, "error: failed to process audio"))
     with pytest.raises(TranscriptionError):
         get_backend(install.config).transcribe(long_audio)
+
+
+def test_a_dictation_retired_while_its_parts_are_cut_starts_nothing(
+        install, monkeypatch, tmp_path):
+    licence(monkeypatch, *ULTRA)
+    long_audio = recording(tmp_path / "long.wav", seconds=250)[0]
+    cut = parakeet._write_parts
+
+    def cut_then_reset(*args):
+        parts = cut(*args)
+        WhisperServerBackend.abandon_requests()
+        return parts
+
+    monkeypatch.setattr(parakeet, "_write_parts", cut_then_reset)
+    runs = Runs(monkeypatch, done())
+    token = WhisperServerBackend.request_token()
+    with transcriber.dictation_requests(token), pytest.raises(RequestAbandoned):
+        get_backend(install.config).transcribe(long_audio)
+    assert runs.calls == []
+    assert list(get_app_temp_dir().iterdir()) == []
+
+
+HOLD_THE_PARTS = """
+import sys, time
+from wayfinder.core import parakeet
+with parakeet.recording_parts(sys.argv[1], 250.0) as parts:
+    print(*parts, "ready", sep="\\n", flush=True)
+    time.sleep(60)
+"""
+
+
+def test_parts_left_by_a_killed_run_go_at_the_next_start(tmp_path):
+    long_audio = recording(tmp_path / "long.wav", seconds=250)[0]
+    child = subprocess.Popen(
+        [sys.executable, "-c", HOLD_THE_PARTS, long_audio], stdout=subprocess.PIPE, text=True,
+        env=dict(os.environ, PYTHONPATH=str(REPO / "src")))
+    try:
+        parts = []
+        for line in child.stdout:
+            if line.strip() == "ready":
+                break
+            parts.append(Path(line.strip()))
+    finally:
+        child.kill()
+        child.wait()
+    assert len(parts) > 1 and all(part.is_file() for part in parts)
+    assert {part.parent for part in parts} == {get_app_temp_dir()}
+    cleanup_app_temp_dir()   # what Aura runs as it starts
+    assert not any(part.exists() for part in parts)
+
+
+@pytest.mark.parametrize("fails", ["the second part", "the temp folder"])
+def test_a_full_disk_hands_over_the_whole_recording(install, monkeypatch, tmp_path, fails):
+    licence(monkeypatch, *ULTRA)
+    long_audio = recording(tmp_path / "long.wav", seconds=250)[0]
+    full = OSError(28, "No space left on device")
+    if fails == "the temp folder":
+        monkeypatch.setattr("wayfinder.utils.fs_security.get_app_temp_dir", Mock(side_effect=full))
+    else:
+        make, made = tempfile.mkstemp, []
+
+        def mkstemp(**kwargs):
+            if made:
+                raise full
+            made.append(make(**kwargs))
+            return made[-1]
+
+        monkeypatch.setattr(tempfile, "mkstemp", mkstemp)
+    left_while_heard = []
+    runs = Runs(monkeypatch, lambda _cmd: left_while_heard.extend(
+        get_app_temp_dir().iterdir()) or done("all of it\n"))
+    assert get_backend(install.config).transcribe(long_audio) == "all of it"
+    cmd = runs.calls[0][0]
+    assert [cmd[i + 1] for i, arg in enumerate(cmd) if arg == "-f"] == [long_audio]
+    assert left_while_heard == []   # the half-written parts free their space first
 
 
 @pytest.mark.parametrize("stdout,passed", [(b"\n", True), (b"", False)])
@@ -378,13 +601,138 @@ def test_the_resident_whisper_server_is_stopped_and_warm_up_loads_nothing(instal
     assert runs.calls == [] and spawned.call_count == 0
 
 
-def test_a_dictation_from_before_a_switch_leaves_the_new_server_alone(install, monkeypatch):
+def test_a_switch_landing_as_parakeet_is_set_up_keeps_the_new_server(install, monkeypatch):
     licence(monkeypatch, *ULTRA)
-    install.config[transcriber.LOAD_EPOCH_KEY] = WhisperServerBackend.load_epoch()
-    WhisperServerBackend.supersede()
-    server = resident_server(monkeypatch, install)
+    stop = WhisperServerBackend.__dict__["shutdown"].__func__
+    servers = []
+
+    def switch_then_stop(cls, before_epoch=None, *, terminal=False):
+        cls.supersede()   # the user picks another model just now
+        servers.append(resident_server(monkeypatch, install))
+        stop(cls, before_epoch, terminal=terminal)
+
+    monkeypatch.setattr(WhisperServerBackend, "shutdown", classmethod(switch_then_stop))
     get_backend(install.config)
+    assert len(servers) == 1 and WhisperServerBackend._server_process is servers[0]
+
+
+def remove_in_model_settings(monkeypatch, app, model_id):
+    """Press Remove twice on *model_id* in the Whisper Models panel."""
+    downloader = MagicMock()
+    downloader.is_installed.side_effect = lambda other: other == model_id
+    downloader.has_only_partial.return_value = False
+    downloader.delete_model.return_value = {"ok": True, "removed": [model_id]}
+    toolkit = MagicMock()
+    monkeypatch.setattr(wm, "ModelDownloader", lambda: downloader)
+    monkeypatch.setattr(wm, "ctk", toolkit)
+    app._settings_loader = app._basic_settings_view = None
+    wm.WayfinderApp.open_model_settings(app)
+    app._show_inline_panel.call_args[0][2](MagicMock(), lambda: None)
+
+    def commands():
+        return [call.kwargs["command"]
+                for call in toolkit.CTkButton.return_value.configure.call_args_list
+                if "command" in call.kwargs]
+
+    next(c for c in commands() if c.__name__ == "show_download")()
+    next(c for c in commands() if c.__name__ == "_arm_remove")()
+    downloader.delete_model.assert_called_once_with(model_id)
+
+
+def switch_in_app(monkeypatch, install, site, target):
+    """Make *target* the model the way the app does it at *site*."""
+    monkeypatch.setattr(wm, "IS_MACOS", False)
+    monkeypatch.setattr(wm, "IS_WINDOWS", False)
+    monkeypatch.setattr(wm, "save_config", Mock())
+    monkeypatch.setattr(
+        wm, "_resolve_whisper_model",
+        lambda name: install.models / name if (install.models / name).is_file() else None)
+    for name in ("_note_speech_model_pick", "_refresh_basic_settings", "_on_speech_model_removed"):
+        monkeypatch.setattr(wm.WayfinderApp, name, lambda *_args: None)
+    monkeypatch.setattr(wm.WayfinderApp, "_defer_model_selection", lambda *_args: False)
+    app = MagicMock()
+    app.config = dict(install.config)
+
+    def model_id(path):
+        return Path(path).name[len("ggml-"):-len(".bin")]
+
+    if site == "picker":
+        wm.WayfinderApp._set_active_whisper_model(app, target)
+    elif site == "tray":
+        wm.WayfinderApp._apply_model_from_tray(app, model_id(target))
+    elif site == "download finished":
+        app._pending_welcome_after_model = False
+        wm.WayfinderApp._on_whisper_model_ready(app, target)
+    else:   # the model in use is removed, and *target* is the one left
+        remove_in_model_settings(monkeypatch, app, model_id(app.config["model_path"]))
+    for thread in threading.enumerate():
+        if thread.name == "wayfinder-server-release":
+            thread.join(timeout=5)
+    assert app.config["model_path"] == target
+    return app
+
+
+SITES = ["picker", "tray", "download finished", "model removed"]
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_picking_parakeet_stops_the_old_server_and_cancels_its_warm_up(install, monkeypatch, site):
+    licence(monkeypatch, *ULTRA)
+    (install.models / "ggml-base.en.bin").unlink()
+    turbo = install.models / TURBO
+    turbo.write_bytes(b"x")
+    install.config.update(model_path=str(turbo), whisper_server_mode=True)
+    resident_server(monkeypatch, install)
+    warm_up = dict(install.config, **wm._server_load_epochs())
+    switch_in_app(monkeypatch, install, site, install.model)
+    assert WhisperServerBackend._server_process is None
+    spawned = Mock(side_effect=OSError("not in a test"))
+    monkeypatch.setattr(transcriber.subprocess, "Popen", spawned)
+    transcriber.warm_up_transcription(warm_up)   # queued before the switch
+    assert spawned.call_count == 0
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_a_late_parakeet_warm_up_leaves_the_new_models_server(install, monkeypatch, site):
+    licence(monkeypatch, *ULTRA)
+    (install.models / "ggml-base.en.bin").unlink()
+    turbo = install.models / TURBO
+    turbo.write_bytes(b"x")
+    install.config["whisper_server_mode"] = True
+    warm_up = dict(install.config, **wm._server_load_epochs())
+    switch_in_app(monkeypatch, install, site, str(turbo))
+    server = resident_server(monkeypatch, install)
+    transcriber.warm_up_transcription(warm_up)
     assert WhisperServerBackend._server_process is server
+
+
+def test_a_switch_between_whisper_models_moves_no_epoch(install, monkeypatch):
+    licence(monkeypatch, *ULTRA)
+    turbo = install.models / TURBO
+    turbo.write_bytes(b"x")
+    install.config["model_path"] = str(turbo)
+    epoch = WhisperServerBackend.load_epoch()
+    switch_in_app(monkeypatch, install, "picker", str(install.models / "ggml-base.en.bin"))
+    assert WhisperServerBackend.load_epoch() == epoch
+
+
+# --- finding 5 ---------------------------------------------------------------
+
+@pytest.mark.parametrize("use_gpu,installed,chosen", [
+    (False, [TURBO, "ggml-small.en.bin", "ggml-base.en.bin"], "ggml-small.en.bin"),
+    (False, [TURBO, "ggml-base.en.bin"], "ggml-base.en.bin"),
+    (False, [TURBO], TURBO),
+    (True, [TURBO, "ggml-small.en.bin", "ggml-base.en.bin"], TURBO),
+])
+def test_the_stand_in_suits_the_processor_or_the_graphics_card(
+        install, monkeypatch, use_gpu, installed, chosen):
+    licence(monkeypatch, *ULTRA)
+    (install.bin / "parakeet-cli").unlink()
+    (install.models / "ggml-base.en.bin").unlink()
+    for name in installed:
+        (install.models / name).write_bytes(b"x")
+    install.config["use_gpu"] = use_gpu
+    assert Path(get_backend(install.config).model_path).name == chosen
 
 
 def test_without_parakeet_cli_an_installed_whisper_model_takes_over(install, monkeypatch):
@@ -455,36 +803,6 @@ def test_a_cpu_only_session_keeps_parakeet(monkeypatch):
     assert session["model_path"] == str(Path("/m/ggml-base.en.bin"))
 
 
-def test_picking_parakeet_stops_the_last_server_at_once(monkeypatch):
-    stopped = []
-    monkeypatch.setattr(WhisperServerBackend, "shutdown", classmethod(
-        lambda cls, before_epoch=None, terminal=False: stopped.append(before_epoch)))
-    wm._release_server_for_parakeet("/m/ggml-base.en.bin")
-    wm._release_server_for_parakeet(f"/m/{MODEL_FILE}")
-    for thread in threading.enumerate():
-        if thread.name == "wayfinder-server-release":
-            thread.join(timeout=5)
-    assert stopped == [WhisperServerBackend._epoch]
-
-
-@pytest.mark.parametrize("method", ["_set_active_whisper_model", "_apply_model_from_tray"])
-def test_both_ways_of_picking_a_model_release_the_server(monkeypatch, method):
-    released = []
-    monkeypatch.setattr(wm, "_release_server_for_parakeet", released.append)
-    monkeypatch.setattr(wm, "save_config", Mock())
-    monkeypatch.setattr(wm, "IS_MACOS", False)
-    monkeypatch.setattr(wm, "_resolve_whisper_model", lambda name: Path("/m") / name)
-    monkeypatch.setattr("wayfinder.license.transcription_model_allowed", lambda *_a: True)
-    for name in ("_note_speech_model_pick", "_refresh_basic_settings"):
-        monkeypatch.setattr(wm.WayfinderApp, name, lambda _self: None)
-    monkeypatch.setattr(wm.WayfinderApp, "_defer_model_selection", lambda _self, _p: False)
-    app = SimpleNamespace(config={}, log=Mock(), get_model_display=lambda: "x",
-                          feature_gate=SimpleNamespace(has_feature=lambda _f: True))
-    argument = f"/m/{MODEL_FILE}" if method == "_set_active_whisper_model" else parakeet.MODEL_ID
-    getattr(wm.WayfinderApp, method)(app, argument)
-    assert released == [str(Path("/m") / MODEL_FILE)]
-
-
 def test_the_app_names_parakeet_and_lists_it_with_its_ratings(monkeypatch):
     path = f"/m/{MODEL_FILE}"
     app = SimpleNamespace(config={"model_path": path}, get_hotkey_display=lambda: "F9")
@@ -517,9 +835,138 @@ def test_the_speed_test_does_not_hand_parakeet_to_whisper(monkeypatch, tmp_path)
     assert "speed test" in app.log.call_args[0][0]
 
 
-def test_a_language_change_in_the_simple_view_keeps_parakeet():
-    from queue import Queue
+def test_the_speed_test_times_the_stand_in_never_parakeet(install, monkeypatch, tmp_path):
+    from wayfinder.core import whisper_timings
 
+    workers, ticks, runs = [], [], []
+
+    class DeferredThread:
+        def __init__(self, target, **_kwargs):
+            workers.append(target)
+
+        def start(self):
+            pass
+
+    def after(ms, fn=None, *args):
+        if fn is not None:
+            (fn(*args) if ms == 0 else ticks.append(fn))
+        return "tick"
+
+    def measure(argv, *_args, **_kwargs):
+        runs.append(argv)
+        return SimpleNamespace(ok=True, seconds=1.0, load_seconds=0.5, wall_seconds=1.5,
+                               returncode=0, stderr_tail="", timing_source="steady",
+                               warmed_ok=True)
+
+    monkeypatch.setattr(wm, "IS_MACOS", True)   # no Linux device probe
+    monkeypatch.setattr(wm, "IS_WINDOWS", False)
+    monkeypatch.setattr(wm.threading, "Thread", DeferredThread)
+    monkeypatch.setattr(wm, "save_config", Mock())
+    monkeypatch.setattr(wm, "_resolve_whisper_model", lambda name: install.models / name)
+    monkeypatch.setattr(wm.BenchmarkRunner, "_find_whisper_binary", lambda self: "/b/whisper-cli")
+    monkeypatch.setattr(wm.BenchmarkRunner, "_find_whisper_cpu_binary", lambda self: None)
+    monkeypatch.setattr(wm.BenchmarkRunner, "run_postprocessing_benchmarks",
+                        lambda self, config, progress_phase=None: {})
+    monkeypatch.setattr(whisper_timings, "measure_transcription", measure)
+    monkeypatch.setattr("wayfinder.utils.platform.get_cache_dir", lambda: tmp_path)
+    app = SimpleNamespace(
+        config={"model_path": install.model, "use_gpu": True, "benchmark_results": {},
+                "benchmark_fastest_processor": "cpu"},
+        feature_gate=SimpleNamespace(has_feature=lambda _f: True),
+        log=Mock(), after=after, after_cancel=lambda _tick: None,
+        benchmark_test_btn=Mock(), benchmark_status_label=Mock(), benchmark_progress=Mock(),
+        _tick_benchmark_bar=lambda: None, _update_benchmark_results_display=Mock(),
+        _refresh_benchmark_tooltips=Mock())
+    wm.WayfinderApp._run_inline_benchmark(app)
+    workers[0]()
+    while ticks:
+        ticks.pop(0)()
+    base = str(install.models / "ggml-base.en.bin")
+    assert runs and all(argv[argv.index("-m") + 1] == base for argv in runs)
+
+
+def test_the_warm_up_claims_no_loaded_model_for_parakeet(install, monkeypatch):
+    licence(monkeypatch, *ULTRA)
+    monkeypatch.setattr(wm, "IS_MACOS", False)
+    monkeypatch.setattr(wm, "IS_WINDOWS", False)
+    monkeypatch.setattr(wm.WayfinderApp, "_gpu_device_ready_for_warm_up", lambda *_args: True)
+    monkeypatch.setattr("wayfinder.core.postprocessor.warm_up_postprocessing", lambda _c: None)
+    app = SimpleNamespace(config=dict(install.config, whisper_server_mode=True), log=Mock(),
+                          _portal_typing_in_play=lambda: True)
+    wm.WayfinderApp._warm_up_transcription(app)
+    for thread in threading.enumerate():
+        if thread.name == "wayfinder-model-warmup":
+            thread.join(timeout=10)
+    assert app.log.call_args_list == []
+
+
+@pytest.mark.parametrize("model,waits,heard", [
+    (MODEL_FILE, False, [""]),
+    ("ggml-base.en.bin", True, ["context", ""]),
+])
+def test_a_parakeet_chunk_neither_waits_for_context_nor_is_heard_twice(
+        install, monkeypatch, model, waits, heard):
+    licence(monkeypatch, *ULTRA)
+    install.config["model_path"] = str(install.models / model)
+    monkeypatch.setattr(wm.WayfinderApp, "_asr_config_for_dictation",
+                        lambda _self: dict(install.config))
+    monkeypatch.setattr(wm.WayfinderApp, "_raw_session_enabled", lambda _self: False)
+    monkeypatch.setattr(wm, "analyze_wav_speech_activity", lambda _path: None)
+    monkeypatch.setattr(wm, "get_wav_duration_seconds", lambda _path: 30.0)
+    contexts, store, slept = [], [], []
+    monkeypatch.setattr(wm, "transcribe_with_config",
+                        lambda *_a, **kw: contexts.append(kw["context"]) or "three short words")
+
+    def the_earlier_chunk_finishes(_seconds):
+        slept.append(True)
+        store.append("the earlier chunk ended with these last few words")
+
+    monkeypatch.setattr(wm.time, "sleep", the_earlier_chunk_finishes)
+    app = SimpleNamespace(chunk_transcription_lock=threading.Lock(), session_generation=0,
+                          event_queue=Queue(), log=Mock())
+    wm.WayfinderApp._transcribe_chunk(app, "chunk.wav", 1, None, store)
+    assert bool(slept) is waits
+    assert [bool(c) for c in contexts] == [bool(c) for c in heard]
+    assert store[1] == "three short words"
+
+
+@pytest.mark.parametrize("engine", ["whisper.cpp", "parakeet.cpp"])
+def test_the_old_processor_advice_covers_both_engines(monkeypatch, engine):
+    monkeypatch.setattr(wm, "IS_FLATPAK", True)
+    monkeypatch.setattr(wm, "processor_problem", lambda: "This processor is too old.")
+    app = SimpleNamespace(config={"transcription_backend": "whisper_cpp"})
+    message = f"Transcription: {engine} failed: illegal instruction"
+    assert wm.WayfinderApp._error_guidance(app, message) == "This processor is too old."
+
+
+@pytest.mark.parametrize("installed,succeeds", [
+    (("whisper-cli.exe", "whisper-server.exe"), True),
+    (("whisper-cli.exe",), False),
+    ((), False),
+])
+@pytest.mark.parametrize("network", [
+    Mock(side_effect=OSError("offline")),
+    Mock(return_value=SimpleNamespace(raise_for_status=lambda: None, content=b"<html>sign in")),
+], ids=["offline", "sign-in page"])
+def test_windows_setup_offline_keeps_a_working_whisper(
+        monkeypatch, tmp_path, installed, succeeds, network):
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
+    for name in installed:
+        program(tmp_path / "whisper.cpp" / "build" / "bin" / name)
+    monkeypatch.setattr("requests.get", network)
+    finished, result = threading.Event(), []
+    setup._download_whisper_binary_windows(
+        lambda _message: None, lambda *args: (result.extend(args), finished.set()))
+    assert finished.wait(timeout=10) and result[0] is succeeds
+
+
+def test_the_download_is_checked_against_the_published_file():
+    info = wm.WHISPER_CPP_MODELS[parakeet.MODEL_ID]
+    assert info["sha256"] == "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e"
+    assert info["size_bytes"] == 668757119
+
+
+def test_a_language_change_in_the_simple_view_keeps_parakeet():
     from wayfinder.state import AppState
     from wayfinder.ui.basic_settings import BasicSettingsController
 

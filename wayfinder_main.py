@@ -214,7 +214,7 @@ from wayfinder.utils.platform import (
 from wayfinder.core.injector import inject_text, InjectionError
 from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder, WarmMic, find_best_input_device, list_input_devices, get_input_device_by_name, AudioCalibrator, is_output_device, preload_audio_processing, SILENCE_PEAK_THRESHOLD, get_wav_duration_seconds, analyze_wav_speech_activity
 from wayfinder.core.transcriber import (
-    RequestAbandoned, TranscriptionError, dictation_requests, transcribe_with_config,
+    RequestAbandoned, TranscriptionError, dictation_requests, heard_by_parakeet, transcribe_with_config,
 )
 from wayfinder.core import parakeet
 from wayfinder.core.postprocessor import process_with_config, get_available_backends, get_tone_options as get_template_names, check_settings_compatibility
@@ -364,18 +364,21 @@ def _model_display_name(path: str) -> str:
     return name
 
 
-def _release_server_for_parakeet(model_path: object) -> None:
-    """Parakeet keeps nothing loaded: stop the last model's whisper-server now,
-    off the Tk thread, not at the next dictation."""
-    if not parakeet.is_parakeet_model(model_path):
+def _retire_for_parakeet(previous: object, model_path: object) -> None:
+    """A switch to or from Parakeet moves the whisper load epoch on every OS, so
+    work set up for the old model (a late warm-up) can neither start a server
+    nor stop the new one's. Parakeet keeps nothing loaded: picking it also stops
+    the last model's whisper-server now, off the Tk thread."""
+    if not (parakeet.is_parakeet_model(previous) or parakeet.is_parakeet_model(model_path)):
         return
     from wayfinder.core.transcriber import WhisperServerBackend
 
     epoch = WhisperServerBackend.supersede()
-    threading.Thread(
-        target=lambda: WhisperServerBackend.shutdown(before_epoch=epoch),
-        daemon=True, name="wayfinder-server-release",
-    ).start()
+    if parakeet.is_parakeet_model(model_path):
+        threading.Thread(
+            target=lambda: WhisperServerBackend.shutdown(before_epoch=epoch),
+            daemon=True, name="wayfinder-server-release",
+        ).start()
 
 
 def _format_model_path_notice(notice: dict) -> tuple[str, bool]:
@@ -10265,7 +10268,8 @@ class WayfinderApp(ctk.CTk):
         if parakeet.is_parakeet_model(model_path_config):
             # The test drives whisper-cli, which cannot load Parakeet.
             stand_in = parakeet.whisper_stand_in(
-                model_path_config, self.config.get("language", "en"), _whisper_model_search_dirs())
+                model_path_config, self.config.get("language", "en"), _whisper_model_search_dirs(),
+                bool(self.config.get("use_gpu", False)))
             if stand_in is None:
                 self.log("⏱️ The speed test times Whisper models, and none is installed.")
                 return
@@ -18125,8 +18129,10 @@ class WayfinderApp(ctk.CTk):
             home = str(Path.home())
             if value.startswith(home):
                 value = "~" + value[len(home):]
+            previous = self.config.get("model_path")
             self.config["model_path"] = value
             WayfinderApp._retire_coreml_preparation(self)
+            _retire_for_parakeet(previous, value)
         self.config["setup_completed"] = True
         save_config(self.config)
         self._hide_setup_cue()
@@ -21402,9 +21408,10 @@ class WayfinderApp(ctk.CTk):
         home = str(Path.home())
         if store.startswith(home):
             store = "~" + store[len(home):]
+        previous = self.config.get("model_path")
         self.config["model_path"] = store
         WayfinderApp._retire_coreml_preparation(self)
-        _release_server_for_parakeet(store)
+        _retire_for_parakeet(previous, store)
         save_config(self.config)
         if hasattr(self, "model_btn"):
             try:
@@ -22081,6 +22088,7 @@ class WayfinderApp(ctk.CTk):
                 )
                 if not points_here:
                     return
+                previous = self.config.get("model_path")
                 # Prefer another still-installed model (download dir first via resolve)
                 fallback = None
                 for mid, info in WHISPER_CPP_MODELS.items():
@@ -22108,6 +22116,7 @@ class WayfinderApp(ctk.CTk):
                     self.config["model_path"] = ""
                     self.log("⚙ Active model was removed — no other models installed")
                 WayfinderApp._retire_coreml_preparation(self)
+                _retire_for_parakeet(previous, self.config.get("model_path"))
                 save_config(self.config)
                 if hasattr(self, "model_btn"):
                     try:
@@ -22447,9 +22456,10 @@ class WayfinderApp(ctk.CTk):
             home = str(Path.home())
             path_str = str(model_path)
             relative_path = "~" + path_str[len(home):] if path_str.startswith(home) else path_str
+            previous = self.config.get("model_path")
             self.config["model_path"] = relative_path
             WayfinderApp._retire_coreml_preparation(self)
-            _release_server_for_parakeet(relative_path)
+            _retire_for_parakeet(previous, relative_path)
             save_config(self.config)
             if IS_MACOS:
                 self._warm_up_transcription(startup=False)
@@ -25316,7 +25326,9 @@ class WayfinderApp(ctk.CTk):
             # chunking. On GPU the previous chunk is almost always done already; on a
             # slow CPU we proceed without context rather than stalling for many seconds.
             context = ""
-            if chunk_index > 0 and not noise:
+            # Parakeet takes no context: no wait and, with none, no re-hear below.
+            if chunk_index > 0 and not noise and not heard_by_parakeet(
+                    WayfinderApp._asr_config_for_dictation(self)):
                 deadline = time.time() + 1.5
                 while True:
                     if gen is not None and gen != self.session_generation:
@@ -26582,7 +26594,7 @@ class WayfinderApp(ctk.CTk):
         def has(*needles: str) -> bool:
             return any(n in m for n in needles)
 
-        if has("whisper.cpp failed") and (IS_APPIMAGE or IS_FLATPAK):
+        if has("whisper.cpp failed", "parakeet.cpp failed") and (IS_APPIMAGE or IS_FLATPAK):
             too_old = processor_problem()
             if too_old:
                 return too_old

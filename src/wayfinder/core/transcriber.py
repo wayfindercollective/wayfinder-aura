@@ -453,7 +453,11 @@ class WhisperCppBackend(TranscriptionBackend):
     Whisper.cpp backend for transcription.
     Supports CPU and GPU (Vulkan/CUDA) acceleration.
     """
-    
+
+    # The most a GPU attempt with a CPU attempt behind it may take, before the
+    # long-recording allowance. None: the full time limit.
+    GPU_ATTEMPT_LIMIT: Optional[float] = None
+
     def __init__(
         self,
         whisper_binary: str = "~/whisper.cpp/build/bin/whisper-cli",
@@ -799,7 +803,7 @@ class WhisperCppBackend(TranscriptionBackend):
 
     def _check_files(self, audio_path: str) -> None:
         if not _existing_file(self.whisper_binary):
-            raise TranscriptionError(f"whisper.cpp binary not found: {self.whisper_binary}")
+            raise TranscriptionError(f"{self.get_name()} binary not found: {self.whisper_binary}")
         if not Path(self.model_path).exists():
             raise TranscriptionError(f"Model file not found: {self.model_path}")
         if not Path(audio_path).exists():
@@ -826,17 +830,21 @@ class WhisperCppBackend(TranscriptionBackend):
             )
 
         result = None
-        full_timeout = float(self.timeout) + _extra_audio_time(audio_path)
+        extra_time = _extra_audio_time(audio_path)
+        full_timeout = float(self.timeout) + extra_time
         for attempt_idx, cmd in enumerate(commands):
             binary = cmd[0]
             is_last = attempt_idx == len(commands) - 1
+            limit = full_timeout
+            if not is_last and self.GPU_ATTEMPT_LIMIT is not None:
+                limit = min(full_timeout, self.GPU_ATTEMPT_LIMIT + extra_time)
             # When a caller (the whisper-server salvage path) passes an absolute
             # deadline, clamp THIS attempt to the time left so a GPU→CPU cascade can't
             # overrun the shared recovery budget. deadline=None keeps the full timeout.
-            attempt_timeout = full_timeout
+            attempt_timeout = limit
             if deadline is not None:
                 import time as _time
-                attempt_timeout = min(full_timeout, deadline - _time.monotonic())
+                attempt_timeout = min(limit, deadline - _time.monotonic())
                 if attempt_timeout <= 0:
                     raise TranscriptionError(
                         f"whisper-cli salvage budget exhausted after {attempt_idx} attempt(s)")
@@ -868,8 +876,8 @@ class WhisperCppBackend(TranscriptionBackend):
                 # out, NOT that the GPU hung — so it must NOT memoize CPU fallback
                 # (that would poison GPU health for every future dictation). Bail
                 # cleanly instead of degrading global state on a false signal.
-                if (deadline is not None and attempt_timeout < full_timeout
-                        or helper_budget_shortened(exc, full_timeout)):
+                if (deadline is not None and attempt_timeout < limit
+                        or helper_budget_shortened(exc, limit)):
                     raise TranscriptionError(
                         f"whisper-cli salvage attempt exceeded its {attempt_timeout:.0f}s budget")
                 if is_last:
@@ -877,7 +885,7 @@ class WhisperCppBackend(TranscriptionBackend):
                 _activate_fallback(f"hung past {attempt_timeout:.0f}s")
                 continue
             except FileNotFoundError:
-                raise TranscriptionError(f"Could not execute whisper.cpp: {binary}")
+                raise TranscriptionError(f"Could not execute {self.get_name()}: {binary}")
             except RequestAbandoned:
                 raise
             except HelpersClosed:
@@ -1011,6 +1019,11 @@ class ParakeetCppBackend(WhisperCppBackend):
     The start checks, GPU to CPU fallback, time limits and GPU re-test are
     WhisperCppBackend's; the command, its output and the failure signs differ.
     """
+
+    # The app stops waiting for a dictation after 120 s, counted from before
+    # this run: a hung GPU must give up in time for the processor to answer and
+    # to be remembered (compare _CLI_SALVAGE_ATTEMPT_TIMEOUT).
+    GPU_ATTEMPT_LIMIT = 45.0
 
     # What parakeet-cli says when the recording, not the engine, is at fault.
     _AUDIO_ERRORS = ("failed to read audio", "failed to read the frames", "no audio data")
@@ -2928,16 +2941,37 @@ def _speech_model_folders() -> list:
     return folders
 
 
-def _parakeet_or_stand_in(config: dict, cli_binary: str, use_gpu: bool, load_epoch: int):
-    """(backend, None) to run Parakeet, or (None, model) for an installed Whisper
-    model to run instead. With neither, a backend that says why."""
-    model_path = config.get("model_path", "")
+def _parakeet_cli(cli_binary: str) -> Optional[str]:
+    """The parakeet-cli that goes with *cli_binary*, if this install has one."""
     binary = parakeet.cli_beside(cli_binary)
     if binary is None:
         # A Windows graphics-card folder without it: the processor build has it.
         from wayfinder.utils.windows_whisper import cpu_twin
 
         binary = parakeet.cli_beside(cpu_twin(cli_binary))
+    return binary
+
+
+def heard_by_parakeet(config: dict) -> bool:
+    """Whether Parakeet hears this dictation, not a stand-in. It takes no
+    context, so hearing something again runs the identical command."""
+    from wayfinder.license import transcription_model_allowed
+
+    model_path = config.get("model_path")
+    return bool(
+        config.get("transcription_backend", "whisper_cpp") == "whisper_cpp"
+        and parakeet.is_parakeet_model(model_path)
+        and transcription_model_allowed(model_path)
+        and parakeet.hears(config.get("language", "en"))
+        and _parakeet_cli(_resolve_whisper_cli_binary(config.get(
+            "whisper_binary", "~/whisper.cpp/build/bin/whisper-cli"))))
+
+
+def _parakeet_or_stand_in(config: dict, cli_binary: str, use_gpu: bool, load_epoch: int):
+    """(backend, None) to run Parakeet, or (None, model) for an installed Whisper
+    model to run instead. With neither, a backend that says why."""
+    model_path = config.get("model_path", "")
+    binary = _parakeet_cli(cli_binary)
     language = config.get("language", "en")
     if not parakeet.hears(language):
         problem = f"{parakeet.NAME} does not hear the language '{language}'"
@@ -2957,12 +2991,11 @@ def _parakeet_or_stand_in(config: dict, cli_binary: str, use_gpu: bool, load_epo
         )
 
     if not problem:
-        # The last model's resident server must not stay loaded, nor finish
-        # starting. After a later switch the server is the new model's: leave it.
-        if load_epoch == WhisperServerBackend.load_epoch():
-            WhisperServerBackend.shutdown()
+        # The last model's resident server must not stay loaded. Only one
+        # started before any later switch: that one is the new model's.
+        WhisperServerBackend.shutdown(before_epoch=load_epoch + 1)
         return _parakeet(), None
-    stand_in = parakeet.whisper_stand_in(model_path, language, _speech_model_folders())
+    stand_in = parakeet.whisper_stand_in(model_path, language, _speech_model_folders(), use_gpu)
     if stand_in is None:
         return _parakeet(f"{problem}, and no installed Whisper model can take over. "
                          "Download one in Settings, under Whisper model catalog."), None

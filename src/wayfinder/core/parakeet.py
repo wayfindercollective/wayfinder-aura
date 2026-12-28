@@ -90,14 +90,18 @@ def cli_beside(whisper_cli: object) -> str | None:
     return str(candidate) if candidate.is_file() else None
 
 
-def whisper_stand_in(model_path: object, language: object, folders) -> tuple[str, str] | None:
+def whisper_stand_in(model_path: object, language: object, folders,
+                     use_gpu: bool) -> tuple[str, str] | None:
     """(path, name) of an installed Whisper model that hears *language*.
 
-    Looks beside the Parakeet model first, then in *folders*.
+    Looks beside the Parakeet model first, then in *folders*. On the processor
+    the big models take far too long, so Small and Base come first.
     """
     english = _language_code(language) == "en"
     searched = [Path(os.path.expanduser(str(model_path or ""))).parent, *map(Path, folders)]
-    for model_id, name in _STAND_INS:
+    order = _STAND_INS if use_gpu else sorted(
+        _STAND_INS, key=lambda stand_in: not stand_in[0].startswith(("small", "base")))
+    for model_id, name in order:
         if model_id.endswith(".en") and not english:
             continue
         for folder in searched:
@@ -126,8 +130,12 @@ def _quietest_cuts(samples, rate: int) -> list[tuple[int, int]]:
     return ranges
 
 
-def _write_parts(audio_path: str, folder: str) -> list[str]:
+def _write_parts(audio_path: str, written: list[str]) -> list[str]:
+    """Cut *audio_path* into plain files in Aura's private temp folder, which the
+    startup purge empties. Each is added to *written* as soon as it exists."""
     import numpy as np
+
+    from wayfinder.utils.fs_security import get_app_temp_dir
 
     with wave.open(str(audio_path), "rb") as source:
         params = source.getparams()
@@ -135,16 +143,24 @@ def _write_parts(audio_path: str, folder: str) -> list[str]:
             return [str(audio_path)]
         frames = source.readframes(params.nframes)
     samples = np.frombuffer(frames, dtype="<i2").reshape(-1, params.nchannels)
-    parts = []
-    for index, (start, end) in enumerate(_quietest_cuts(samples, params.framerate)):
-        part = os.path.join(folder, f"part{index:03d}.wav")
+    folder = get_app_temp_dir()
+    for start, end in _quietest_cuts(samples, params.framerate):
+        handle, part = tempfile.mkstemp(prefix="parakeet-part-", suffix=".wav", dir=folder)
+        os.close(handle)
+        written.append(part)
         with wave.open(part, "wb") as out:
             out.setnchannels(params.nchannels)
             out.setsampwidth(params.sampwidth)
             out.setframerate(params.framerate)
             out.writeframes(samples[start:end].tobytes())
-        parts.append(part)
-    return parts
+    return list(written)
+
+
+def _remove(paths: list[str]) -> None:
+    for path in paths:
+        with contextlib.suppress(OSError):  # the startup purge gets it
+            os.unlink(path)
+    paths.clear()
 
 
 @contextlib.contextmanager
@@ -152,14 +168,19 @@ def recording_parts(audio_path: str, seconds: float | None):
     """The files to hand parakeet-cli for a recording of *seconds*.
 
     A short or unreadable one goes as it is. A long one is cut into temporary
-    parts, removed again on the way out. A full disk leaves it whole.
+    parts, removed again on the way out. Whatever stops the cutting (a full
+    disk), the whole recording is handed over instead.
     """
     if seconds is None or seconds <= PART_SECONDS:
         yield [str(audio_path)]
         return
-    with tempfile.TemporaryDirectory(prefix="aura-parakeet-", ignore_cleanup_errors=True) as folder:
+    written: list[str] = []
+    try:
         try:
-            parts = _write_parts(audio_path, folder)
-        except (OSError, EOFError, ValueError, wave.Error):
+            parts = _write_parts(audio_path, written)
+        except Exception:
+            _remove(written)
             parts = [str(audio_path)]
         yield parts
+    finally:
+        _remove(written)

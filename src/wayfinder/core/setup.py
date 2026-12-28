@@ -930,9 +930,18 @@ def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> No
             import requests
             dest.mkdir(parents=True, exist_ok=True)
             log(f"Downloading prebuilt whisper.cpp ({WHISPER_WINDOWS_BUILD}) for Windows…")
-            resp = requests.get(WHISPER_WINDOWS_URL, timeout=180)
-            resp.raise_for_status()
-            with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+            try:
+                resp = requests.get(WHISPER_WINDOWS_URL, timeout=180)
+                resp.raise_for_status()
+                archive = zipfile.ZipFile(io.BytesIO(resp.content))   # a sign-in page is not one
+            except Exception as e:
+                if not (binary_path.exists() and server_path.exists()):
+                    raise
+                # Only parakeet-cli was missing: offline, Whisper still works.
+                log(f"Could not update whisper.cpp ({e}); keeping the installed one")
+                done(True, str(binary_path))
+                return
+            with archive as zf:
                 for member in zf.namelist():
                     name = os.path.basename(member)
                     # whisper-cli/whisper-server plus every DLL they load.
