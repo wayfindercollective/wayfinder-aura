@@ -4,6 +4,7 @@ someone's dictations can be deleted from the app. Caricature is unchanged."""
 from __future__ import annotations
 
 import json
+import sys
 import types
 from types import SimpleNamespace
 
@@ -141,6 +142,7 @@ def test_learned_files_are_the_ones_that_hold_something(tmp_path, name, content,
     assert path.read_text() == content
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX permissions")
 def test_looking_makes_the_files_private(tmp_path):
     path = tmp_path / "voice_profile.json"
     path.write_text(json.dumps(HISTORY))
