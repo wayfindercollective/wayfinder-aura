@@ -1799,7 +1799,10 @@ class TestShortChunkHeardInHalves:
             def transcribe(backend, audio_path, context=""):
                 paths.append(audio_path)
                 name = audio_path.rsplit(".half-", 1)
-                return self.replies["whole" if len(name) == 1 else "half-" + name[1][0]]
+                reply = self.replies["whole" if len(name) == 1 else "half-" + name[1][0]]
+                if isinstance(reply, BaseException):
+                    raise reply
+                return reply() if callable(reply) else reply
 
         monkeypatch.setattr(transcriber, "get_backend", lambda _config: Backend())
         rng = np.random.default_rng(3)
@@ -1853,6 +1856,27 @@ class TestShortChunkHeardInHalves:
 
         assert self._run_first_chunk(app) == ["The"]
         assert len(heard) == 1
+
+    def test_a_failed_second_listen_keeps_the_original(self, app, heard, tmp_path):
+        self.replies["half-b"] = TimeoutError("timed out")
+
+        assert self._run_first_chunk(app) == ["The"]
+        assert any("hearing it again in halves failed (TimeoutError); kept the original (1 words)"
+                   in message for message in app.logs)
+        assert list(tmp_path.glob("*.half-*")) == [], "halves left behind"
+
+    def test_a_dictation_cancelled_during_the_halves_still_stops(self, app, heard, monkeypatch):
+        from wayfinder.core import transcriber
+        cls = transcriber.WhisperServerBackend
+        monkeypatch.setattr(cls, "_abandoned", cls._abandoned)
+
+        def escape_while_heard():
+            cls.abandon_requests()
+            return self.FIRST
+
+        self.replies["half-a"] = escape_while_heard
+
+        assert self._run_first_chunk(app) == ["[error]"]
 
     @pytest.mark.parametrize("platform", ["macos", "linux"])
     def test_other_platforms_are_unchanged_for_now(self, app, heard, monkeypatch, platform):

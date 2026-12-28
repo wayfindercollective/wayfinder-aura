@@ -25246,6 +25246,14 @@ class WayfinderApp(ctk.CTk):
                 # cleanup already collapses a loop to its first sentence,
                 # which then passes for ordinary speech (Sol loop r1).
                 raws.append(raw[0] if raw else parts[-1])
+        except RequestAbandoned:
+            raise
+        except Exception as e:
+            # A second listen that fails (a timeout under memory pressure)
+            # must not turn the chunk's own text into a failed chunk.
+            self.log(f"✂ Chunk {chunk_index + 1}: hearing it again in halves failed "
+                     f"({type(e).__name__}); kept the original ({len(text.split())} words)")
+            return text
         finally:
             for half in halves:
                 try:
