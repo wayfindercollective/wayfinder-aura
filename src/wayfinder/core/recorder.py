@@ -316,6 +316,64 @@ def analyze_wav_speech_activity(audio_path: str | Path) -> SpeechActivity | None
         return None
 
 
+def split_wav_at_pause(
+    audio_path: str | Path, min_part_seconds: float = 4.0
+) -> tuple[str, str] | None:
+    """Cut a 16-bit PCM WAV in two at its quietest moment near the middle.
+
+    The cut is the centre of the quietest 100 ms in the middle third, so it
+    lands in a pause between words rather than through one. The halves are
+    written beside the file (``<stem>.half-a.wav``, ``<stem>.half-b.wav``)
+    and their paths returned; the caller deletes them. ``None`` when the file
+    can't be read or written, or is too short for two halves of
+    *min_part_seconds*.
+    """
+    try:
+        with wave.open(str(audio_path), "rb") as wav_file:
+            channels = wav_file.getnchannels()
+            rate = wav_file.getframerate()
+            if wav_file.getsampwidth() != 2 or channels < 1 or rate <= 0:
+                return None
+            samples = np.frombuffer(wav_file.readframes(wav_file.getnframes()), dtype="<i2")
+    except (OSError, EOFError, wave.Error, ValueError):
+        return None
+    total = len(samples) // channels
+    min_part = int(min_part_seconds * rate)
+    if total < 2 * min_part or total == 0:
+        return None
+    frames = samples[: total * channels].reshape(total, channels).astype(np.float64)
+    power = (frames ** 2).mean(axis=1)
+    window = max(1, int(rate * 0.1))
+    lo = max(total // 3, min_part)
+    hi = min(2 * total // 3, total - min_part)
+    if hi - lo <= window:
+        cut = total // 2
+    else:
+        running = np.concatenate(([0.0], np.cumsum(power[lo:hi])))
+        energy = running[window:] - running[:-window]
+        cut = lo + int(np.argmin(energy)) + window // 2
+    base = Path(audio_path)
+    halves = (
+        (base.with_name(f"{base.stem}.half-a.wav"), 0, cut),
+        (base.with_name(f"{base.stem}.half-b.wav"), cut, total),
+    )
+    try:
+        for out, start, end in halves:
+            with wave.open(str(out), "wb") as half:
+                half.setnchannels(channels)
+                half.setsampwidth(2)
+                half.setframerate(rate)
+                half.writeframes(samples[start * channels : end * channels].tobytes())
+    except (OSError, wave.Error, ValueError):
+        for out, _start, _end in halves:
+            try:
+                out.unlink()
+            except OSError:
+                pass
+        return None
+    return str(halves[0][0]), str(halves[1][0])
+
+
 def is_output_device(device_name: str) -> bool:
     """Check if a device name matches known output device patterns."""
     name_lower = device_name.lower()

@@ -7,6 +7,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows: long dictations no longer lose their opening.** The speech model sometimes
+  heard the first 30 seconds of speech as one word ("The"), and only the rest of
+  the dictation was typed. Aura now notices when a stretch of speech comes back
+  far too short, the first stretch included, and listens to it again in two
+  halves cut at a pause. It keeps the halves only when they clearly hold more of
+  what you said.
+
 ### Changed
 
 - **Professional, Casual and Dev are now Email, Text and Coding, and they do
