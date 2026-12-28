@@ -47,16 +47,14 @@ from tone_eval.corpus import CORPUS, CORPUS_VERSION                   # noqa: E4
 from tone_eval import metrics as M                                    # noqa: E402
 from tone_eval import report as R                                     # noqa: E402
 
-# ARCHITECTURE.md rule 5 names FIVE tones; "personal" was missing, so it was never
-# exercised by this harness.
-ALL_TONES = ["minimal", "dev", "casual", "professional", "personal"]
+# The four styles named in ARCHITECTURE.md rule 5.
+ALL_TONES = ["minimal", "dev", "casual", "professional"]
 
 # The matrix is ENUMERATED, not a cross-product: a tone x intensity product would
 # produce caricature for every tone, which is not what rule 5 asks for. This is
-# rule 5's five tones at both intensities, plus the reported caricature case.
+# rule 5's four tones, plus the reported caricature case.
 DEFAULT_CELLS = (
     [(t, "standard") for t in ALL_TONES]
-    + [(t, "strong") for t in ALL_TONES]
     + [("casual", "caricature")]
 )
 
@@ -98,7 +96,6 @@ BASE_CONFIG = {
     "llama_cpp_n_gpu_layers": -1,
     "post_processing_temperature": 0.1,
     "post_processing_max_tokens": 1024,
-    "strong_mode": False,
     "caricature_mode": False,
 }
 
@@ -114,7 +111,6 @@ def make_config(tone: str, model_path: str, intensity: str = "standard",
         cfg["llama_cpp_binary"] = _BINARY_OVERRIDE["path"]
     cfg["output_tone"] = tone
     cfg["llama_cpp_model_path"] = os.path.expanduser(model_path)
-    cfg["strong_mode"] = intensity == "strong"
     cfg["caricature_mode"] = intensity == "caricature"
     cfg["llama_cpp_chat_template"] = chat_template
     # force_subprocess keeps the factory off the resident sub-branch; use_gpu
@@ -143,7 +139,7 @@ def preflight(model_path: str, chat_template: str) -> dict:
     from wayfinder.license import get_feature_gate
 
     problems = []
-    cfg = make_config("casual", model_path, "strong", chat_template)
+    cfg = make_config("casual", model_path, "caricature", chat_template)
     backend = get_backend(cfg)
 
     if not isinstance(backend, LlamaCppCliBackend):
@@ -180,9 +176,8 @@ def preflight(model_path: str, chat_template: str) -> dict:
         if not gate.has_feature(feature):
             problems.append(f"licence lacks {feature!r} — {why}")
 
-    # strong/caricature are capped by model tier; a capped model cannot exercise
-    # the modes this change fixes.
-    if backend.intensity != "strong":
+    # Caricature is capped by model tier; a capped model cannot exercise it.
+    if backend.intensity != "caricature":
         problems.append(f"intensity capped to {backend.intensity!r} for this model")
 
     server_binary = None

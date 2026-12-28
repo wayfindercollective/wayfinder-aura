@@ -63,7 +63,6 @@ REGISTRY = [
     "mail",
     "message-circle",
     "terminal",
-    "sparkles",
     "download",
     "check",
     "rotate-ccw",
@@ -80,7 +79,6 @@ STYLE_ICONS = {
     "professional": "mail",
     "casual": "message-circle",
     "dev": "terminal",
-    "personal": "sparkles",
 }
 
 

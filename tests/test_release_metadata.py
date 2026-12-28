@@ -616,7 +616,8 @@ def test_privacy_policy_names_what_the_code_does():
     policy = " ".join((REPO / "PRIVACY.md").read_text(encoding="utf-8").split())
     for fact in (
         "**Groq**, **OpenAI** and **Anthropic** for cleanup",
-        "up to 20 words and short phrases Aura learned",
+        "no longer learns from your dictations",
+        "show a **Delete** button that removes them",
         "kept in the Keychain on a Mac and in Credential Manager on Windows",
         "last 100 dictations",
         "**only three fields**",

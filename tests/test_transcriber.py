@@ -181,7 +181,7 @@ class TestTranscriptionBackends:
         assert backend.custom_vocabulary == []
 
     @pytest.mark.parametrize(
-        "tone", ["minimal", "professional", "casual", "dev", "personal"]
+        "tone", ["minimal", "professional", "casual", "dev"]
     )
     def test_ultra_custom_vocabulary_reaches_backend_in_every_style(
         self, sample_config, monkeypatch, tone

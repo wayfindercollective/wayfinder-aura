@@ -53,7 +53,7 @@ wayfinder-aura/
 │   │   ├── transcriber.py  # Speech-to-text (whisper.cpp, etc.)
 │   │   ├── injector.py     # Text injection (ydotool)
 │   │   ├── postprocessor.py # LLM post-processing
-│   │   └── voice_profile.py  # Personal voice pattern learning
+│   │   └── voice_profile.py  # Finds and deletes what the removed Personal style saved
 │   ├── ui/                 # User interface
 │   │   ├── theme.py        # Colors, fonts, styling
 │   │   ├── components.py   # Reusable widgets (ToolTip, etc.)
@@ -366,7 +366,7 @@ python scripts/benchmark_llama_cpp.py --list
 |------|--------|-------|---------|-----------------|
 | 🔹 TINY | <500M | ⚡⚡⚡ | ⭐ | Minimal cleanup only |
 | 🔸 SMALL | 500M-2B | ⚡⚡ | ⭐⭐⭐ | **Standard mode (recommended)** |
-| 🟢 STANDARD | 2B-7B | ⚡ | ⭐⭐⭐⭐ | Strong mode, caricature |
+| 🟢 STANDARD | 2B-7B | ⚡ | ⭐⭐⭐⭐ | Every style, caricature |
 | 🟣 LARGE | 7B+ | 🐢 | ⭐⭐⭐⭐⭐ | Highest quality |
 
 #### Model Descriptions
@@ -387,7 +387,7 @@ post-processing model); the commands below are only for setting one up by hand.
 
 **Qwen3 4B Instruct 2507** (Wayfinder Ultra — `large_cleanup_models`)
 - Size: 2.5 GB (Q4_K_M) · Params: 4B
-- Best for: Strong and Caricature. Sharpest instruction follower in its class
+- Best for: every style and Caricature. Sharpest instruction follower in its class
 - Note: an *Instruct* SKU — no reasoning latency, unlike thinking 4B models
 - Download: `huggingface-cli download bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf`
 

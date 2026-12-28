@@ -143,7 +143,7 @@ Public tier name: **Ultra only** (not “Premium” in user-facing copy).
 | Overlay + tray | Faster-Whisper backend |
 | Text typed at your cursor | Cloud transcription + cleanup with **user’s** API keys |
 | | Long dictations processed in chunks while you talk |
-| | Tone presets & voice profiles |
+| | Writing styles |
 | | Custom vocabulary |
 
 **Pricing story (must stay consistent with the app)**
@@ -180,7 +180,7 @@ Unsafe / avoid:
 
 ### Hotkeys to advertise
 - **Ctrl+Alt+Space** — start/stop dictation on Linux (Right Option on Mac, Right Alt on Windows)  
-- **Ctrl+Alt+Enter** — cycle styles with Ultra (Normal → Email → Text → Coding → Personal; Fn+Enter on Mac)  
+- **Ctrl+Alt+Enter** — cycle styles with Ultra (Normal → Email → Text → Coding; Fn+Enter on Mac)  
 
 ---
 
@@ -317,7 +317,7 @@ Show: `$29.99` launch · was `$60` (if claimed) · + processing fee as today · 
 ### Ultra bullets (checkout + landing)
 - GPU-accelerated transcription for long sessions  
 - Large & turbo models for higher accuracy  
-- Writing styles (Email, Text, Coding, Personal)  
+- Writing styles (Email, Text, Coding)  
 - Custom vocabulary for names and jargon  
 - Long dictations processed in chunks while you talk  
 - Optional cloud backends with **your** API keys  

@@ -1,8 +1,8 @@
 """The English word tiers load from core/wordlist.txt, and every package ships it.
 
 The tiers used to be a generated 6,500-line Python module. They are data, so
-they live in a data file now; voice_profile imports them on the dictation path,
-so a bundle without the file would break dictation, not just the profile.
+they live in a data file now; the transcriber reads them on the dictation path,
+so a bundle without the file would break dictation.
 """
 
 from __future__ import annotations

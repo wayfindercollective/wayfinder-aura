@@ -258,12 +258,12 @@ REQUIRED_FILLER_REMOVAL_MIN = 0.80
 # metric is meaningless for them: an echoed (buggy) output scores word_retention
 # 1.0 because it contains the whole input, while a CORRECT caricature scores
 # 0.286 — so a relative gate would reject the fix rather than the bug.
-_TRANSFORMATIVE = ("strong", "caricature")
+_TRANSFORMATIVE = ("caricature",)
 
 # Tones that promise word preservation. "professional" is excluded at every
 # intensity because it legitimately replaces slang ("oh thats tight bro nice" ->
 # "Oh, cool, nice." retains 0.4 and is correct).
-_PRESERVING_TONES = ("minimal", "casual", "dev", "personal")
+_PRESERVING_TONES = ("minimal", "casual", "dev")
 
 
 def required_filler_removal(inp: str, out: str, expected: list[str] | None) -> float | None:
@@ -313,7 +313,7 @@ def compute_all(sample: dict, tone: str, inp: str, out: str,
     transformative = intensity in _TRANSFORMATIVE
     passes: dict[str, bool] = {}
     if not transformative:
-        # The whole guide-preservation family is omitted for strong/caricature —
+        # The whole guide-preservation family is omitted for caricature —
         # not just retention. Keeping order/length/new-word/sentence gates active
         # would penalize exactly the transformation those modes exist to produce,
         # and contradicts "caricature has no automated quality metric".
@@ -348,8 +348,7 @@ def compute_all(sample: dict, tone: str, inp: str, out: str,
     # recall, where insertions are free).
     #
     # Standard only — MEASURED across the 198-row matrix: at standard nothing
-    # flags, while strong legitimately drops whole clauses (6 rows) and
-    # caricature adds parody negations (15 rows). Same applicability rule the
+    # flags, while caricature adds parody negations (15 rows). Same applicability rule the
     # preservation family already uses.
     if intensity == "standard":
         passes["negation_preserved"] = negation_delta(inp, out) == 0
@@ -383,11 +382,9 @@ def compute_all(sample: dict, tone: str, inp: str, out: str,
         # that specific class; an insertion budget was tried and cannot, because
         # good rows insert up to 4 content words beyond what slang replacement
         # explains while that inversion inserts only 2.
-        # Standard only. Strong is licensed to restructure, and the threshold was
-        # measured on standard rows alone — MEASURED, applying it to strong failed
-        # 17 of 18 legitimate rewrites. The baseline predates this metric, so the
-        # gate-flip comparison could not see those failures: they were silently
-        # red. Same applicability rule the rest of the preservation family uses.
+        # Standard only: the threshold was measured on standard rows alone, and
+        # caricature is meant to rewrite. Same applicability rule the rest of the
+        # preservation family uses.
         if substitution_applies("casual", intensity):  # i.e. not transformative
             nonslang = nonslang_preservation(inp, out, sample.get("slang"))
             if nonslang is not None:

@@ -88,24 +88,20 @@ def test_ultra_style_selection_persists_and_updates_ui(monkeypatch):
     assert applied == ["professional"]
 
 
-def test_free_strong_and_caricature_toggles_snap_off():
+def test_free_caricature_toggle_snaps_off():
     prompts = []
     app = SimpleNamespace(
         feature_gate=SimpleNamespace(has_feature=lambda _feature: False),
-        config={"strong_mode": False, "caricature_mode": False},
-        strong_mode_var=_Var(True),
+        config={"caricature_mode": False},
         caricature_mode_var=_Var(True),
         _show_premium_prompt=prompts.append,
     )
 
-    wayfinder_main.WayfinderApp._on_strong_mode_toggled(app)
     wayfinder_main.WayfinderApp._set_caricature_mode(app, True)
 
-    assert app.strong_mode_var.get() is False
     assert app.caricature_mode_var.get() is False
-    assert app.config["strong_mode"] is False
     assert app.config["caricature_mode"] is False
-    assert prompts == ["tone_system", "tone_system"]
+    assert prompts == ["tone_system"]
 
 
 def test_direct_style_set_is_also_gated():
@@ -349,19 +345,6 @@ def test_ultra_installed_cleanup_selection_persists(monkeypatch):
 
     assert app.config["llama_cpp_model_path"] == "/models/qwen-4b.gguf"
     assert app.config["llama_cpp_model_requires_feature"] == "large_cleanup_models"
-
-
-def test_free_voice_profile_dialog_and_learning_are_blocked():
-    prompts = []
-    app = SimpleNamespace(
-        feature_gate=SimpleNamespace(has_feature=lambda _feature: False),
-        _show_premium_prompt=prompts.append,
-    )
-
-    wayfinder_main.WayfinderApp.open_voice_profile_dialog(app)
-    wayfinder_main.WayfinderApp._add_to_voice_learning(app, "secret history")
-
-    assert prompts == ["voice_profiles"]
 
 
 def test_base_tooltip_is_candid_about_free_default_accuracy():

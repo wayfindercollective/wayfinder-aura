@@ -319,46 +319,6 @@ def mock_llama_success():
 
 
 # =============================================================================
-# Voice Profile Fixtures
-# =============================================================================
-
-@pytest.fixture
-def voice_profile_dir(temp_dir: Path) -> Path:
-    """Create a temporary directory for voice profile data."""
-    profile_dir = temp_dir / ".config" / "wayfinder-aura"
-    profile_dir.mkdir(parents=True)
-    return profile_dir
-
-
-@pytest.fixture
-def sample_voice_profile_data() -> dict:
-    """Provide sample voice profile data.
-
-    The history repeats the distinctive terms (``frontend``, ``refactoring``,
-    ``endpoint``, ``TypeScript``) so they survive the distinctiveness extractor
-    (which requires MIN_OCCURRENCES>=2 and is re-run on load to self-heal stale
-    lists). ``branch``/``main`` are ordinary English (STOP_WORDS) and are meant
-    to be filtered out.
-    """
-    return {
-        "history": [
-            {"text": "I'm working on the frontend refactoring today.", "timestamp": 1700000000, "word_count": 7},
-            {"text": "Let me push the frontend branch to main.", "timestamp": 1700000100, "word_count": 8},
-            {"text": "The API endpoint needs refactoring for TypeScript.", "timestamp": 1700000200, "word_count": 7},
-            {"text": "Can you review my TypeScript endpoint changes?", "timestamp": 1700000300, "word_count": 7},
-            {"text": "I should finish the frontend refactoring in TypeScript.", "timestamp": 1700000400, "word_count": 8},
-        ],
-        "profile": {
-            "summary": "Technical speaker who discusses software development, git workflows, and code reviews.",
-            "vocabulary": ["frontend", "refactoring", "TypeScript", "endpoint"],
-            "generated_at": 1700000500,
-            "samples_used": 5,
-        },
-        "transcriptions_since_regen": 0,
-    }
-
-
-# =============================================================================
 # Environment Fixtures
 # =============================================================================
 
@@ -547,17 +507,6 @@ def _tracked_runs_follow_a_patched_subprocess_run(monkeypatch):
         if getattr(loaded, "run_tracked", None) is real_tracked:
             monkeypatch.setattr(loaded, "run_tracked", run_tracked)
     yield
-
-
-@pytest.fixture(autouse=True)
-def reset_voice_profile():
-    """Reset the global voice profile singleton between tests."""
-    yield
-    try:
-        from wayfinder.core.voice_profile import reset_voice_profile
-        reset_voice_profile()
-    except (ImportError, OSError):
-        pass
 
 
 @pytest.fixture(autouse=True)

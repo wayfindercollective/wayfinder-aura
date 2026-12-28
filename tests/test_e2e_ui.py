@@ -109,7 +109,7 @@ class TestConfigDefaultsForUI:
         from wayfinder.config import DEFAULT_CONFIG
 
         ui_keys = [
-            "typing_speed", "output_tone", "strong_mode",
+            "typing_speed", "output_tone", "caricature_mode",
             "overlay_type", "overlay_enabled", "overlay_scale", "start_minimized",
             "hotkey_key", "hotkey_modifiers",
             "style_toggle_key", "style_toggle_modifiers",

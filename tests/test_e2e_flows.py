@@ -241,13 +241,13 @@ class TestStyleChangeMidSession:
         assert reloaded["output_tone"] == "casual"
 
     def test_all_tones_are_valid(self):
-        """All 5 tone presets should be accepted by process_with_config."""
+        """All 4 tone presets should be accepted by process_with_config."""
         from wayfinder.core.postprocessor import get_tone_options
 
         tones = get_tone_options()
-        assert len(tones) == 5
+        assert len(tones) == 4
         tone_ids = {t["id"] for t in tones}
-        assert tone_ids == {"minimal", "professional", "casual", "dev", "personal"}
+        assert tone_ids == {"minimal", "professional", "casual", "dev"}
 
     def test_tone_options_have_required_fields(self):
         """Each tone option should have id, name, icon, description."""

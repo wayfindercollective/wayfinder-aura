@@ -76,7 +76,7 @@ class TestIPCCommandFormat:
         cmd = {"cmd": "style", "value": "professional"}
         parsed = json.loads(json.dumps(cmd))
         assert parsed["cmd"] == "style"
-        assert parsed["value"] in ("minimal", "professional", "casual", "dev", "personal")
+        assert parsed["value"] in ("minimal", "professional", "casual", "dev")
 
     def test_quality_command_format(self):
         """'quality' command carries 'high' or 'performance' (live overlay-quality toggle)."""
@@ -419,9 +419,9 @@ class TestLoadKwinScriptStartFailures:
 class TestStylePalettes:
     """Tests for the STYLE_PALETTES dict and STYLE_CYCLE list."""
 
-    def test_all_five_styles_exist(self, overlay_module):
+    def test_all_four_styles_exist(self, overlay_module):
         palettes = overlay_module.STYLE_PALETTES
-        expected_styles = ["minimal", "professional", "casual", "dev", "personal"]
+        expected_styles = ["minimal", "professional", "casual", "dev"]
         for style in expected_styles:
             assert style in palettes, f"Missing style palette: {style}"
 
@@ -440,7 +440,7 @@ class TestStylePalettes:
     def test_style_cycle_order(self, overlay_module):
         """STYLE_CYCLE should contain all styles in the expected toggle order."""
         assert overlay_module.STYLE_CYCLE == [
-            "minimal", "professional", "casual", "dev", "personal"
+            "minimal", "professional", "casual", "dev"
         ]
 
     def test_style_cycle_matches_palettes(self, overlay_module):

@@ -502,7 +502,7 @@ def print_summary(results: list[BenchmarkResult]):
         best = min(fastest_gpu, key=lambda r: r.inference_time)
         print(f"     • Use '{best.model_name}' for best GPU performance")
     print("     • google_gemma-3-1b-it is recommended for quality/speed balance")
-    print("     • Qwen3-4B-Instruct-2507 is best for 'Strong' mode transformations")
+    print("     • Qwen3-4B-Instruct-2507 is best for Email, Text, Coding and Caricature")
 
 
 # =============================================================================

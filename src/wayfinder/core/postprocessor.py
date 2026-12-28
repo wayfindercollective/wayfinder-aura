@@ -14,6 +14,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional, Dict, Any
 
+from wayfinder.config import OUTPUT_STYLES
 from wayfinder.core import modes
 from wayfinder.core.transcriber import (
     RequestAbandoned, _dictation_cancelled, _retired_dictation, dictating_english,
@@ -47,19 +48,16 @@ class PostProcessingError(Exception):
 
 
 # =============================================================================
-# Simplified Style System (5 Presets)
+# Simplified Style System (4 Presets)
 # =============================================================================
 #
-# The new system has 5 presets that cycle via hotkey:
+# The new system has 4 presets that cycle via hotkey:
 #   1. Minimal - Universal cleanup, just removes um/uh/ah (no style applied)
 #   2. Email (id: professional) - greeting, paragraphs, lists, sign-off
 #   3. Text (id: casual) - short, casual, no final period
 #   4. Coding (id: dev) - file names, flags and identifiers as typed
-#   5. Personal - Clean + user's learned speech patterns
 #
-# Each styled preset (2-5) has two intensities:
-#   - Standard: Cleans up speech, applies style lightly, KEEPS user's words
-#   - Strong: Full transformation, may restructure sentences
+# "standard" cleans up speech and keeps the user's words; "caricature" is the parody.
 #
 # "Minimal" is always the same - just filler sound removal.
 
@@ -71,19 +69,14 @@ TONE_GUIDANCE: Dict[str, Dict[str, str]] = {
     "minimal": {
         # Minimal is the same regardless of intensity - just cleanup
         "standard": "Keep the exact phrasing and sentence structure. Only fix obvious transcription errors.",
-        "strong": "Keep the exact phrasing and sentence structure. Only fix obvious transcription errors.",
         "caricature": "Add [nervous laughter], [ummmm], [clears throat] throughout. Make it sound anxious and hesitant.",
     },
     "professional": {
         "standard": "Keep the speaker's words and order. Tighten punctuation and capitalization only. Do not restructure.",
-        # "email style" made 3B models invent subject lines/greetings/sign-offs
-        # (3x expansion, killed by the fabrication guard -> no output at all).
-        "strong": "Professional business tone. Clear, polite, direct. Remove casual filler. Do not add greetings, sign-offs, or new information.",
         "caricature": "Corporate buzzwords overload. Use: synergy, leverage, circle back, low-hanging fruit. End with 'Thoughts? 👇'",
     },
     "casual": {
         "standard": "Keep the speaker's words and order. Relaxed and human, like a calm text. Lowercase is fine. Do not rewrite.",
-        "strong": "Friendly text message. Light slang okay (gonna, wanna). Gender-neutral (no 'man', 'bro', 'dude'). Relaxed tone.",
         "caricature": "Extreme Gen-Z slang. Use: fr fr, no cap, lowkey, slay, 💀😭. All lowercase. Be dramatic and funny.",
     },
     "dev": {
@@ -91,18 +84,9 @@ TONE_GUIDANCE: Dict[str, Dict[str, str]] = {
         # echoing the guide — the old "Developer context." fragment made Gemma repeat
         # the instructions, which the echo-guard rejected, leaving dev with no output.
         "standard": "Keep the speaker's words and order. Keep all code, git, and technical terms exactly as spoken. Tighten punctuation and capitalization only. Do not restructure.",
-        "strong": "Keep the speaker's voice and keep all code, git, and technical terms exactly. Tighten the wording for a Slack message or code comment. Do not reorder or add ideas.",
         # Melodrama, not tag-spam: telling the model to "sprinkle [CRITICAL]
         # prefixes" made it wrap individual WORDS in tags (unreadable garbage).
         "caricature": "Melodramatic developer crisis mode. Everything is a PRODUCTION INCIDENT, even trivial things. Panic about edge cases. End with 'my career depends on this 🙏'",
-    },
-    "personal": {
-        # Personal style uses voice profile - these are fallbacks when no profile exists
-        "standard": "",
-        "strong": "Lightly polish while keeping the user's natural voice.",
-        # "Add extra filler words" made greedy models insert 'um' between EVERY
-        # word — steer toward a theatrical impression instead of filler-spam.
-        "caricature": "Do a loving parody of the speaker: exaggerate their word choices and pet phrases into a theatrical monologue. Make it a funny impression.",
     },
 }
 
@@ -113,14 +97,12 @@ TONE_GUIDANCE: Dict[str, Dict[str, str]] = {
 FORMATTING_RULES: Dict[str, Dict[str, str]] = {
     "minimal": {
         "standard": "Keep natural punctuation exactly as transcribed.",
-        "strong": "Keep natural punctuation exactly as transcribed.",
         # "constantly" made greedy models annotate every single word — between
         # phrases reads as comedy instead of noise.
         "caricature": "Use... dramatic ellipses... Add a bracketed annotation between phrases (not between every word): [clears throat], [nervous laughter], [dies inside], [sweating].",
     },
     "professional": {
         "standard": "Use proper capitalization and punctuation. Replace informal slang and casual praise with neutral professional wording, e.g. \"oh thats tight bro\" -> \"Oh, very cool brother.\" Replacing slang takes priority over keeping the exact words. Keep sentence order.",
-        "strong": "Use proper punctuation. Structure with clear paragraphs if needed.",
         # Inline comedy only — injection flattens newlines, so bullet lists and
         # section headers would collapse into run-on mush. No [Name] placeholders
         # either: small models type them literally (or invent a name).
@@ -128,23 +110,14 @@ FORMATTING_RULES: Dict[str, Dict[str, str]] = {
     },
     "casual": {
         "standard": "Relaxed punctuation, lowercase is fine, periods optional. Do not add heavy punctuation.",
-        "strong": "No periods. Text message style. Lowercase is fine. Only use ? when asking.",
         "caricature": "all lowercase always. no periods ever. excessive question marks??? multiple exclamation marks!!! add emojis constantly 💀😭🔥✨ break up sentences for dramatic. effect. like. this.",
     },
     "dev": {
         "standard": "Light punctuation. Keep technical terms exactly.",
-        "strong": "Use clear punctuation. Preserve all technical terminology. Only add structure (bullets, code blocks) if the user clearly listed items.",
         # Inline comedy only (see professional note above): no XML blocks, numbered
         # steps, or ## sections — they'd be flattened to one line at injection.
         # Sentence-level drama, not per-word tags (see tone-guide note).
         "caricature": "Start with [CRITICAL]. Use CAPS for TECHNICAL TERMS. Mention that it works on my machine.",
-    },
-    "personal": {
-        "standard": "Match the user's typical punctuation habits.",
-        "strong": "Clean punctuation while keeping the user's style.",
-        # "constantly"/",,, excessive" degenerated into a comma after EVERY word —
-        # a hard cap is the only phrasing greedy small models actually follow.
-        "caricature": "At most one 'um' or 'like' per sentence. Trail off with dramatic ellipses... Add theatrical asides in parentheses (you know how it is).",
     },
 }
 
@@ -155,27 +128,18 @@ FORMATTING_RULES: Dict[str, Dict[str, str]] = {
 FILLER_RULES: Dict[str, Dict[str, str]] = {
     "minimal": {
         "standard": "Remove ONLY filler sounds: um, uh, ah, er. Keep everything else including 'like', 'you know', 'basically'.",
-        "strong": "Remove ONLY filler sounds: um, uh, ah, er. Keep everything else including 'like', 'you know', 'basically'.",
         "caricature": "Keep ALL filler words and ADD MORE for comedic effect. Exaggerate hesitation and verbal tics.",
     },
     "professional": {
         "standard": "Remove filler sounds (um, uh, ah). Keep the speaker's sentence structure.",
-        "strong": "Remove all filler words: um, uh, ah, like, you know, basically, actually, I mean, so, well.",
         "caricature": "Keep ALL filler words and ADD MORE for comedic effect. Exaggerate hesitation and verbal tics.",
     },
     "casual": {
         "standard": "Remove filler sounds (um, uh, ah). Keep casual words like 'like' and 'you know' — they sound natural.",
-        "strong": "Remove filler words: um, uh, ah, like, you know. Keep the user's sentence structure.",
         "caricature": "Keep ALL filler words and ADD MORE for comedic effect. Exaggerate hesitation and verbal tics.",
     },
     "dev": {
         "standard": "Remove um, uh, ah. Keep 'so', 'basically', 'actually'.",
-        "strong": "Remove filler sounds: um, uh, ah. Remove 'like' and 'you know' if used as filler, but keep 'so', 'basically', 'actually'.",
-        "caricature": "Keep ALL filler words and ADD MORE for comedic effect. Exaggerate hesitation and verbal tics.",
-    },
-    "personal": {
-        "standard": "Remove filler words: um, uh, ah, like, you know. Keep the user's sentence structure.",
-        "strong": "Remove all filler words: um, uh, ah, like, you know, basically, actually, I mean, so, well.",
         "caricature": "Keep ALL filler words and ADD MORE for comedic effect. Exaggerate hesitation and verbal tics.",
     },
 }
@@ -202,13 +166,13 @@ MODEL_TIERS = {
     },
     "standard": {  # 2B - 7B params
         "description": "Standard models, full capability",
-        "max_intensity": "strong",
+        "max_intensity": "caricature",
         "smart_formatting": True,
         "patterns": ["3b", "4b", "7b", "8b", "medium"],
     },
     "large": {  # 7B+ params AND all cloud API models
         "description": "Large models, best quality",
-        "max_intensity": "strong",
+        "max_intensity": "caricature",
         "smart_formatting": True,
         # Cloud API models: gpt-4, gpt-4o, o1, o3, claude, grok, gemini, deepseek, mistral (API)
         "patterns": ["13b", "14b", "32b", "70b", "large", "gpt-4", "gpt-4o", "o1-", "o3-", 
@@ -232,7 +196,7 @@ MODEL_QUIRKS: Dict[str, Dict[str, Any]] = {
         "workaround": "Disable smart_formatting for professional/dev modes",
         "avoid_words": ["email"],
         "tier_override": "standard",
-        "best_for": ["standard", "strong"],
+        "best_for": ["standard"],
     },
     "smollm2:360m": {
         "issues": ["weak_instruction_following", "hallucination_prone"],
@@ -247,29 +211,29 @@ MODEL_QUIRKS: Dict[str, Dict[str, Any]] = {
     },
     "phi3:mini": {
         "issues": ["rewrites_standard_mode"],
-        "workaround": "Ignores 'keep exact words' in standard mode - rewrites sentences. For strong/caricature, qwen3:4b is the better pick; for standard, use qwen3.5:2b.",
-        "tier_override": "standard",  # phi3:mini is 3.8B params, supports strong/caricature
-        "best_for": ["strong", "caricature"],  # Not good for standard mode
+        "workaround": "Ignores 'keep exact words' in standard mode - rewrites sentences. For caricature, qwen3:4b is the better pick; for standard, use qwen3.5:2b.",
+        "tier_override": "standard",  # phi3:mini is 3.8B params, supports caricature
+        "best_for": ["caricature"],  # Not good for standard mode
         "avoid_for": ["standard"],  # Will rewrite even with simple prompts
     },
     "qwen3:4b": {
         # Qwen3-4B-Instruct-2507 — non-thinking refresh, best instruction
         # follower at 4B (2026-07 research pass). Replaces Phi-3 Mini as the
-        # recommended strong/caricature model.
+        # recommended caricature model.
         "issues": [],
         "tier_override": "standard",
-        "best_for": ["standard", "strong", "caricature"],
+        "best_for": ["standard", "caricature"],
         "recommended": True,
     },
     "qwen2.5:1.5b": {
         "issues": [],  # Excellent - follows instructions well
         "tier_override": "small",
-        "best_for": ["standard", "strong"],  # Great for both modes
+        "best_for": ["standard"],
     },
     "qwen3.5:2b": {
         "issues": [],  # Improved instruction following over Qwen 2.5
         "tier_override": "small",
-        "best_for": ["standard", "strong"],
+        "best_for": ["standard"],
         # Not recommended: echoed its input in the 2026-09-24 matrix.
     },
 }
@@ -281,7 +245,7 @@ def _normalize_model_name(name: str) -> str:
     Quirk keys use ollama-style names ("phi3:mini") while llama.cpp configs carry
     GGUF file stems ("Phi-3-mini-4k-instruct-q4") — without normalization the two
     never match, so e.g. Phi-3-mini lost its tier_override and fell through to the
-    "mini" pattern (tier "small"), silently disabling strong/caricature on the one
+    "mini" pattern (tier "small"), silently disabling caricature on the one
     catalog model that supports them. Stripping separators makes both forms match.
     """
     import re as _re
@@ -458,7 +422,6 @@ def analyze_model(model_name: str) -> Dict[str, Any]:
         - tier: str - detected tier
         - max_intensity: str - maximum supported intensity
         - supports_standard: bool
-        - supports_strong: bool
         - supports_caricature: bool
         - quirks: list - any known issues
         - recommendation: str - usage recommendation
@@ -481,18 +444,17 @@ def analyze_model(model_name: str) -> Dict[str, Any]:
     quirks = get_model_quirks(model_name)
     
     # Determine capability flags
-    intensity_order = ["light", "standard", "strong"]
+    intensity_order = ["light", "standard", "caricature"]
     max_idx = intensity_order.index(max_intensity) if max_intensity in intensity_order else 0
     
     supports_standard = max_idx >= 1  # standard or higher
-    supports_strong = max_idx >= 2    # strong only
-    supports_caricature = max_idx >= 2  # caricature needs same as strong
+    supports_caricature = max_idx >= 2
     
     # Generate recommendation
     if tier == "tiny":
         recommendation = "Best for minimal cleanup only. Upgrade to 1B+ for styled output."
     elif tier == "small":
-        recommendation = "Good for standard intensity. Upgrade to 3B+ for strong/caricature modes."
+        recommendation = "Good for standard intensity. Upgrade to 3B+ for caricature."
     elif tier == "standard":
         recommendation = "Full capability! Supports all modes including caricature."
     else:  # large
@@ -505,7 +467,6 @@ def analyze_model(model_name: str) -> Dict[str, Any]:
         "tier_description": tier_info["description"],
         "max_intensity": max_intensity,
         "supports_standard": supports_standard,
-        "supports_strong": supports_strong,
         "supports_caricature": supports_caricature,
         "quirks": quirks.get("issues", []),
         "recommendation": recommendation,
@@ -522,14 +483,12 @@ def analyze_all_models(model_list: list) -> Dict[str, Any]:
     Returns dict with:
         - models: list of individual model analyses
         - caricature_capable: list of models that support caricature
-        - strong_capable: list of models that support strong mode
         - recommended_for_caricature: str - best model for caricature from available
         - summary: str - human-readable summary
     """
     analyses = [analyze_model(model) for model in model_list]
     
     caricature_capable = [a["model_name"] for a in analyses if a["supports_caricature"]]
-    strong_capable = [a["model_name"] for a in analyses if a["supports_strong"]]
     standard_capable = [a["model_name"] for a in analyses if a["supports_standard"]]
     
     # Find best model for caricature (prefer larger tiers)
@@ -543,8 +502,6 @@ def analyze_all_models(model_list: list) -> Dict[str, Any]:
     # Generate summary
     if caricature_capable:
         summary = f"✅ {len(caricature_capable)} model(s) support caricature mode: {', '.join(caricature_capable)}"
-    elif strong_capable:
-        summary = f"⚠️ No models support caricature. {len(strong_capable)} model(s) support strong mode."
     elif standard_capable:
         summary = f"⚠️ Your models only support standard intensity. Install a 3B+ model for caricature."
     else:
@@ -553,7 +510,6 @@ def analyze_all_models(model_list: list) -> Dict[str, Any]:
     return {
         "models": analyses,
         "caricature_capable": caricature_capable,
-        "strong_capable": strong_capable,
         "standard_capable": standard_capable,
         "recommended_for_caricature": recommended,
         "summary": summary,
@@ -566,8 +522,8 @@ def get_model_compatibility(model_name: str, tone: str, intensity: str, smart_fo
     
     Args:
         model_name: The model name/identifier
-        tone: Output tone (minimal, professional, casual, dev, personal)
-        intensity: Intensity level (standard, strong, caricature)
+        tone: Output tone (minimal, professional, casual, dev)
+        intensity: Intensity level (standard, caricature)
         smart_formatting: Whether smart formatting is enabled
         backend: The backend type (llama_cpp, openai, anthropic)
     
@@ -592,12 +548,10 @@ def get_model_compatibility(model_name: str, tone: str, intensity: str, smart_fo
     }
     
     # Check intensity vs tier capability
-    # caricature requires the same tier as strong (3B+ "standard" tier)
-    intensity_order = ["light", "standard", "strong", "caricature"]
+    # caricature needs a 3B+ model ("standard" tier)
+    intensity_order = ["light", "standard", "caricature"]
     max_intensity = tier_info["max_intensity"]
-    # Map caricature to strong for comparison since they need same tier
-    effective_intensity = "strong" if intensity == "caricature" else intensity
-    if intensity_order.index(effective_intensity) > intensity_order.index(max_intensity):
+    if intensity_order.index(intensity) > intensity_order.index(max_intensity):
         result["compatible"] = False
         result["warnings"].append(
             f"⚠️ {model_name} may struggle with '{intensity}' intensity. "
@@ -653,16 +607,6 @@ def get_upgrade_suggestion_for_intensity(intensity: str) -> Dict[str, Any]:
                        "Qwen3 4B Instruct 2507 is the best local pick (Wayfinder Ultra) — or use a "
                        "Cloud AI backend (Ultra) for the best results.",
         }
-    elif intensity == "strong":
-        return {
-            "min_params": "3B+",
-            "recommended_models": [
-                {"name": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "type": "gguf", "description": "4B - best for strong intensity (Ultra)"},
-            ],
-            "message": "Strong intensity works best with 3B+ parameter models. "
-                       "Qwen3 4B Instruct 2507 is the best local pick (Wayfinder Ultra) — or use a "
-                       "Cloud AI backend (Ultra) for the best results.",
-        }
     elif intensity == "standard":
         # docs/EVAL-2026-09-24.md: only Qwen3 4B does the styles well; the 1-2B
         # models are greyed out for them (STYLE_SUPPORT).
@@ -671,7 +615,7 @@ def get_upgrade_suggestion_for_intensity(intensity: str) -> Dict[str, Any]:
             "recommended_models": [
                 {"name": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "type": "gguf", "description": "4B - reliable in every style (Ultra)"},
                 {"name": "google_gemma-3-1b-it-Q4_K_M.gguf", "type": "gguf", "description": "Fast; changed meaning in styles, Normal only"},
-                {"name": "Qwen3.5-2B-Q4_K_M.gguf", "type": "gguf", "description": "Email, Coding and Text; no Personal or Strong"},
+                {"name": "Qwen3.5-2B-Q4_K_M.gguf", "type": "gguf", "description": "Email, Coding and Text"},
             ],
             "message": "Qwen3 4B (Ultra) does every style; Qwen 3.5 2B does Email, Coding and Text.",
         }
@@ -692,30 +636,19 @@ def get_upgrade_suggestion_for_intensity(intensity: str) -> Dict[str, Any]:
 # only by its size tier (MODEL_TIERS max_intensity).
 # Matrix 2026-09-24 (M3 Ultra, resident llama-server): Gemma 3 1B rewrote
 # meaning (diff -> "difference", "or nah" -> "Yeah, I'm hungry") and failed
-# Dev/Professional (F) and Casual/Personal (C); Qwen 3.5 2B echoed its input
+# Dev/Professional (F) and Casual (C); Qwen 3.5 2B echoed its input
 # (fillers kept, Professional F). Qwen3 4B was the most reliable in every
 # style (A, except Professional/Standard C on metrics - sentence splitting,
 # fine on reading - and Dev B end to end, from speech errors).
-_SMALL_MODEL_STYLE_GAPS = frozenset(
-    (tone, intensity)
-    for tone in ("professional", "casual", "dev", "personal")
-    for intensity in ("standard", "strong"))
-STYLE_SUPPORT: Dict[str, Dict[str, Any]] = {
-    "gemma-3-1b": {"name": "Gemma 3 1B", "unsupported": _SMALL_MODEL_STYLE_GAPS,
-                   "better": "Qwen3 4B"},
-    # Email, Coding and Text run on it since the worked-example prompts
-    # (docs/MODES-2026-12-27.md). Personal and Strong still need the larger model.
-    "qwen3.5-2b": {"name": "Qwen 3.5 2B",
-                   "unsupported": (("personal", "standard"),) + tuple(
-                       (tone, "strong") for tone in ("professional", "casual", "dev", "personal")),
-                   "better": "Qwen3 4B"},
-}
-
-STYLE_IDS = ("minimal", "professional", "casual", "dev", "personal")
+STYLE_IDS = OUTPUT_STYLES
 # The ids are what configs and scripts store; only the names people see changed
 # when Professional, Dev and Casual became Email, Coding and Text.
-STYLE_NAMES = {"minimal": "Normal", "professional": "Email", "casual": "Text",
-               "dev": "Coding", "personal": "Personal"}
+STYLE_NAMES = {"minimal": "Normal", "professional": "Email", "casual": "Text", "dev": "Coding"}
+
+STYLE_SUPPORT: Dict[str, Dict[str, Any]] = {
+    "gemma-3-1b": {"name": "Gemma 3 1B", "unsupported": ("professional", "casual", "dev"),
+                   "better": "Qwen3 4B"},
+}
 
 
 def _cleanup_model_name(config: dict) -> tuple[str, str]:
@@ -731,13 +664,12 @@ def _cleanup_model_name(config: dict) -> tuple[str, str]:
     return backend, ""
 
 
-def style_availability(config: dict, check_model_file: bool = True) -> Dict[str, Dict[str, tuple]]:
-    """What each style x strength can actually do with this cleanup setup.
+def style_availability(config: dict, check_model_file: bool = True) -> Dict[str, tuple]:
+    """What each style can actually do with this cleanup setup.
 
-    Returns {tone: {"standard"|"strong": (available: bool, reason: str|None)}}.
-    Normal (minimal) always works. Everything else needs text cleanup on, a
-    cleanup model on disk, a model big enough for Strong, and a model that
-    passed that style in the evaluation matrix. The reasons are short,
+    Returns {tone: (available: bool, reason: str|None)}. Normal (minimal) always
+    works. Everything else needs text cleanup on, a cleanup model on disk, and a
+    model that passed that style in the evaluation matrix. The reasons are short,
     user-facing sentences for the Style tab.
     """
     backend, model_name = _cleanup_model_name(config)
@@ -745,55 +677,35 @@ def style_availability(config: dict, check_model_file: bool = True) -> Dict[str,
     if backend == "llama_cpp" and check_model_file:
         path = os.path.expanduser(config.get("llama_cpp_model_path", "") or "")
         model_missing = not (path and os.path.isfile(path))
-    tier = detect_model_tier(model_name, backend=backend) if model_name else "small"
-    strong_ok = MODEL_TIERS[tier]["max_intensity"] in ("strong",)
-    support = None
     lowered = (model_name or "").lower()
-    for fragment, info in STYLE_SUPPORT.items():
-        if fragment in lowered:
-            support = info
-            break
-    pretty = (support or {}).get("name") or model_name or "this model"
+    support = next((info for fragment, info in STYLE_SUPPORT.items() if fragment in lowered), {})
 
-    result: Dict[str, Dict[str, tuple]] = {}
+    result: Dict[str, tuple] = {}
     for tone in STYLE_IDS:
-        result[tone] = {}
-        for intensity in ("standard", "strong"):
-            if tone == "minimal":
-                result[tone][intensity] = (True, None)
-                continue
-            if not config.get("post_processing_enabled", True):
-                reason = "Turn on Post-Processing in Settings to use styles."
-            elif model_missing:
-                reason = "Download a cleanup model in Settings → Models & Processing (Qwen3 4B is best)."
-            elif intensity == "strong" and not strong_ok:
-                reason = f"Strong needs a larger model than {pretty} (Qwen3 4B or cloud)."
-            elif support and (tone, intensity) in support.get("unsupported", ()):
-                better = support.get("better", "Qwen3 4B")
-                label = STYLE_NAMES[tone] + (" Strong" if intensity == "strong" else "")
-                reason = f"{pretty} can't do {label} reliably — try {better}."
-            else:
-                reason = None
-            result[tone][intensity] = (reason is None, reason)
+        reason = None
+        if tone == "minimal":
+            pass
+        elif not config.get("post_processing_enabled", True):
+            reason = "Turn on Post-Processing in Settings to use styles."
+        elif model_missing:
+            reason = "Download a cleanup model in Settings → Models & Processing (Qwen3 4B is best)."
+        elif tone in support.get("unsupported", ()):
+            reason = (f"{support['name']} can't do {STYLE_NAMES[tone]} reliably — "
+                      f"try {support.get('better', 'Qwen3 4B')}.")
+        result[tone] = (reason is None, reason)
     return result
 
 
-def effective_style(config: dict) -> tuple[str, str, Optional[str]]:
-    """(tone, intensity, note) actually run: an unavailable choice falls back to
-    the same style at Standard, else to Normal - never a style that fails."""
+def effective_style(config: dict) -> tuple[str, Optional[str]]:
+    """(tone, note) actually run: an unavailable choice falls back to Normal,
+    never a style that fails."""
     tone = config.get("output_tone", "minimal") or "minimal"
-    intensity = "strong" if config.get("strong_mode") else "standard"
     if tone not in STYLE_IDS or config.get("caricature_mode"):
-        return tone, intensity, None
+        return tone, None
     # A missing model file is a UI hint only: at runtime the model path already
     # fails safely, and fake/remote paths shouldn't be second-guessed here.
-    table = style_availability(config, check_model_file=False)
-    ok, reason = table[tone][intensity]
-    if ok:
-        return tone, intensity, None
-    if intensity == "strong" and table[tone]["standard"][0]:
-        return tone, "standard", reason
-    return "minimal", "standard", reason
+    ok, reason = style_availability(config, check_model_file=False)[tone]
+    return (tone, None) if ok else ("minimal", reason)
 
 
 def keeps_line_breaks(config: dict) -> bool:
@@ -814,8 +726,7 @@ def keeps_line_breaks(config: dict) -> bool:
             return False
     except Exception:
         return False
-    tone, intensity, _note = effective_style(config)
-    return modes.mode_for(tone, intensity) == "email"
+    return modes.mode_for(effective_style(config)[0]) == "email"
 
 
 def check_settings_compatibility(config: dict) -> Dict[str, Any]:
@@ -871,15 +782,7 @@ def check_settings_compatibility(config: dict) -> Dict[str, Any]:
     # Get tone and intensity (new simplified system)
     tone = config.get("output_tone", "professional")
     use_caricature = config.get("caricature_mode", False)
-    use_strong = config.get("strong_mode", False)
-    
-    # Determine intensity level (caricature > strong > standard)
-    if use_caricature:
-        intensity = "caricature"
-    elif use_strong:
-        intensity = "strong"
-    else:
-        intensity = "standard"
+    intensity = "caricature" if use_caricature else "standard"
     
     # Minimal style doesn't need compatibility check - it's just filler removal
     # UNLESS caricature is enabled (caricature transforms even minimal style)
@@ -905,21 +808,12 @@ def check_settings_compatibility(config: dict) -> Dict[str, Any]:
     upgrade_message = None
     
     if not compat["compatible"]:
-        tier = compat["tier"]
-        tier_info = MODEL_TIERS.get(tier, {})
-        max_intensity = tier_info.get("max_intensity", "standard")
-        
-        # Provide specific message based on what mode is enabled
         if intensity == "caricature":
-            mode_name = "Caricature mode"
+            issues.append("Caricature mode requires a 3B+ parameter model")
             disable_suggestion = "Or disable Caricature mode"
         else:
-            mode_name = "Strong mode"
-            disable_suggestion = "Or disable Strong mode"
-        
-        issues.append(
-            f"{mode_name} requires a 3B+ parameter model"
-        )
+            issues.append("This style requires a 1B+ parameter model")
+            disable_suggestion = "Or use Normal"
         
         if compat["upgrade_suggestion"]:
             suggestion = compat["upgrade_suggestion"]
@@ -935,7 +829,7 @@ def check_settings_compatibility(config: dict) -> Dict[str, Any]:
     # Add any other warnings (skip duplicates)
     for warning in compat.get("warnings", []):
         cleaned = warning.replace("⚠️ ", "").replace("💡 ", "")
-        if "intensity requires" in cleaned.lower() or "strong mode" in cleaned.lower():
+        if "intensity requires" in cleaned.lower():
             continue
         if cleaned not in issues:
             issues.append(cleaned)
@@ -1140,10 +1034,6 @@ def get_formatting_rules(tone: str, intensity: str = "standard") -> str:
 
 def get_filler_rules(tone: str, intensity: str = "standard") -> str:
     """Get the filler word removal rules for a given tone and intensity."""
-    if tone == "minimal":
-        # Minimal ignores strong, but caricature transforms even minimal
-        key = "caricature" if intensity == "caricature" else "standard"
-        return FILLER_RULES["minimal"][key]
     tone_dict = FILLER_RULES.get(tone, FILLER_RULES["professional"])
     return tone_dict.get(intensity, tone_dict["standard"])
 
@@ -1512,19 +1402,6 @@ Text: {text}
 
 Output:"""
 
-# Strong prompt - practical polish for emails/messages
-# Includes full context for cloud backends (OpenAI, Anthropic, xAI Grok)
-STRONG_PROMPT = """Rewrite this text in the style described. Keep the same meaning.
-
-Style: {style_name}
-Tone: {tone_guidance}
-Formatting: {formatting_rules}
-Cleanup: {filler_rules}
-
-Text: {text}
-
-Rewritten:"""
-
 # =============================================================================
 # 🎭 CARICATURE MODE (Secret Easter Egg!)
 # =============================================================================
@@ -1556,7 +1433,6 @@ SIMPLE_TONES = {
     "professional": "formal and polished",
     "casual": "friendly and relaxed",
     "dev": "clear developer context, recognize git and coding terms",
-    "personal": "natural, keeping the user's own speaking style",
 }
 
 
@@ -1602,7 +1478,7 @@ def build_prompt(text: str, config: dict, apply_compatibility: bool = True) -> t
     
     New simplified system:
     - Minimal: Just removes um/uh/ah, no style processing
-    - Other styles: Standard (preserve words) or Strong (transform)
+    - Other styles: the speaker's words, tidied in the style
     
     Args:
         text: The transcription text to process
@@ -1616,33 +1492,7 @@ def build_prompt(text: str, config: dict, apply_compatibility: bool = True) -> t
     tone = config.get("output_tone", "professional")
     
     # 🎭 Caricature mode (secret easter egg!) takes priority
-    use_caricature = config.get("caricature_mode", False)
-    use_strong = config.get("strong_mode", False)
-    
-    if use_caricature:
-        intensity = "caricature"
-    elif use_strong:
-        intensity = "strong"
-    else:
-        intensity = "standard"
-    
-    # Minimal style ignores intensity - always does minimal cleanup (unless caricature!)
-    if tone == "minimal" and not use_caricature:
-        intensity = "standard"  # Doesn't matter for minimal, but keep consistent
-    
-    # Get voice profile context when "personal" style is selected
-    voice_profile_context = ""
-    is_personal_style = tone == "personal"
-    if is_personal_style:
-        try:
-            from .voice_profile import get_voice_profile
-            voice_profile = get_voice_profile(
-                history_limit=config.get("voice_learning_history_limit", 100),
-                regen_interval=config.get("voice_learning_regen_interval", 20),
-            )
-            voice_profile_context = voice_profile.get_prompt_context()
-        except Exception as e:
-            print(f"[Post-processing] ⚠ Could not load voice profile: {e}")
+    intensity = "caricature" if config.get("caricature_mode", False) else "standard"
     
     # Get model name for compatibility check
     backend = config.get("post_processing_backend", "llama_cpp")
@@ -1688,11 +1538,7 @@ def build_prompt(text: str, config: dict, apply_compatibility: bool = True) -> t
     formatting_rules = get_formatting_rules(tone, intensity)
     filler_rules = get_filler_rules(tone, intensity)
     
-    # For "personal" style, use voice profile as THE tone guidance
-    if is_personal_style and voice_profile_context:
-        tone_guidance = f"Match this user's natural speaking style: {voice_profile_context}"
-    else:
-        tone_guidance = get_tone_guidance(tone, intensity)
+    tone_guidance = get_tone_guidance(tone, intensity)
     
     # Style names for prompts
     style_names = {
@@ -1700,22 +1546,12 @@ def build_prompt(text: str, config: dict, apply_compatibility: bool = True) -> t
         "professional": "professional/business",
         "casual": "casual/texting",
         "dev": "developer/coding",
-        "personal": "personal",
     }
     
     # Choose prompt template based on intensity
     if intensity == "caricature":
         # 🎭 CARICATURE MODE - Go absolutely wild!
         prompt = CARICATURE_PROMPT.format(
-            style_name=style_names.get(tone, tone),
-            tone_guidance=tone_guidance,
-            formatting_rules=formatting_rules,
-            filler_rules=filler_rules,
-            text=text
-        )
-    elif intensity == "strong":
-        # Strong mode allows restructuring
-        prompt = STRONG_PROMPT.format(
             style_name=style_names.get(tone, tone),
             tone_guidance=tone_guidance,
             formatting_rules=formatting_rules,
@@ -2291,7 +2127,7 @@ _CHAT_TEMPLATE_MODELS: Dict[str, str] = {
 
 # Models measured on Email, Coding and Text (scripts/tone_eval/modes_eval.py).
 # Separate from _CHAT_TEMPLATE_MODELS: Qwen3.5 2B is good at the three modes but
-# was never measured with a template on Strong, Personal or the parody.
+# was never measured with a template on the parody.
 _MODE_MODELS = ("qwenqwen34binstruct2507q4km", "qwen352bq4km")
 
 
@@ -2437,7 +2273,6 @@ class LlamaCppCliBackend(PostProcessorBackend):
         temperature: float = 0.1,
         timeout: int = 60,
         output_tone: str = "professional",
-        strong_mode: bool = False,
         caricature_mode: bool = False,
         force_subprocess: bool = False,
         custom_vocabulary: list[str] | None = None,
@@ -2477,19 +2312,12 @@ class LlamaCppCliBackend(PostProcessorBackend):
         self.custom_vocabulary = _normalized_custom_vocabulary(
             {"custom_vocabulary": custom_vocabulary or []}
         )
-        # Thread the intensity through from config so the Strong toggle and the
-        # caricature easter egg actually change the prompt (they were previously
-        # accepted but ignored — every styled tone collapsed onto standard output).
-        # BUT apply the same model-tier cap that build_prompt() uses: a 1B/2B model
-        # can't honor strong/caricature (it leaks the guide text into the output or
-        # over-rewrites), so those downgrade to standard on small models and only
-        # truly fire on 3B+ / cloud backends. Keeps the CLI path consistent with the
-        # rest of the app instead of feeding raw strong guidance to a tiny model.
-        requested = (
-            "caricature" if caricature_mode
-            else "strong" if strong_mode
-            else "standard"
-        )
+        # Thread the caricature easter egg through from config so it actually
+        # changes the prompt, with the same model-tier cap that build_prompt()
+        # uses: a 1B/2B model can't honor it (it leaks the guide text into the
+        # output or over-rewrites), so it runs as standard there and only truly
+        # fires on 3B+ / cloud backends.
+        requested = "caricature" if caricature_mode else "standard"
         self.intensity = requested
         if requested != "standard" and self.model_path:
             try:
@@ -2898,21 +2726,12 @@ class LlamaCppCliBackend(PostProcessorBackend):
     def _guard_threshold(self) -> float:
         """Minimum meaningful-word overlap before a cleanup is called a hallucination.
 
-        0.12 for strong, not 0.15: MEASURED over the 198-row tone matrix, faithful
-        strong rewrites reach 0.143 overlap on slang-heavy input, where the rewrite
-        legitimately replaces nearly every content word ("thats tight bro / stoked
-        / demo" -> "exceeded expectations / highly positive / demonstration"). At
-        0.15 that correct rewrite was discarded and the user got their raw slang
-        back instead. 0.12 rejects 0 of 90 measured-good strong rewrites while
-        still catching 88% of unrelated content; 0.15 bought 4 more points of
-        catch rate at the cost of a visible false rejection.
-
         What this actually is: a NEAR-ZERO LEXICAL OVERLAP filter. Not a fidelity
         check, and weaker than "catastrophic-failure floor" would suggest — it is
         set recall, so a single shared meaningful word carries a short output
         past any of these thresholds. MEASURED: "deploy the payment service after
-        lunch" -> "The payment was stolen by an attacker." is accepted at 0.12,
-        0.15 AND 0.25, because "payment" appears in both. Raising the threshold
+        lunch" -> "The payment was stolen by an attacker." is accepted at 0.15
+        AND 0.25, because "payment" appears in both. Raising the threshold
         does not fix that either: the two populations genuinely overlap (truly
         unrelated output reaches 1.0 overlap, p90 = 0.143), so no value separates
         them. It catches near-zero-overlap output and nothing subtler.
@@ -2920,12 +2739,10 @@ class LlamaCppCliBackend(PostProcessorBackend):
 
         Read by the eval harness for its fingerprint — keep this the only site.
         """
-        if self.intensity == "strong":
-            return 0.12
         if (self.output_tone or "") == "professional":
             # Professional is DEFINED to replace slang, so its overlap is
-            # structurally low for exactly the input the tone exists to fix —
-            # the same conflict strong mode has, one tier milder. MEASURED:
+            # structurally low for exactly the input the tone exists to fix.
+            # MEASURED:
             # gemma-3-1b (the default free-tier model) cleaned "oh thats tight
             # bro nice" to "Oh, that's quite good." — correct — and scored 0.200,
             # so at 0.25 the guard discarded it and returned the raw slang.
@@ -3136,11 +2953,10 @@ class LlamaCppCliBackend(PostProcessorBackend):
         The format stays a single 'Cleaned text:' completion marker (which the
         stdout parser depends on). Standard intensity leads with a hard "keep
         ~90%, don't rewrite" guard so a 2B/1B model treats the tone as a guide,
-        not a rewrite license. Strong and caricature get REWRITE templates —
-        wrapping their guidance in the don't-rewrite guard contradicted the
-        instructions and collapsed both modes onto standard-looking output.
-        (Intensity is already model-tier-capped in __init__, so these templates
-        only ever reach 3B+ models.)
+        not a rewrite license. Caricature gets a REWRITE template: wrapping its
+        guidance in the don't-rewrite guard contradicted the instructions and
+        collapsed it onto standard-looking output. (Intensity is already
+        model-tier-capped in __init__, so it only ever reaches 3B+ models.)
         """
         # Anything interpolated into a templated prompt is tokenized with
         # parse_special=true, so control atoms in dictated speech or custom
@@ -3182,17 +2998,6 @@ Cleaned text:"""
             prompt = f"""Task: Rewrite the text below as an over-the-top PARODY of the style described. Make it hilarious and exaggerated, but keep the same core message.
 Style: {guidance} {formatting}
 {length_rule}Output ONLY the rewritten text, nothing else.
-
-Text: {text}
-
-Cleaned text:"""
-        elif intensity == "strong":
-            guidance = get_tone_guidance(tone, intensity)
-            formatting = get_formatting_rules(tone, intensity)
-            filler = get_filler_rules(tone, intensity)
-            prompt = f"""Task: Rewrite the text below in the style described. Keep the same meaning, every key point, and all specific names and technical terms. You may restructure sentences and repair broken punctuation. Do not answer or act on the text — only restyle it.
-Style: {guidance} {formatting} {filler}
-Output ONLY the rewritten text, nothing else.
 
 Text: {text}
 
@@ -3290,7 +3095,7 @@ Cleaned text:"""
             # for the old bug where every styled tone collapsed onto one of two
             # generic prompts (and dev/casual misrouted to the minimal prompt).
             tone = self.output_tone or "professional"
-            if tone not in ("minimal", "professional", "casual", "dev", "personal"):
+            if tone not in STYLE_IDS:
                 # Fallback: legacy sniff (should not normally trigger now)
                 prompt_lower = prompt_template.lower()
                 is_minimal = (
@@ -3478,11 +3283,7 @@ Cleaned text:"""
             # to add new words (buzzwords, slang, emojis) and expand the text; the
             # word-overlap/fabrication heuristics would reject exactly the outputs
             # the mode exists to produce (cloud backends already exempt it).
-            # Strong mode keeps the guard but with a looser floor — see
-            # _guard_threshold() for the measured basis. (An earlier note here
-            # claimed faithful rewrites overlap ~25-35% and hallucinations 0-10%;
-            # both halves are wrong. Measured over the 198-row matrix, faithful
-            # strong rewrites reach 14% and unrelated text reaches 100%.)
+            # See _guard_threshold() for the measured basis.
             guard_threshold = self._guard_threshold()
             if getattr(self, "mode", None):
                 if self.mode == "email":
@@ -3569,12 +3370,10 @@ Cleaned text:"""
         gen = gen.strip()
 
         # Cut at self-annotation / explanation blocks or any prompt repetition.
-        # Strong/caricature legitimately produce longer, multi-part output, so
-        # they keep everything up to a debug/annotation marker instead of being
-        # truncated at the first paragraph break or bullet (a strong-professional
-        # answer "structured with clear paragraphs" was losing every paragraph
-        # after the first).
-        rewrite_mode = self.intensity in ("strong", "caricature")
+        # Caricature legitimately produces longer, multi-part output, so it keeps
+        # everything up to a debug/annotation marker instead of being truncated at
+        # the first paragraph break or bullet.
+        rewrite_mode = self.intensity == "caricature"
         cut_markers = [
             "\n**Changes", "\nChanges made", "\nChanges:", "\nNote:",
             "\n(Note", "\nExplanation",
@@ -3615,7 +3414,7 @@ Cleaned text:"""
             "do not rewrite", "keep coding terms", "remove um", "remove filler",
             "light punctuation", "relaxed punctuation", "tighten punctuation",
             "output only", "lightly clean", "keep about 90",
-            # Strong/caricature template echoes
+            # Caricature template echoes
             "rewrite the text", "over-the-top parody", "keep the same meaning",
             "extreme gen-z slang", "corporate buzzwords",
         )
@@ -4096,7 +3895,6 @@ def get_backend(config: dict) -> PostProcessorBackend:
     _gpu_enabled = bool(config.get("use_gpu", False)) and _gpu_unlocked
     _configured_gpu_layers = config.get("llama_cpp_n_gpu_layers", -1)
     _effective_gpu_layers = _configured_gpu_layers if _gpu_enabled else 0
-    _effective_strong_mode = bool(config.get("strong_mode", False)) and _style_unlocked
     _effective_caricature_mode = bool(config.get("caricature_mode", False)) and _style_unlocked
     _effective_custom_vocabulary = (
         _normalized_custom_vocabulary(config) if _vocabulary_unlocked else []
@@ -4191,7 +3989,6 @@ def get_backend(config: dict) -> PostProcessorBackend:
                 max_tokens=config.get("post_processing_max_tokens", 1024),
                 temperature=config.get("post_processing_temperature", 0.1),
                 output_tone=output_tone,
-                strong_mode=_effective_strong_mode,
                 caricature_mode=_effective_caricature_mode,
                 force_subprocess=config.get("post_processing_force_subprocess", False),
                 residency=config.get("llama_cpp_residency", "auto"),
@@ -4403,7 +4200,7 @@ def _process_with_config(text: str, config: dict) -> str:
     This is the main entry point for post-processing.
     
     Uses the new tone-based system with optional smart formatting:
-    - output_tone: minimal | professional | casual | dev | personal
+    - output_tone: minimal | professional | casual | dev
     - smart_formatting: True (auto-detect content type) | False (clean only)
     - fast_filler_removal: True = use instant regex (no LLM) for minimal style
     
@@ -4438,7 +4235,6 @@ def _process_with_config(text: str, config: dict) -> str:
         config = dict(config)
         if not _style_allowed:
             config["output_tone"] = "minimal"
-            config["strong_mode"] = False
             config["caricature_mode"] = False
             # Free cleanup is um/uh removal only; no cleanup model runs.
             config["normal_llm_cleanup"] = False
@@ -4457,16 +4253,13 @@ def _process_with_config(text: str, config: dict) -> str:
             pass
 
     # Never run a style this setup can't do well (it's greyed out in the Style
-    # tab): Strong falls back to Standard, else the style to Normal.
+    # tab): it runs as Normal.
     if config.get("output_tone", "minimal") != "minimal" and not config.get("caricature_mode"):
-        _eff_tone, _eff_intensity, _note = effective_style(config)
+        _eff_tone, _note = effective_style(config)
         if _note:
             config = dict(config)
             config["output_tone"] = _eff_tone
-            config["strong_mode"] = _eff_intensity == "strong"
-            print(f"[Post-processing] ↩ {_note} Using "
-                  f"{STYLE_NAMES.get(_eff_tone, _eff_tone)}"
-                  f"{' Strong' if _eff_intensity == 'strong' else ''}.")
+            print(f"[Post-processing] ↩ {_note} Using {STYLE_NAMES.get(_eff_tone, _eff_tone)}.")
 
     tone = config.get("output_tone", "professional")
 
@@ -4521,8 +4314,7 @@ def _process_with_config(text: str, config: dict) -> str:
         return text
 
     english = dictating_english(config)
-    mode = None if config.get("caricature_mode") else modes.mode_for(
-        tone, "strong" if config.get("strong_mode") else "standard")
+    mode = None if config.get("caricature_mode") else modes.mode_for(tone)
     if mode:
         text = modes.prepare(mode, text, english=english)
 
@@ -4726,13 +4518,12 @@ def get_template_descriptions() -> Dict[str, str]:
 
 
 def get_tone_options() -> list:
-    """Get list of available output tones (5 presets)."""
+    """Get list of available output tones (4 presets)."""
     return [
         {"id": "minimal", "name": "Minimal", "icon": "🎤", "description": "Just removes um/uh. Your exact words."},
         {"id": "professional", "name": "Email", "icon": "✉️", "description": "Greeting, paragraphs, lists and sign-off laid out for you"},
         {"id": "casual", "name": "Text", "icon": "💬", "description": "Short and casual, the way you text"},
         {"id": "dev", "name": "Coding", "icon": "🖥️", "description": "File names, commands and code terms written as you would type them"},
-        {"id": "personal", "name": "Personal", "icon": "✨", "description": "Your learned speech patterns"},
     ]
 
 
@@ -4790,10 +4581,10 @@ def get_recommended_models() -> list:
             ],
         },
         {
-            "tier": "strong_mode",
-            "description": "Best for Strong & Caricature (restructuring allowed)",
+            "tier": "caricature",
+            "description": "Best for Caricature",
             "models": [
-                {"name": "qwen3:4b", "description": "⭐ Best for Strong & Caricature — sharpest instruction following at 4B"},
+                {"name": "qwen3:4b", "description": "⭐ Best for Caricature — sharpest instruction following at 4B"},
                 {"name": "qwen3.5:4b", "description": "Newest generation, but thinks before answering (slower)"},
             ],
         },
@@ -4813,28 +4604,17 @@ def get_recommended_models() -> list:
     ]
 
 
-def get_model_recommendation_for_style(style: str, strong_mode: bool = False) -> Dict[str, Any]:
+def get_model_recommendation_for_style(style: str) -> Dict[str, Any]:
     """
-    Get model recommendations based on the selected style and mode.
+    Get model recommendations based on the selected style.
     
     Args:
-        style: The output tone (minimal, professional, casual, dev, personal)
-        strong_mode: Whether strong mode is enabled
+        style: The output tone (minimal, professional, casual, dev)
         
     Returns:
         Dict with recommended models and warnings
     """
-    if strong_mode:
-        return {
-            "recommended": ["qwen3:4b"],
-            # Sub-3B models are NOT listed: the model-tier cap downgrades strong
-            # to standard on them, so advertising them here would be misleading.
-            "also_works": ["qwen3.5:4b", "qwen2.5:3b", "llama3.2:3b"],
-            "avoid": [],
-            "message": "Strong mode allows restructuring and requires a 3B+ model — smaller models fall back to standard. Qwen3 4B is the best local pick.",
-        }
-
-    # Standard mode - need models that follow "keep exact words" instructions
+    # Need models that follow "keep exact words" instructions
     # Graded in docs/EVAL-2026-09-24.md: only Qwen3 4B does the styles well;
     # Gemma 3 1B rewrites meaning and Qwen 3.5 2B leaves text unchanged.
     small_gap = ["gemma3:1b", "qwen3.5:2b"]
@@ -4872,11 +4652,11 @@ def get_model_recommendation_for_style(style: str, strong_mode: bool = False) ->
             "avoid_reason": small_reason,
             "message": "Text keeps your words short and casual. Qwen3 4B recommended.",
         }
-    else:  # personal or unknown
+    else:  # unknown
         return {
             "recommended": ["qwen3:4b"],
             "also_works": [],
             "avoid": small_gap + ["phi3:mini"],
             "avoid_reason": small_reason,
-            "message": "Personal keeps your natural voice. Qwen3 4B recommended.",
+            "message": "Qwen3 4B recommended.",
         }

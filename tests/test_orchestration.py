@@ -264,8 +264,6 @@ class FakeApp:
             has_feature=lambda feature_id: feature_id == "chunked_recording"
         )
 
-        # voice-learning side channel (personal tone only)
-        self.voice_learned = []
 
     # --- stubbed Tk / infra ------------------------------------------------
     def update_state(self, new_state):
@@ -284,9 +282,6 @@ class FakeApp:
 
     def after_cancel(self, token):
         self._after_cancelled.add(token)
-
-    def _add_to_voice_learning(self, text):
-        self.voice_learned.append(text)
 
     def _show_error_banner(self, text):
         self.banners.append(text)
@@ -989,21 +984,6 @@ class TestHappyPath:
         assert wayfinder_main.EventType.INJECTION_ERROR not in emitted
         assert wayfinder_main.EventType.INJECTION_DONE not in emitted
         assert getattr(injector._injection, "cancelled", None) is None
-
-    def test_personal_tone_feeds_voice_learning(self, app, monkeypatch):
-        monkeypatch.setattr(wayfinder_main, "inject_text", lambda *a, **k: None)
-        app.config["output_tone"] = "personal"
-        app.config["caricature_mode"] = False
-        app.on_transcription_done("remember this phrasing", app.session_generation)
-        assert app.voice_learned == ["remember this phrasing"]
-
-    def test_caricature_does_not_poison_voice_learning(self, app, monkeypatch):
-        monkeypatch.setattr(wayfinder_main, "inject_text", lambda *a, **k: None)
-        app.config["output_tone"] = "personal"
-        app.config["caricature_mode"] = True
-        app.on_transcription_done("parody output", app.session_generation)
-        assert app.voice_learned == []
-
 
 # ===========================================================================
 # Failure / empty paths — must recover state and NOT inject
@@ -1745,7 +1725,6 @@ class TestChunkRetryAfterReset:
             store = []
             app._transcribe_chunk(str(audio), 0, app.session_generation, store)
             assert store == ["[error]"]
-
 
 
     def test_a_settled_echo_chunk_is_not_re_heard_with_a_prompt(self, app, monkeypatch, tmp_path):

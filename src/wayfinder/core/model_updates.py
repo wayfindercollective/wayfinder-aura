@@ -46,7 +46,7 @@ MONITORED_MODELS = {
     },
     "llm_qwen3_4b": {
         "repo_id": "bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF",
-        "description": "Qwen3 4B Instruct 2507 (strong/caricature post-processing)",
+        "description": "Qwen3 4B Instruct 2507 (best cleanup model, runs Caricature)",
         "current_filename": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
         "category": "llm",
     },

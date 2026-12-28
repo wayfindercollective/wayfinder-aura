@@ -84,8 +84,6 @@ from .core import (
     inject_text,
     InjectionError,
     process_with_config,
-    VoiceProfile,
-    get_voice_profile,
 )
 
 __all__ = [
@@ -145,9 +143,6 @@ __all__ = [
     "inject_text",
     "InjectionError",
     "process_with_config",
-    # Voice Profile
-    "VoiceProfile",
-    "get_voice_profile",
 ]
 
 

@@ -30,13 +30,13 @@ from wayfinder.core.postprocessor import (
 QWEN = "/models/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf"
 GEMMA = "/models/google_gemma-3-1b-it-Q4_K_M.gguf"
 RAW = "/models/Qwen3.5-2B-Q4_K_M.gguf"  # shipped, no template
-TONES = ["minimal", "professional", "casual", "dev", "personal"]
+TONES = ["minimal", "professional", "casual", "dev"]
 GOLDEN = Path(__file__).parent / "golden_prompts" / "raw_cli_prompts.txt"
 
 
-def _backend(model=QWEN, tone="minimal", strong=False, caricature=False, template="auto"):
+def _backend(model=QWEN, tone="minimal", caricature=False, template="auto"):
     return LlamaCppCliBackend(
-        model_path=model, output_tone=tone, strong_mode=strong,
+        model_path=model, output_tone=tone,
         caricature_mode=caricature, chat_template=template,
     )
 
@@ -100,23 +100,22 @@ class TestTemplateSelection:
 
 class TestRawPromptRegressionLock:
     def test_raw_prompts_are_byte_identical_to_the_pre_change_golden(self):
-        """5 tones x 3 intensities, captured before the change. Any drift here
+        """4 tones x 2 intensities, captured before the change. Any drift here
         changes behaviour for every model with no template.
 
         Re-baselined ONCE, deliberately: the professional/standard slang rule was
         rewritten (measured — the old "fix only light slang" wording left slang in
         9 of 18 corpus rows vs 5 for the replacement). That re-baseline changed
         exactly one line of this file; verify any future regeneration the same way
-        rather than regenerating wholesale.
+        rather than regenerating wholesale. Later the Strong and Personal blocks
+        were cut out of it with those features; the rest is untouched.
         """
         chunks = []
         for tone in TONES:
-            for strong, caricature, label in (
-                (False, False, "standard"), (True, False, "strong"), (False, True, "caricature")
-            ):
+            for caricature, label in ((False, "standard"), (True, "caricature")):
                 # "off": the prompts of a model without a template. With it, Qwen3 4B
                 # runs Email, Coding and Text as modes (tests/test_modes.py).
-                b = _backend(tone=tone, strong=strong, caricature=caricature, template="off")
+                b = _backend(tone=tone, caricature=caricature, template="off")
                 chunks.append(f"=== {tone}/{label} ===\n"
                               + b.build_cli_prompt("um so hello there friend", tone, b.intensity)
                               + "\n")
@@ -320,14 +319,11 @@ class TestProfessionalHallucinationFloor:
 
     SHORT = "oh thats tight bro nice"
 
-    def _t(self, tone, intensity="standard"):
-        return _backend(tone=tone, strong=intensity == "strong")._guard_threshold()
+    def _t(self, tone):
+        return _backend(tone=tone)._guard_threshold()
 
     def test_professional_gets_a_lower_floor_than_the_preserving_tones(self):
         assert self._t("professional") < self._t("casual")
-
-    def test_strong_is_lower_still_and_wins_over_tone(self):
-        assert self._t("professional", "strong") == self._t("casual", "strong") == 0.12
 
     def test_a_correct_short_slang_cleanup_clears_the_professional_floor(self):
         from wayfinder.core.postprocessor import is_hallucination

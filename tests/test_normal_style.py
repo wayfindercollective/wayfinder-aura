@@ -138,7 +138,7 @@ def test_styles_never_delete_a_real_word(monkeypatch, language, said, typed):
 
     monkeypatch.setattr(lic, "get_feature_gate",
                         lambda *a, **k: SimpleNamespace(is_premium=True, has_feature=lambda f: True))
-    monkeypatch.setattr(P, "effective_style", lambda cfg: ("professional", "standard", ""))
+    monkeypatch.setattr(P, "effective_style", lambda cfg: ("professional", ""))
     monkeypatch.setattr(P, "get_backend", lambda cfg: SimpleNamespace(
         is_available=lambda: True, process=lambda text, prompt: text))
     assert P.process_with_config(said, {

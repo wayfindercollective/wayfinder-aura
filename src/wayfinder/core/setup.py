@@ -112,13 +112,13 @@ LLM_MODELS: dict[str, dict] = {
         "note": "Leaves text largely unchanged in testing; fine for Normal only",
     },
     "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M": {
-        "label": "Qwen3 4B Instruct 2507 (Strong/Caricature)",
+        "label": "Qwen3 4B Instruct 2507 (Caricature)",
         "size": "2.5 GB",
         "url": "https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
         "bytes": 2_497_280_736,
         "filename": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
         "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
-        "note": "Best local model for every style, including Strong and Caricature (Ultra)",
+        "note": "Best local model for every style, including Caricature (Ultra)",
     },
 }
 
