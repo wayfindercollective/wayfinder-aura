@@ -33,10 +33,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **KDE: dictating no longer taps Alt, or signs you out of Slack.** Before
   typing, Aura tapped Ctrl, Alt and Meta to clear a stuck key. Slack and other
   Electron apps took the Alt tap as "open the menu bar", so the first letters
-  picked a menu item, sometimes Sign Out. Aura now asks KDE whether a key is
-  stuck and presses nothing unless it is, and when it has to, it taps in an
-  order that opens no menu. The Flatpak gets the Wayland socket to be able to
-  ask; its windows stay on X11.
+  picked a menu item, sometimes Sign Out. On KDE Plasma 6.6 and newer, Aura
+  now asks whether a key is stuck and presses nothing unless it is. Older KDE
+  cannot say (SteamOS 3.8 is one), so there Aura still taps, in an order that
+  opens no menu. If a stuck key does not let go, Aura says so instead of typing
+  into it. The Flatpak gets the Wayland socket to be able to ask; its windows
+  stay on X11.
 - **The Text and Coding styles no longer lose your message.** Aura sent the
   speech engine a long word list with these two styles. Now and then the engine
   then stopped after one word of a whole message, or repeated one phrase to the
@@ -61,10 +63,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   earlier dictation could take its place, and a long dictation with an emoji
   could paste your copy instead of what you said. KDE and other desktops that
   let an app read the clipboard now get the right one back. In the Flatpak on
-  KDE Aura cannot read a copy made in a Wayland app, so after pasting into one
-  your dictation stays on the clipboard; a copy made in an X11 app comes back.
-  (If you copied in a Wayland app since, that older X11 copy can come back
-  instead, as before.)
+  KDE Plasma 6.8 and newer Aura cannot read a copy made in a Wayland app, so
+  after pasting into one your dictation stays on the clipboard; a copy made in
+  an X11 app comes back. (If you copied in a Wayland app since, that older X11
+  copy can come back instead, as before.)
 - **Steam Deck Game Mode: dictation into a game works more than once.** Aura left
   the Ctrl key down in the game after the first paste, and then refused every
   dictation because "a key is still held". Plain X11 desktops had it too.

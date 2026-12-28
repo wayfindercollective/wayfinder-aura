@@ -10,8 +10,10 @@ export WAYFINDER_FLATPAK=1
 # Set up Python path for package imports
 export PYTHONPATH="/app/lib/wayfinder-aura:/app/lib/wayfinder-aura/src:${PYTHONPATH}"
 
-# Aura's windows and typing stay on X11. The Wayland socket is only for asking
-# KDE which keys it holds, so its name is kept where nothing else looks.
+# Aura's windows and typing stay on X11 (QT_QPA_PLATFORM, GDK_BACKEND and
+# XDG_SESSION_TYPE in the manifest). The Wayland socket is for asking KDE which
+# keys it holds and, up to KDE 6.7, what is on the clipboard. Only Aura's own
+# code looks for the name under AURA_WAYLAND_DISPLAY.
 if [ -n "${WAYLAND_DISPLAY:-}" ]; then
     export AURA_WAYLAND_DISPLAY="$WAYLAND_DISPLAY"
     unset WAYLAND_DISPLAY

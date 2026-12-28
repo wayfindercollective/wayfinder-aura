@@ -132,8 +132,8 @@ Terminal on GNOME.
 | KDE, KWin 6.7 | 15 of 15 | 15 of 15 |
 | KDE, KWin 6.8 | 15 of 15 | 15 of 15 |
 | GNOME (Mutter 49) | 10 of 10 | 10 of 10 |
-| KDE with no data-control, as in the Flatpak, before | 13 of 15 | 9 of 15 |
-| KDE with no data-control, as in the Flatpak | 15 of 15 | 6 of 15 |
+| KDE with no data-control, as in the Flatpak on 6.8, before | 13 of 15 | 9 of 15 |
+| KDE with no data-control, as in the Flatpak on 6.8 | 15 of 15 | 6 of 15 |
 
 In the Flatpak-like rows every copy made in an X11 app came back. The rest were
 made in Wayland apps and cannot be read there: the new dictation stays on the
@@ -160,6 +160,22 @@ a modifier state with no key behind it. KWrite, typing through the portal.
 | Ctrl stuck: the same | yes | yes |
 | Alt stuck and nothing cleared: text | all lost | all lost |
 
-Asked through a security context, which is how a Flatpak connects, KWin 6.8.4
-still reports held modifiers. It does not offer the clipboard there, so the
-Flatpak's clipboard limit above stands.
+Asked through a security context, which is how a Flatpak connects, KWin 6.7.6
+and 6.8.4 both report held modifiers. 6.7.6 also lets such a client read the
+clipboard, so the Flatpak there does as well as the other builds. 6.8.4 does
+not, so the Flatpak's clipboard limit above holds from 6.8 on. KWin's source
+shows that 6.6 is the first to answer an ordinary app about held keys; older
+ones cannot be asked, and Aura taps there as before.
+
+The on-screen keyboard can echo the tap back late and put the key on again.
+Sentences that arrived whole, Alt or Ctrl stuck, on 6.7.6 and 6.8.4 together:
+
+| Echo late by | One tap | Ask again, then tap slower |
+| --- | --- | --- |
+| none | all | all |
+| 0.1 s | none | 16 of 16 |
+| 0.25 s | none | 16 of 16 |
+| 0.45 s | none | none, and Aura says nothing was typed |
+
+An echo later than the 0.3 s Aura waits for it (0.8 s in the test) still loses
+the text unnoticed. The latest seen on a busy desktop was about 0.1 s.

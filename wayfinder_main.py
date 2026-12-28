@@ -26669,10 +26669,12 @@ class WayfinderApp(ctk.CTk):
             pass
         # A terminal is in front when this one comes, so Aura's banner is out of
         # sight and the pill only flashes: the desktop says it too.
-        if "takes no paste" in str(message):
-            guidance = self._error_guidance(message)
-            threading.Thread(target=desktop_notify.notify, args=("Text not pasted", guidance),
-                             daemon=True).start()
+        for needle, title in (("takes no paste", "Text not pasted"),
+                              ("nothing was typed", "Text not typed")):
+            if needle in str(message):
+                guidance = self._error_guidance(message)
+                threading.Thread(target=desktop_notify.notify, args=(title, guidance),
+                                 daemon=True).start()
         # The welcome pane covers the Dictate screen, so its first-run errors
         # must be rendered inside that pane instead of only in the hidden banner.
         if getattr(self, "_welcome_active", False):

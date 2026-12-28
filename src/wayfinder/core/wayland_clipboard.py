@@ -6,8 +6,9 @@ an old selection, often Aura's own last dictation, or none. The data-control
 protocol (KWin, wlroots) shows the real one whatever is in front. It is spoken
 here directly: Aura ships no Wayland library and no clipboard tool.
 
-GNOME has no such protocol and a sandboxed app is not given it: ``read``
-returns None there, which means "cannot tell", never "empty".
+GNOME has no such protocol, and KWin 6.8 and newer do not give it to a
+sandboxed app (a Flatpak): ``read`` returns None there, which means "cannot
+tell", never "empty".
 """
 from __future__ import annotations
 

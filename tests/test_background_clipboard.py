@@ -444,11 +444,19 @@ def test_kwin_says_which_modifiers_are_stuck(compositor, held, stuck):
 
 
 @unix_only
+def test_a_kwin_that_never_answers_holds_a_dictation_up_only_briefly(compositor):
+    compositor.silent = True
+    began = time.monotonic()
+    assert kwin_keys.stuck_modifiers() is None
+    assert time.monotonic() - began < 1.5
+
+
+@unix_only
 def test_a_kwin_that_cannot_say_which_is_not_a_no(compositor, monkeypatch):
     assert kwin_keys.stuck_modifiers() is None                  # not KWin
-    compositor.keys, compositor.keys_version = {0: 0}, 4         # an older one
+    compositor.keys, compositor.keys_version = {3: 3, 4: 0, 6: 0}, 4   # an older one
     assert kwin_keys.stuck_modifiers() is None
-    compositor.keys_version = 5                                  # one that leaves them out
+    compositor.keys, compositor.keys_version = {0: 0}, 5         # one that leaves them out
     assert kwin_keys.stuck_modifiers() is None
     monkeypatch.delenv("WAYLAND_DISPLAY")                        # the Flatpak
     assert kwin_keys.stuck_modifiers() is None

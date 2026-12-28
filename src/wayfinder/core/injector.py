@@ -1422,8 +1422,8 @@ def _running_under_xwayland() -> bool:
     """True when DISPLAY is served by Xwayland.
 
     Asks the X server for the XWAYLAND extension (advertised since Xwayland
-    23.1). The Flatpak forces XDG_SESSION_TYPE=x11 and gets no Wayland
-    socket, so on a Wayland desktop this query is the only signal that
+    23.1). The Flatpak forces XDG_SESSION_TYPE=x11 and moves WAYLAND_DISPLAY
+    aside, so on a Wayland desktop this query is the only signal that
     xdotool's keys are really crossing XWayland's EI bridge. Falls back to
     the environment (WAYLAND_DISPLAY without an explicit x11 session) when
     the query cannot run.
@@ -1876,6 +1876,39 @@ def _restore_portal_clipboard(text: str, previous) -> None:
         pass
 
 
+# The on-screen keyboard echoes the tap back, up to 0.25 s late in tests, and a
+# late echo can put the modifier on again: wait for it, then ask KWin once more.
+_MODIFIER_ECHO_S = 0.3
+_SLOW_TAP_SETTLE_S = 0.35   # longer than such an echo takes
+
+
+def _take_off_modifiers(stuck: "bool | None") -> None:
+    """Tap the modifiers off, and see that it worked when KWin can say so.
+
+    A tap that did not work gets one slower one. When that fails too nothing is
+    typed: the keys would run as shortcuts and the dictation be lost unseen.
+    """
+    from . import kwin_keys, portal_keyboard
+
+    keyboard = portal_keyboard.keyboard()
+    keyboard.clear_modifiers()
+    if not stuck:   # KWin would not say, so there is nothing to ask again
+        return
+    time.sleep(_MODIFIER_ECHO_S)
+    if not kwin_keys.stuck_modifiers():
+        return
+    print("[INJECT] a modifier is still held: tapping again, slower", flush=True)
+    keyboard.clear_modifiers(_SLOW_TAP_SETTLE_S)
+    time.sleep(_MODIFIER_ECHO_S)
+    if not kwin_keys.stuck_modifiers():
+        return
+    err = InjectionError(
+        "KDE still counts Ctrl, Alt or Super as held, so nothing was typed. Tap "
+        "each of those keys once, then dictate again, or press Copy on the Dictate tab")
+    err.uncertain_delivery = True   # no other tool may type into a held key either
+    raise err
+
+
 def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
     """Type through the RemoteDesktop portal (see core/portal_keyboard.py)."""
     from ..utils.platform import is_kde
@@ -1893,7 +1926,7 @@ def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
             print("[INJECT] clearing modifiers: "
                   + ("KDE counts one as held" if stuck else "KDE would not say"), flush=True)
             try:
-                portal_keyboard.keyboard().clear_modifiers()
+                _take_off_modifiers(stuck)
             except portal_keyboard.PortalKeyboardError as e:
                 raise _portal_key_error(e) from e
         missing = portal_keyboard.untypeable_chars(text, layout) if layout.available else set()

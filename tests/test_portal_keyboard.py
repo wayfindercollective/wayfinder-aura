@@ -635,7 +635,7 @@ class _Keyboard:
             raise err
         self.typed.append((text, delay))
 
-    def clear_modifiers(self):
+    def clear_modifiers(self, settle_s=None):
         self.cleared_before = list(self.typed + self.pressed)
 
     def press_keys(self, combo, hold_s=0.0, layout=None):
@@ -700,7 +700,10 @@ def test_kde_forgets_the_shortcuts_modifiers_before_the_text(portal_ready, monke
     nothing held Aura presses nothing: a tap of Alt opened Slack's menu."""
     import wayfinder.core.injector as injector
     from wayfinder.core import kwin_keys
-    monkeypatch.setattr(kwin_keys, "stuck_modifiers", lambda *_a: stuck)
+    answers = [stuck]   # the tap takes it off
+    monkeypatch.setattr(kwin_keys, "stuck_modifiers",
+                        lambda *_a: answers.pop() if answers else False)
+    monkeypatch.setattr(injector, "_MODIFIER_ECHO_S", 0)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
     monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE", lambda _t: True)
     monkeypatch.setattr(injector, "_PORTAL_PASTE_SETTLE_S", 0)
@@ -708,6 +711,81 @@ def test_kde_forgets_the_shortcuts_modifiers_before_the_text(portal_ready, monke
     assert portal_ready.typed or portal_ready.pressed
     cleared = desktop == "KDE" and stuck is not False
     assert getattr(portal_ready, "cleared_before", None) == ([] if cleared else None)
+
+
+@pytest.mark.parametrize("answers, typed", [
+    ([True, False], True),                  # one tap did it
+    ([True, None], True),                   # KWin stopped saying: as before
+    ([True, True, False], True),            # the slower tap did it
+    ([True, True, True], False),            # still held: nothing typed
+    ([None], True),                         # nothing to ask: one tap, no wait
+], ids=["cleared", "cannot tell after", "second tap", "still held", "cannot tell"])
+def test_a_key_still_held_after_the_tap_is_not_typed_into(portal_ready, monkeypatch,
+                                                          answers, typed):
+    """A late echo of the on-screen keyboard put the modifier back after the tap:
+    the text ran as shortcuts and was lost without a word."""
+    import wayfinder.core.injector as injector
+    from wayfinder.core import kwin_keys
+    events, left = [], list(answers)
+    monkeypatch.setattr(kwin_keys, "stuck_modifiers",
+                        lambda *_a: events.append("ask") or left.pop(0))
+    monkeypatch.setattr(portal_ready, "clear_modifiers",
+                        lambda settle_s=None: events.append(("tap", settle_s)))
+    monkeypatch.setattr(injector.time, "sleep", events.append)
+    monkeypatch.setattr(injector, "_fallback_after_portal_error",
+                        lambda err: pytest.fail(f"another tool would type it: {err}"))
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    wait, slow = injector._MODIFIER_ECHO_S, injector._SLOW_TAP_SETTLE_S
+    want = ["ask", ("tap", None)]
+    if answers[0]:
+        want += [wait, "ask"]
+    if answers[1:2] == [True]:
+        want += [("tap", slow), wait, "ask"]
+    if typed:
+        injector._inject_text_type_linux("Our bus")
+    else:
+        with pytest.raises(injector.InjectionError, match="nothing was typed") as e:
+            injector._inject_text_type_linux("Our bus")
+        assert e.value.uncertain_delivery
+    assert events == want and not left
+    assert [t for t, _delay in portal_ready.typed] == (["Our bus"] if typed else [])
+    assert wait >= 0.25 and slow >= 0.3     # longer than the latest echo measured
+
+
+def test_the_slower_tap_gives_each_step_the_time(monkeypatch):
+    kb = pk.PortalKeyboard()
+    naps = []
+    monkeypatch.setattr(kb, "_key", lambda *_a: None)
+    monkeypatch.setattr(pk.time, "sleep", naps.append)
+    kb.clear_modifiers(0.35)
+    assert naps == [0.35] * 6
+    naps.clear()
+    kb.clear_modifiers()
+    assert naps == [pk.MODIFIER_SETTLE_S] * 6
+
+
+def test_the_held_key_message_reaches_the_user_outside_the_window(monkeypatch):
+    import threading
+
+    import wayfinder.core.injector as injector
+    import wayfinder_main
+    from wayfinder.core import kwin_keys
+
+    monkeypatch.setattr(kwin_keys, "stuck_modifiers", lambda *_a: True)
+    monkeypatch.setattr(pk, "keyboard", lambda: _Keyboard())
+    monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    with pytest.raises(injector.InjectionError) as e:
+        injector._take_off_modifiers(True)
+    banners, told, done = [], [], threading.Event()
+    app = SimpleNamespace(config={}, log=lambda *_a: None, session_generation=1,
+                          _show_error_banner=banners.append, overlay_controller=None,
+                          _finish_injection=lambda *a, **k: None)
+    app._error_guidance = lambda m: wayfinder_main.WayfinderApp._error_guidance(app, m)
+    monkeypatch.setattr(wayfinder_main.desktop_notify, "notify",
+                        lambda title, body: told.append((title, body)) or done.set())
+    wayfinder_main.WayfinderApp.on_error(app, f"Injection: {e.value}", 1)
+    assert done.wait(5)
+    assert told == [("Text not typed", str(e.value))] and banners == [str(e.value)]
 
 
 def test_characters_without_a_key_are_pasted(portal_ready, monkeypatch):

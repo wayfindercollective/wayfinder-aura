@@ -1244,7 +1244,7 @@ def test_flatpak_runtime_baseapp_and_permissions_are_release_safe():
         "base-version: '6.11'",
         "BASEAPP_REMOVE_WEBENGINE: '1'",
         "- --socket=x11",
-        "- --socket=wayland",          # to ask KDE about stuck modifiers, nothing else
+        "- --socket=wayland",          # KDE: stuck modifiers, and the clipboard up to 6.7
         "- --env=GDK_BACKEND=x11",
         "- --env=XDG_SESSION_TYPE=x11",
         "- --env=QT_QPA_PLATFORM=xcb",

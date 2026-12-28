@@ -1,7 +1,7 @@
 """Typing through the RemoteDesktop portal: Aura's keyboard on Wayland desktops.
 
-The Flatpak only has an X11 socket, so xdotool reaches X11/XWayland windows
-and nothing else: a native Wayland window (most KDE and GNOME apps, Firefox on
+The Flatpak's windows and tools are X11 ones, so xdotool there reaches
+X11/XWayland windows and nothing else: a native Wayland window (most KDE and GNOME apps, Firefox on
 Wayland) never saw a dictation. The desktop's RemoteDesktop portal is the one
 input path a sandboxed app has into every window: the compositor types the
 keys itself, as if from a keyboard, so they reach Wayland and XWayland windows
@@ -837,24 +837,28 @@ class PortalKeyboard:
                     except PortalKeyboardError:
                         pass
 
-    def clear_modifiers(self) -> None:
+    def clear_modifiers(self, settle_s: Optional[float] = None) -> None:
         """Take off modifiers KDE still counts as held although no key is down.
 
         Meta goes inside Alt, and both inside Ctrl: tapped alone they open a
         menu or the launcher. Ctrl around Alt is not enough: Electron apps
         (Slack) open their menu bar whenever no other key comes between Alt's
         press and release, and the text then picked "Sign Out" from the menu.
-        No Shift, which with Ctrl or Alt can switch the layout.
+        No Shift, which with Ctrl or Alt can switch the layout. *settle_s* is the
+        time each step gets.
         """
+        if settle_s is None:
+            settle_s = MODIFIER_SETTLE_S
+
         def hold(code, *inside):
             self._key(code, True)
             try:
-                time.sleep(MODIFIER_SETTLE_S)
+                time.sleep(settle_s)
                 if inside:
                     hold(*inside)
             finally:   # each key comes up again, also when an inner one failed
                 self._key(code, False)
-            time.sleep(MODIFIER_SETTLE_S)
+            time.sleep(settle_s)
 
         with self._type_lock:
             hold(KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTMETA)

@@ -35,9 +35,10 @@ finish-args:
   # placement path and text injection uses xdotool instead of wtype (KWin does
   # not expose the virtual-keyboard protocol wtype needs).
   - --socket=x11
-  # Only so Aura can ask KDE whether a modifier is stuck before it types, instead
-  # of tapping Alt every time (that opens the menu bar in Slack and other apps).
-  # The launcher hides the socket's name, and GTK is told to stay on X11.
+  # So Aura can ask KDE whether a modifier is stuck before it types, instead of
+  # tapping Alt every time, and (up to KDE 6.7) read the clipboard from behind
+  # other windows, to put your copy back. The launcher moves the socket's name
+  # aside, and GTK is told to stay on X11.
   - --socket=wayland
   - --env=GDK_BACKEND=x11
   - --env=XDG_SESSION_TYPE=x11
