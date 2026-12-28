@@ -520,9 +520,14 @@ def build_xdotool_type_command(
     return argv
 
 
-# How long spare keys keep their letters after the last one was typed: a slow
-# app is still looking them up.
-SPARE_KEYS_STAY_S = 0.3
+# How long spare keys keep their letters after the last one was typed. A busy
+# app looks them up late: 1.4 s MEASURED 2026-12-27, and every "é" after that
+# was lost with the keys cleared at 0.3 s.
+SPARE_KEYS_STAY_S = 5.0
+
+_spare_keys_lock = threading.Lock()
+_spare_keys_used: set = set()
+_spare_keys_timer = None
 
 
 @contextlib.contextmanager
@@ -534,40 +539,65 @@ def letters_on_spare_keys(text: str):
     once, so an app that looks the key up a moment later sees nothing or the
     next letter; Ubuntu and Debian's xdotool also types "Ä" as "ä" that way.
     MEASURED 2026-12-27 on X11: German, French and Spanish sentences lost
-    letters in 28 of 36 runs; with this none of 72, half on half a CPU core.
+    letters in 28 of 36 runs; with this none of 60 on a busy machine.
     Native X11 only: under XWayland the compositor owns the layout.
     """
+    global _spare_keys_timer
     letters = dict.fromkeys(ch for ch in text if ord(ch) > 0x7E)
-    server, used = None, []
-    if letters and not _running_under_xwayland():
+    if not letters or _running_under_xwayland():
+        yield
+        return
+    with _spare_keys_lock:
+        _spare_keys_timer = None   # the last dictation's letters stay for now
         try:
-            from Xlib import display
-
-            from .portal_keyboard import keysym_for_char
-            server = display.Display()
-            low, high = server.display.info.min_keycode, server.display.info.max_keycode
-            keys = server.get_keyboard_mapping(low, high - low + 1)
-            on_layout = {symbol for key in keys for symbol in key}
-            spare = [low + i for i, key in enumerate(keys) if not any(key)]
-            missing = [s for s in map(keysym_for_char, letters) if s not in on_layout]
-            # One spare key stays free: xdotool uses it for letters beyond these.
-            for symbol, key in zip(missing, spare[:-1]):
-                server.change_keyboard_mapping(key, [[symbol, symbol]])
-                used.append(key)
-            server.sync()
+            _lend_spare_keys(letters)
         except Exception as exc:
             print(f"[INJECT] spare keys unavailable: {type(exc).__name__}", flush=True)
     try:
         yield
     finally:
-        if used:
-            time.sleep(SPARE_KEYS_STAY_S)
-        if server is not None:
-            with contextlib.suppress(Exception):
-                for key in used:
-                    server.change_keyboard_mapping(key, [[0, 0]])
-                server.sync()
-                server.close()
+        with _spare_keys_lock:
+            timer = threading.Timer(SPARE_KEYS_STAY_S, lambda: _clear_spare_keys(timer))
+            timer.daemon = True
+            _spare_keys_timer = timer
+        timer.start()
+
+
+def _lend_spare_keys(letters) -> None:
+    from Xlib import display
+
+    from .portal_keyboard import keysym_for_char
+    server = display.Display()
+    try:
+        low, high = server.display.info.min_keycode, server.display.info.max_keycode
+        keys = server.get_keyboard_mapping(low, high - low + 1)
+        on_layout = {symbol for key in keys for symbol in key}
+        needed = [keysym_for_char(ch) for ch in letters]
+        missing = [symbol for symbol in needed if symbol not in on_layout]
+        spare = [low + i for i, key in enumerate(keys) if not any(key)]
+        # Then the keys the last dictation used for letters this one has not.
+        old = [key for key in sorted(_spare_keys_used) if keys[key - low][0] not in needed]
+        # The lowest spare key stays free: xdotool borrows it for letters
+        # beyond these. With none free it wipes one of the Alt or Super keys.
+        for symbol, key in zip(missing, spare[1:] + old):
+            server.change_keyboard_mapping(key, [[symbol, symbol]])
+            _spare_keys_used.add(key)
+        server.sync()
+    finally:
+        server.close()
+
+
+def _clear_spare_keys(timer) -> None:
+    with _spare_keys_lock:
+        if timer is not _spare_keys_timer:
+            return   # a newer dictation is using them
+        with contextlib.suppress(Exception):
+            from Xlib import display
+            server = display.Display()
+            while _spare_keys_used:
+                server.change_keyboard_mapping(_spare_keys_used.pop(), [[0, 0]])
+            server.sync()
+            server.close()
 
 
 def _check_ydotool_result(result, action: str) -> None:
@@ -1760,6 +1790,11 @@ def _app_clipboard_paste(text: str, press_ctrl_v) -> None:
     except InjectionCancelled:
         _restore_portal_clipboard(text, previous)   # nothing pasted: now
         raise
+    except Exception:
+        # The keys may have gone out all the same: a slow app reads it late.
+        time.sleep(_PORTAL_RESTORE_AFTER_S)
+        _restore_portal_clipboard(text, previous)
+        raise
     if previous is not None and previous != text:
         time.sleep(_PORTAL_RESTORE_AFTER_S)
         _restore_portal_clipboard(text, previous)
@@ -1879,11 +1914,13 @@ def _send_ctrl_v_linux(tool: str) -> None:
         _portal_press("ctrl+v")
         return
     if tool == "xdotool":
+        from wayfinder.utils.hostexec import host_env
         result = _run_key_tool(
             ["xdotool", "key", "--clearmodifiers", "ctrl+v"],
             capture_output=True,
             text=True,
             timeout=10,
+            env=host_env(),   # not the AppImage's own libraries
         )
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip() or "(no output)"
