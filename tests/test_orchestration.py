@@ -676,6 +676,32 @@ class TestHappyPath:
         app.pump_events()
         assert injected == ["line one line two end"]
 
+    @pytest.mark.parametrize("game_mode, style_keeps, routes", [
+        (False, True, ["paste"]),   # Email: its own lines, as a paste
+        (True, True, ["type"]),     # a game gets one line, whatever the style
+        (False, False, ["type"]),   # every other style
+    ])
+    def test_email_line_breaks_only_ever_travel_as_a_paste(
+        self, app, monkeypatch, game_mode, style_keeps, routes
+    ):
+        import wayfinder.core.injector as injector
+        import wayfinder.core.postprocessor as postprocessor
+        email, calls = "Hi Bo,\n\nSee you at six.\n\nAnn", []
+        monkeypatch.setattr(postprocessor, "keeps_line_breaks", lambda _cfg: style_keeps)
+        monkeypatch.setattr(injector, "inject_text_with_line_breaks",
+                            lambda text, flat, **_k: calls.append(("paste", text, flat)))
+        monkeypatch.setattr(wayfinder_main, "inject_text",
+                            lambda text, **_k: calls.append(("type", text)))
+        app._game_mode = game_mode
+
+        app.on_transcription_done(email, app.session_generation)
+        app.pump_events()
+
+        flat = "Hi Bo, See you at six. Ann"
+        assert [c[0] for c in calls] == routes
+        assert calls[0][1:] == ((email, flat) if routes == ["paste"] else (flat,))
+        assert app.last_transcription == (email if style_keeps else flat)
+
     def test_raw_transcript_flattens_line_breaks_for_history_and_injection(
         self, app, monkeypatch
     ):

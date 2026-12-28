@@ -72,6 +72,11 @@ def test_normal_can_opt_into_the_model_on_ultra_only(monkeypatch, ultra):
 @pytest.mark.parametrize("text,expected", [
     ('"Um we should leave around noon."', '"We should leave around noon."'),
     ("(uh, maybe) tomorrow", "(maybe) tomorrow"),
+    # A greeting keeps its comma; mid-sentence both commas belong to the filler.
+    ("Hi Sarah, um, the pricing works.", "Hi Sarah, the pricing works."),
+    ("Dear Mrs. Novak, um, uh, thank you.", "Dear Mrs. Novak, thank you."),
+    ("Hey, um, did you go?", "Hey, did you go?"),
+    ("We're, um, starting at eight.", "We're starting at eight."),
 ])
 def test_fillers_after_quotes_and_brackets(text, expected):
     assert P.normal_filler_removal(text) == expected
@@ -180,7 +185,7 @@ class TestCleanupResidency:
 
     def test_a_greyed_style_runs_as_normal_and_needs_no_model(self, monkeypatch, tmp_path):
         self._gate(monkeypatch, True)
-        model = tmp_path / "Qwen3.5-2B-Q4_K_M.gguf"
+        model = tmp_path / "google_gemma-3-1b-it-Q4_K_M.gguf"
         model.write_bytes(b"\0")
         assert P.cleanup_model_needed({"post_processing_enabled": True, "output_tone": "dev",
                                        "llama_cpp_model_path": str(model)}) is False

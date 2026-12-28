@@ -14,6 +14,11 @@ SAID = "please send the quarterly report to the whole team"
 CLEAN = "Please send the quarterly report to the whole team."
 
 
+def _typed(said):
+    """What Email types when it keeps the speech: the words, starting with a capital."""
+    return said[:1].upper() + said[1:]
+
+
 def _run(monkeypatch, answer, said=SAID):
     import wayfinder.license as lic
 
@@ -42,7 +47,7 @@ def _run(monkeypatch, answer, said=SAID):
     f"```\n{CLEAN}\n```",
 ])
 def test_an_answer_with_the_models_notes_types_the_speech(monkeypatch, answer):
-    assert _run(monkeypatch, answer) == SAID
+    assert _run(monkeypatch, answer) == _typed(SAID)
 
 
 @pytest.mark.parametrize("said,answer", [
@@ -53,7 +58,7 @@ def test_an_answer_with_the_models_notes_types_the_speech(monkeypatch, answer):
     ("note buy milk and eggs tonight", "Note: buy milk and eggs tonight."),
 ])
 def test_a_label_the_speaker_also_said_still_types_the_speech(monkeypatch, said, answer):
-    assert _run(monkeypatch, answer, said) == said
+    assert _run(monkeypatch, answer, said) == _typed(said)
 
 
 @pytest.mark.parametrize("said,answer", [

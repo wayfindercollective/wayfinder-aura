@@ -180,7 +180,7 @@ Unsafe / avoid:
 
 ### Hotkeys to advertise
 - **Ctrl+Alt+Space** — start/stop dictation on Linux (Right Option on Mac, Right Alt on Windows)  
-- **Ctrl+Alt+Enter** — cycle styles with Ultra (Normal → Professional → Casual → Dev → Personal; Fn+Enter on Mac)  
+- **Ctrl+Alt+Enter** — cycle styles with Ultra (Normal → Email → Text → Coding → Personal; Fn+Enter on Mac)  
 
 ---
 
@@ -219,8 +219,8 @@ Use this as the marketing spine (not a feature dump).
 | Toy UI / abandoned projects | Polished overlay, tray, styles |
 
 ### Use cases to feature (short scenes)
-1. **Dev in the terminal / IDE** — Ctrl+Alt+Space, describe the bug, Dev style, paste as a commit-ready sentence.  
-2. **Chat / Discord / email** — talk naturally; Casual or Professional cleans it.  
+1. **Dev in the terminal / IDE** — Ctrl+Alt+Space, describe the bug, Coding style, file names and flags come out as typed.  
+2. **Chat / Discord / email** — talk naturally; Text or Email writes it the way that place expects.  
 3. **Long-form notes** (Ultra) — chunked recording, turbo model, GPU.  
 4. **Steam Deck couch** — back-button trigger, Game Mode path, text into chat/search.  
 5. **Privacy-sensitive work** — legal/medical/personal drafts that should never hit a STT SaaS.  
@@ -317,7 +317,7 @@ Show: `$29.99` launch · was `$60` (if claimed) · + processing fee as today · 
 ### Ultra bullets (checkout + landing)
 - GPU-accelerated transcription for long sessions  
 - Large & turbo models for higher accuracy  
-- Tone presets (Professional, Casual, Dev, Personal)  
+- Writing styles (Email, Text, Coding, Personal)  
 - Custom vocabulary for names and jargon  
 - Long dictations processed in chunks while you talk  
 - Optional cloud backends with **your** API keys  

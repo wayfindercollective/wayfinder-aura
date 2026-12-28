@@ -2098,7 +2098,8 @@ def _inject_text_clipboard_paste(text: str, cancelled=None) -> None:
         # Best-effort restore: only if clipboard still holds our text.
         if old_clipboard is not None:
             try:
-                time.sleep(0.08)
+                # An email client fetches a long paste a moment after Ctrl+V.
+                time.sleep(0.4 if "\n" in text else 0.08)
                 current = _clipboard_read_linux()
                 if current == text:
                     _clipboard_write_linux(old_clipboard, restoring=True)
@@ -2116,6 +2117,63 @@ def _app_clipboard_reaches(tool: str) -> bool:
         return False
     return tool in ("portal", "xdotool") or not any(
         shutil.which(name) for name in ("wl-copy", "xclip", "xsel"))
+
+
+_TERMINAL_NAMES = ("term", "konsole", "kitty", "alacritty", "tilix", "guake", "yakuake", "ptyxis",
+                   "ghostty", "gnome.console", "warp", "rxvt")
+
+
+def _focused_on_a_terminal() -> bool:
+    """Linux: whether the focused window is known to be a terminal.
+
+    Ctrl+V does nothing in most terminals, so a paste there would lose the
+    dictation. Only X11 says which app has the focus; a native Wayland window
+    is unknown and counts as no.
+    """
+    try:
+        from .linux_game_chat import frontmost_app
+        name = (frontmost_app()[1] or "").lower()
+    except Exception:
+        return False
+    return any(part in name for part in _TERMINAL_NAMES)
+
+
+def inject_text_with_line_breaks(
+    text: str,
+    flat_text: str,
+    typing_speed: str = "instant",
+    target_window: "str | None" = None,
+    cancelled=None,
+) -> None:
+    """Insert text whose line breaks matter (Email), always as a paste.
+
+    A pasted line break is only a line break. A typed one is the Enter key,
+    which sends half an email in a chat box, so *flat_text* (the same words on
+    one line) is what gets typed when the paste fails.
+    """
+    with cancellable(cancelled):
+        if sys.platform == "darwin":
+            _inject_text_pyautogui(text, "instant", cancelled)   # paste is its only route
+            return
+        if sys.platform != "win32" and _focused_on_a_terminal():
+            _inject_text_type_linux(flat_text, typing_speed, target_window)
+            return
+        try:
+            if sys.platform == "win32":
+                from .injector_windows import inject_text_paste_windows
+                inject_text_paste_windows(text, cancelled)
+            else:
+                _inject_text_clipboard_paste(text, cancelled)
+            return
+        except InjectionError as e:
+            _refuse_if_cancelled(cancelled)
+            if getattr(e, "uncertain_delivery", False):
+                raise   # part of it may have landed: typing would double it
+        if sys.platform == "win32":
+            from .injector_windows import inject_text_windows
+            inject_text_windows(flat_text, typing_speed)
+        else:
+            _inject_text_type_linux(flat_text, typing_speed, target_window)
 
 
 def _inject_text_type_linux(

@@ -114,7 +114,9 @@ class TestRawPromptRegressionLock:
             for strong, caricature, label in (
                 (False, False, "standard"), (True, False, "strong"), (False, True, "caricature")
             ):
-                b = _backend(tone=tone, strong=strong, caricature=caricature)
+                # "off": the prompts of a model without a template. With it, Qwen3 4B
+                # runs Email, Coding and Text as modes (tests/test_modes.py).
+                b = _backend(tone=tone, strong=strong, caricature=caricature, template="off")
                 chunks.append(f"=== {tone}/{label} ===\n"
                               + b.build_cli_prompt("um so hello there friend", tone, b.intensity)
                               + "\n")
