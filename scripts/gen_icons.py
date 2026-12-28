@@ -61,6 +61,7 @@ ICONS = [
     "mail",             # tone: professional (Email)
     "message-circle",   # tone: casual (Text)
     "terminal",         # tone: dev (Coding)
+    "sparkles",         # Ultra page: GPU acceleration
     "download",         # model download affordance
     "check",            # generic confirm
     "rotate-ccw",       # header rescue
