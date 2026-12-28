@@ -7,6 +7,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Parakeet v3, a new speech model for Ultra.** It is fast without a strong
+  graphics card, a Steam Deck for example, and hears 25 European languages by
+  itself. It cannot take hints from your custom words, so unusual names come out
+  less reliably; your corrections still apply. Large v3 Turbo Q5 stays the
+  default. Pick Parakeet in Settings, under Whisper model catalog.
+
 ### Changed
 
 - **Professional, Casual and Dev are now Email, Text and Coding, and they do

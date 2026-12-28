@@ -168,7 +168,9 @@ src/wayfinder/
 │   ├── __init__.py     # Re-exports all core modules
 │   ├── recorder.py     # Audio recording (AudioRecorder, ChunkedRecorder)
 │   ├── transcriber.py  # Speech-to-text (whisper.cpp, Faster-Whisper, Groq, OpenAI)
+│   ├── parakeet.py     # Parakeet v3: languages, stand-in model, cutting long recordings
 │   ├── injector.py     # Platform-dispatched text injection
+│   ├── modes.py        # Email, Text and Coding
 │   ├── postprocessor.py # LLM text cleanup (llama.cpp, Anthropic, OpenAI)
 │   └── voice_profile.py # Finds and deletes what the removed Personal style saved
 │

@@ -44,8 +44,8 @@ does not regress the Linux app.
   CPU. Ultra unlocks Vulkan acceleration on supported AMD, Intel, and NVIDIA
   systems plus additional, more accurate speech models.
 - **Writes like you, only cleaner.** Free removes the "um"s and doubled small
-  words. Ultra adds cleanup models that tidy punctuation and match a tone, from
-  boardroom-professional to commit-message-dev.
+  words. Ultra adds cleanup models that tidy punctuation and fit your words to
+  an email, a text message or code.
 - **Made for Linux, including the weird parts.** Targets Wayland and X11, KDE
   and GNOME, desktop PCs and Steam Deck workflows. On AppImage and source
   installs, a single-key shortcut (such as F3) pauses while a game is registered
