@@ -81,6 +81,17 @@ if str(src_dir) not in _pythonpath.split(os.pathsep):
     os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, [str(src_dir), _pythonpath]))
 
 
+@pytest.fixture(autouse=True)
+def _tests_never_ring(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep Game Mode cues off the real speaker.
+
+    A test that runs a Game Mode dictation to its end played the "done" chime out
+    loud on whatever computer ran the suite. ``wayfinder.feedback.audio`` stays
+    real, so the tests of the cue player itself are unchanged.
+    """
+    monkeypatch.setattr("wayfinder.feedback.play_cue", lambda _name: None)
+
+
 # =============================================================================
 # Directory Fixtures
 # =============================================================================
