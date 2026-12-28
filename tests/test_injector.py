@@ -2392,7 +2392,7 @@ class TestLettersOnSpareKeys:
         monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
         monkeypatch.setattr(injector, "_run_key_tool", type_it)
         monkeypatch.setattr(injector.threading, "Timer", Timer)
-        monkeypatch.setattr(injector, "_spare_keys_used", set())
+        monkeypatch.setattr(injector, "_spare_keys_used", {})
         return state
 
     def test_each_missing_letter_has_its_own_key_while_it_is_typed(self, server):
@@ -2420,6 +2420,16 @@ class TestLettersOnSpareKeys:
         for timer in server.timers:
             timer.fire()
         assert server.keys[11] == server.keys[12] == [0, 0]
+
+    def test_a_key_the_new_layout_uses_is_left_alone(self, server):
+        """US, then a Brazilian layout within the 5 s: its "/" key was wiped."""
+        server.mod._inject_text_xdotool("éè")
+        server.keys[11] = [0x2F, 0x3F]
+        server.mod._inject_text_xdotool("ш")
+        assert server.keys[11] == [0x2F, 0x3F]
+        for timer in server.timers:
+            timer.fire()
+        assert server.keys[11] == [0x2F, 0x3F] and server.keys[12] == [0, 0]
 
     def test_the_keys_are_cleared_when_typing_fails(self, server, monkeypatch):
         monkeypatch.setattr(server.mod, "_run_key_tool",

@@ -526,7 +526,7 @@ def build_xdotool_type_command(
 SPARE_KEYS_STAY_S = 5.0
 
 _spare_keys_lock = threading.Lock()
-_spare_keys_used: set = set()
+_spare_keys_used: dict = {}   # key: the letter Aura put on it
 _spare_keys_timer = None
 
 
@@ -576,12 +576,13 @@ def _lend_spare_keys(letters) -> None:
         missing = [symbol for symbol in needed if symbol not in on_layout]
         spare = [low + i for i, key in enumerate(keys) if not any(key)]
         # Then the keys the last dictation used for letters this one has not.
-        old = [key for key in sorted(_spare_keys_used) if keys[key - low][0] not in needed]
+        old = [key for key, symbol in sorted(_spare_keys_used.items())
+               if symbol not in needed and keys[key - low][0] == symbol]
         # The lowest spare key stays free: xdotool borrows it for letters
         # beyond these. With none free it wipes one of the Alt or Super keys.
         for symbol, key in zip(missing, spare[1:] + old):
             server.change_keyboard_mapping(key, [[symbol, symbol]])
-            _spare_keys_used.add(key)
+            _spare_keys_used[key] = symbol
         server.sync()
     finally:
         server.close()
@@ -595,7 +596,10 @@ def _clear_spare_keys(timer) -> None:
             from Xlib import display
             server = display.Display()
             while _spare_keys_used:
-                server.change_keyboard_mapping(_spare_keys_used.pop(), [[0, 0]])
+                key, symbol = _spare_keys_used.popitem()
+                # Not a key the user's new layout has meanwhile.
+                if server.get_keyboard_mapping(key, 1)[0][0] == symbol:
+                    server.change_keyboard_mapping(key, [[0, 0]])
             server.sync()
             server.close()
 
