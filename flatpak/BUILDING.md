@@ -140,7 +140,7 @@ Detailed instructions: https://docs.flathub.org/docs/for-app-authors/submission
 - [x] Valid AppStream metainfo.xml
 - [x] Desktop file with correct categories
 - [x] Icon in PNG format at 128px and larger
-- [x] Current screenshots in `screenshots/` (recaptured 2026-07-09)
+- [x] Current screenshots in `screenshots/` (recaptured 2026-12-27)
 - [x] OARS content rating
 - [x] Passes `appstreamcli validate --no-net`
 - [x] No build-time network for bundled Python dependencies
