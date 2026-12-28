@@ -20,9 +20,10 @@ the beta's release commit), not whatever main holds today. The script:
    signed Mac DMG once the signing secrets are set (docs/RELEASING.md).
 
 --auto is the Stable workflow's daily run (.github/workflows/stable.yml). It
-promotes the same way when nothing stands against it (reason_to_wait), starts
-the Release workflow itself (a tag pushed with the workflow token cannot), and
-leaves step 3 to a person as an issue: that token may not open pull requests.
+promotes the same way when nothing stands against it (reason_to_wait) and starts
+the Release workflow itself (a tag pushed with the workflow token cannot). In
+step 3 it pushes the notes branch and opens an issue that links to the pull
+request form: that token may not open one itself.
 
 Re-running after a failure resumes, bound to the same beta: a pushed tag is
 kept only if it was made from this beta and its main commit, an open or
@@ -108,15 +109,20 @@ def _when(stamp: str) -> datetime:
     return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
 
 
+def cut_time(tag: str) -> datetime:
+    return _when(run("git", "log", "-1", "--format=%cI", f"{tag}^{{commit}}"))
+
+
 def blockers(issues: list[dict], beta: str, cut: datetime) -> list[str]:
     """Issues labelled HOLD_LABEL that ``beta``, cut at ``cut``, still carries:
     open ones, and fixed ones it predates (their text says "Fixed in
-    v1.2.0-beta.6"; without that, the time they were closed counts)."""
+    v1.2.0-beta.6", the last one counts; without that, the time they were
+    closed does)."""
     held = []
     for issue in issues:
-        fixed = re.search(r"Fixed in (v[\d.]+-beta\.\d+)", issue.get("body") or "")
+        fixed = beta_tags(re.findall(r"Fixed in (v\d+\.\d+\.\d+-beta\.\d+)", issue.get("body") or ""))
         if issue["state"] == "closed":
-            has_fix = (beta_tags({fixed[1], beta})[-1] == beta if fixed
+            has_fix = (beta_tags({fixed[-1], beta})[-1] == beta if fixed
                        else _when(issue["closed_at"]) <= cut)
             if has_fix or issue.get("state_reason") == "not_planned":
                 continue
@@ -144,6 +150,42 @@ def newest_stable(listing: list[dict]) -> dict | None:
     stable = [r for r in listing if not r.get("draft")
               and (parsed := versioning.parse(r["tag_name"])) and parsed[1] is None]
     return max(stable, key=lambda r: versioning.parse(r["tag_name"])[0], default=None)
+
+
+def beta_behind(tag: str) -> str | None:
+    """The beta a stable tag was made from, as release_message() wrote it."""
+    made = re.search(r"^Stable release of (\S+) ", run("git", "log", "-1", "--format=%B", f"{tag}^{{commit}}"),
+                     re.MULTILINE)
+    return made[1] if made else None
+
+
+def new_notes(base: str, version: str) -> str:
+    """The Unreleased notes at ``base`` minus everything the stable release
+    before ``version`` already told its users: until someone merges the notes
+    pull request, main still lists those as unreleased."""
+    notes = versioning.unreleased_body(run("git", "show", f"{base}:{versioning.CHANGELOG}") + "\n")
+    before = versioning.latest_stable([
+        t for t in run("git", "tag", "--list", "v*").split()
+        if (parsed := versioning.parse(t)) and parsed[0] < versioning.parse(version)[0]])
+    told = run("git", "show", f"v{versioning.core_str(before)}:{versioning.CHANGELOG}") if before else ""
+    for block in versioning.bullet_blocks(notes):
+        if block.strip() in told:
+            notes = notes.replace(block, "", 1)
+    return notes
+
+
+def ask_for_notes_pr(version: str) -> None:
+    """An issue with the one step the workflow's token may not take, unless
+    the notes are on main or it was asked before."""
+    title = f"v{version} went to Stable: merge its notes"
+    if f"## [{version}]" in run("git", "show", f"origin/main:{versioning.CHANGELOG}"):
+        return
+    asked = run("gh", "api", f"repos/{REPO}/issues?state=all&creator=github-actions[bot]&per_page=100",
+                "--jq", ".[].title")
+    if title not in asked.splitlines():
+        run("gh", "issue", "create", "--repo", REPO, "--title", title,
+            "--body", f"Check that v{version} has every download, then open and merge its notes: "
+                      f"https://github.com/{REPO}/compare/main...docs/release-notes-{version}?expand=1")
 
 
 def release_message(version: str, beta: str, base: str) -> str:
@@ -210,14 +252,23 @@ def main() -> int:
     listing = json.loads(run("gh", "api", f"repos/{REPO}/releases?per_page=100") or "[]")
     ours = automated_betas()
     if args.auto:
+        issues = json.loads(run("gh", "api", f"repos/{REPO}/issues?state=all&labels={HOLD_LABEL}"
+                                "&sort=updated&per_page=100") or "[]")
         shipped = versioning.latest_stable(run("git", "tag", "--list", "v*").split())
         last = f"v{versioning.core_str(shipped)}"
-        if resume_unfinished(REPO, last, args.dry_run):
-            return 0
+        source = beta_behind(last)
+        if source and not args.dry_run:
+            ask_for_notes_pr(last[1:])   # a run that died right after the tag never did
         missing = versioning.missing_assets(release_for(REPO, last), versioning.release_assets(last))
-        if missing:   # a day later: a red run gets looked at
-            note(f"{last} went to Stable without {', '.join(missing)}.")
-            return 1
+        if missing:
+            held = blockers(issues, source, cut_time(last)) if source else []
+            if held:   # pulled, or never finished: not to be published behind a blocker's back
+                note(f"{last} lacks {', '.join(missing)} and stays that way: {'; '.join(held)}.")
+            elif resume_unfinished(REPO, last, args.dry_run):
+                return 0
+            else:   # a day later: a red run gets looked at
+                note(f"{last} went to Stable without {', '.join(missing)}.")
+                return 1
     if args.beta:
         beta = args.beta
         release = next((r for r in listing if r.get("tag_name") == beta), None)
@@ -246,12 +297,8 @@ def main() -> int:
     branch = f"docs/release-notes-{version}"
     base = run("git", "rev-parse", f"{beta}^{{commit}}^")
     if args.auto:
-        issues = json.loads(run("gh", "api", f"repos/{REPO}/issues?state=all&labels={HOLD_LABEL}"
-                                "&sort=updated&per_page=100") or "[]")
-        wait = reason_to_wait(
-            beta, versioning.unreleased_body(run("git", "show", f"{base}:{versioning.CHANGELOG}") + "\n"),
-            issues, _when(run("git", "log", "-1", "--format=%cI", f"{beta}^{{commit}}")),
-            newest_stable(listing), now)
+        wait = reason_to_wait(beta, new_notes(base, version), issues, cut_time(beta),
+                              newest_stable(listing), now)
         if wait:
             note(f"Nothing goes to Stable today: {wait}.")
             return 0
@@ -280,7 +327,7 @@ def main() -> int:
 
     today = date.today()
     with tempfile.TemporaryDirectory(prefix="aura-promote-") as tmp:
-        if not pr and not args.auto:
+        if not pr:
             notes_tree = Path(tmp) / "notes"
             reuse = False
             if remote_has(f"refs/heads/{branch}"):
@@ -297,8 +344,7 @@ def main() -> int:
             run("git", "worktree", "add", "-q", "-B", branch, str(notes_tree), start)
             try:
                 if not reuse:
-                    released = versioning.unreleased_body(
-                        run("git", "show", f"{base}:{versioning.CHANGELOG}") + "\n")
+                    released = new_notes(base, version)
                     stamp_release(notes_tree, version, released, today)
                     current = versioning.parse(versioning.read_version(notes_tree))[0]
                     if current < versioning.parse(version)[0]:
@@ -306,11 +352,12 @@ def main() -> int:
                     run("git", "commit", "-qam", f"docs(release): {version} notes\n\n{notes_mark}",
                         cwd=notes_tree)
                 run("git", "push", "-q", "-u", "origin", branch, cwd=notes_tree)
-                pr = run("gh", "pr", "create", "--repo", REPO, "--base", "main", "--head", branch,
-                         "--title", f"docs(release): {version} notes",
-                         "--body", f"Moves the notes shipped in {tag} (from {beta}) under "
-                                   f"## [{version}] and adds its AppStream release entry.",
-                         cwd=notes_tree)
+                if not args.auto:   # the workflow's token may not: ask_for_notes_pr
+                    pr = run("gh", "pr", "create", "--repo", REPO, "--base", "main", "--head", branch,
+                             "--title", f"docs(release): {version} notes",
+                             "--body", f"Moves the notes shipped in {tag} (from {beta}) under "
+                                       f"## [{version}] and adds its AppStream release entry.",
+                             cwd=notes_tree)
             finally:
                 run("git", "worktree", "remove", "--force", str(notes_tree))
 
@@ -318,25 +365,29 @@ def main() -> int:
             release_tree = Path(tmp) / "release"
             run("git", "worktree", "add", "-q", "--detach", str(release_tree), base)
             try:
-                released = versioning.unreleased_body(
-                    (release_tree / versioning.CHANGELOG).read_text(encoding="utf-8"))
+                released = new_notes(base, version)
                 versioning.set_version(version, root=release_tree)
                 stamp_release(release_tree, version, released, today)
                 run("git", "commit", "-qam", release_message(version, beta, base),
                     cwd=release_tree)
                 run("git", "tag", "-a", tag, "-m", f"Wayfinder Aura {version} (from {beta})",
                     cwd=release_tree)
-                run("git", "push", "origin", f"refs/tags/{tag}")
+                try:
+                    run("git", "push", "origin", f"refs/tags/{tag}")
+                except subprocess.CalledProcessError:
+                    if args.auto and run("git", "diff", "--name-only", base, "origin/main", "--",
+                                         ".github/workflows"):
+                        raise SystemExit(
+                            f"GitHub refused {tag}: the workflow's token may not push a commit whose "
+                            "workflow files differ from every branch, and they changed since "
+                            f"{beta}. Run `promote.py --beta {beta}` by hand.") from None
+                    raise
             finally:
                 run("git", "worktree", "remove", "--force", str(release_tree))
 
     if args.auto:
         run("gh", "workflow", "run", "release.yml", "--repo", REPO, "--ref", tag)
-        run("gh", "issue", "create", "--repo", REPO,
-            "--title", f"{tag} went to Stable: move its notes on main",
-            "--body", f"The Stable workflow promoted {beta}. Check that {tag} has every download, "
-                      f"then run `python scripts/release/promote.py --beta {beta}` once: it opens "
-                      "the CHANGELOG pull request. Merge that and close this.")
+        ask_for_notes_pr(version)
         note(f"{tag} is pushed and its Release workflow started.")
         return 0
     print(f"{tag} is pushed: the Release workflow builds it, and the Mac release "

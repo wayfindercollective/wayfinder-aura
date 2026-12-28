@@ -104,25 +104,27 @@ centres) and the list shown with each beta, so write them for users.
 
 ## Promoting a beta to Stable
 
-The **Stable** workflow (`.github/workflows/stable.yml`) does this every day
-at 18:00 UTC, so a good beta never waits for someone to remember it
+The **Stable** workflow (`.github/workflows/stable.yml`) does this once a day
+(GitHub often starts it hours late), so a good beta never waits for someone to remember it
 (v1.3.2-beta.14 was ready on 2026-12-17 and stayed on Beta). It takes the
 newest beta that has been complete for 5 days and promotes it, unless:
 
 - **an issue labelled `blocks-stable` stands against it.** Open one for any bug
-  Stable users must not get. It holds every beta while it is open. Closed as
-  fixed, it still holds the betas that lack the fix: write "Fixed in
+  Stable users must not get. While it is open it holds every beta, and a Stable
+  release that is not finished yet stays unfinished. Closed as fixed, it still holds the betas that lack the fix: write "Fixed in
   v1.3.2-beta.15" in its text, or the betas cut before it was closed count.
   Close it as "not planned" when it was a false alarm.
 - the last Stable release is less than 14 days old;
 - the beta changes nothing a user would notice (no notes in the CHANGELOG).
 
-The run's summary in Actions → Stable says which. When it promotes, it opens
-an issue asking for the last step, the notes pull request, which the workflow's
-token may not open. If the Release build of a stable tag failed, the next run
+The run's summary in Actions → Stable says which. When it promotes, it pushes
+the notes branch and opens an issue that links to its pull request form, which
+the workflow's token may not submit. Until that is merged, the next releases
+leave out the notes Stable users already had. If the Release build of a stable tag failed, the next run
 starts it once more, then turns red until someone looks, as it does when any
-platform's download is missing. To pause it, disable the Stable workflow in
-Actions.
+platform's download is missing. GitHub may refuse the tag when a workflow file
+changed after the beta was cut; the run then turns red and names the command to
+run by hand. To pause it, disable the Stable workflow in Actions.
 
 To ship sooner, or by hand:
 

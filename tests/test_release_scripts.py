@@ -476,83 +476,194 @@ class TestStableByItself:
     def test_a_beta_with_nothing_to_tell_stays(self):
         assert "nothing a user would notice" in self._wait(notes="### Fixed\n")
 
+    def test_the_last_named_fix_counts_and_a_misspelt_one_does_not(self):
+        """Came back once: the first fix no longer releases the betas after it."""
+        issue = self._issue("closed", "2026-12-28T10:00:00Z", "completed")
+        issue["body"] = "Fixed in v1.3.2-beta.9. Came back. Fixed in v1.3.2-beta.16."
+        assert self._wait(issues=[issue])
+        issue["body"] = "Fixed in v1.3-beta.1"            # no such beta: the closing time decides
+        assert self._wait(issues=[issue])
+
     def test_the_newest_published_stable_counts(self):
         import promote
         listing = [{"tag_name": t, "draft": d} for t, d in (
-            ("v1.3.2-beta.15", False), ("v1.3.1", False), ("v1.4.0", True), ("v1.10.0", False), ("mac", False))]
+            ("v1.3.2-beta.15", False), ("v1.3.1", False), ("v1.11.0", True), ("v1.10.0", False), ("mac", False))]
         assert promote.newest_stable(listing)["tag_name"] == "v1.10.0"
         assert promote.newest_stable([]) is None
 
-    def test_the_daily_run_ships_the_beta_and_starts_its_build(self, tmp_path, monkeypatch):
-        """Against a real git remote: the tag holds the beta's code and notes."""
+    @pytest.fixture
+    def github(self, tmp_path, monkeypatch):
+        """A real git remote with v1.3.1 out and v1.3.2-beta.15 soaked, and a
+        stand-in for `gh` that keeps what it was asked."""
         import promote
+        from types import SimpleNamespace
         remote, work = tmp_path / "remote.git", tmp_path / "work"
 
         def git(*args, cwd=work):
             return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
 
-        for name, value in (("NAME", "t"), ("EMAIL", "t@example.com")):
-            monkeypatch.setenv(f"GIT_AUTHOR_{name}", value)
-            monkeypatch.setenv(f"GIT_COMMITTER_{name}", value)
+        for who in ("AUTHOR", "COMMITTER"):
+            monkeypatch.setenv(f"GIT_{who}_NAME", "t")
+            monkeypatch.setenv(f"GIT_{who}_EMAIL", "t@example.com")
+            monkeypatch.setenv(f"GIT_{who}_DATE", "2026-10-02T10:00:00Z")   # before the fixes below
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
         subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
         for relative in [r for r, _ in versioning.VERSION_FILES] + [versioning.METAINFO]:
             (work / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO / relative, work / relative)
-        (work / versioning.CHANGELOG).write_text(CHANGELOG, encoding="utf-8")
         git("remote", "add", "origin", str(remote))
+        git("commit", "-q", "--allow-empty", "-m", "release: 1.3.1\n\nStable release of v1.3.1-beta.3 (main abc).")
+        (work / versioning.CHANGELOG).write_text("# Changelog\n\n## [Unreleased]\n\n## [1.3.1]\n", encoding="utf-8")
         git("add", "-A")
-        git("commit", "-qm", "main")
-        base = git("rev-parse", "HEAD")
+        git("commit", "-q", "--amend", "--no-edit")
         git("tag", "-a", "v1.3.1", "-m", "stable")
-        git("commit", "-q", "--allow-empty", "-m", "release: 1.3.2-beta.15")
-        git("tag", "-a", "v1.3.2-beta.15", "-m", f"Wayfinder Aura {cut_beta.AUTOMATED_MARK}{base})")
-        git("reset", "-q", "--hard", base)
-        git("push", "-q", "origin", "main", "--tags")
+        (work / versioning.CHANGELOG).write_text(CHANGELOG + "\n## [1.3.1]\n", encoding="utf-8")
+        git("commit", "-qam", "main")
 
-        beta = TestPromote._release("v1.3.2-beta.15")
-        stable = TestPromote._release("v1.3.1")
-        asked, issues, real_run = [], [], promote.run
+        def cut(beta):
+            base = git("rev-parse", "HEAD")
+            git("commit", "-q", "--allow-empty", "-m", f"release: {beta}")
+            git("tag", "-a", beta, "-m", f"Wayfinder Aura {cut_beta.AUTOMATED_MARK}{base})")
+            git("reset", "-q", "--hard", base)
+            git("push", "-q", "origin", "main", "--tags")
+            listing.insert(0, TestPromote._release(beta))
+            return base
+
+        listing = [TestPromote._release("v1.3.1")]
+        hub = SimpleNamespace(git=git, cut=cut, work=work, listing=listing, issues=[], titles=[], asked=[],
+                              restarted=[])
+        real_run = promote.run
 
         def run(*args, cwd=work):
             if args[0] != "gh":
                 return real_run(*args, cwd=cwd)
-            asked.append(args)
-            if "/releases" in args[2]:
-                return json.dumps([beta, stable])
-            return json.dumps(issues) if "/issues" in args[2] else "[]"
+            hub.asked.append(args)
+            if args[1:3] == ("issue", "create"):
+                hub.titles.append(args[args.index("--title") + 1])
+            elif args[1] == "api" and "/releases" in args[2]:
+                return json.dumps(listing)
+            elif args[1] == "api" and "creator=" in args[2]:
+                return "\n".join(hub.titles)
+            elif args[1] == "api":
+                assert "state=all" in args[2] and "labels=blocks-stable" in args[2]
+                return json.dumps(hub.issues)
+            return ""
+
+        def main(*flags):
+            hub.asked.clear()
+            monkeypatch.setattr(sys, "argv", ["promote.py", "--auto", *flags])
+            return promote.main()
+
+        hub.main = main
+        hub.started = lambda: [a[-1] for a in hub.asked if a[1:3] == ("workflow", "run")]
+        hub.remote = lambda ref: git("ls-remote", "origin", ref)
+        monkeypatch.setattr(promote, "run", run)
+        monkeypatch.setattr(promote, "automated_betas", lambda: {r["tag_name"] for r in listing})
+        monkeypatch.setattr(promote, "release_for", lambda repo, tag: next(
+            (r for r in listing if r["tag_name"] == tag), None))
+        monkeypatch.setattr(promote, "resume_unfinished",
+                            lambda repo, tag, dry: tag not in {r["tag_name"] for r in listing}
+                            and not hub.restarted.append(tag))
+        hub.base = cut("v1.3.2-beta.15")
+        return hub
+
+    def test_the_daily_run_ships_the_beta_and_starts_its_build(self, github):
+        """The tag holds the beta's code and notes; main is never written."""
+        path = github.work / versioning.CHANGELOG   # main moved on after the beta was cut
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- **Not in this beta.** No.\n", 1), encoding="utf-8")
+        github.git("commit", "-qam", "newer")
+        github.git("push", "-q", "origin", "main")
+        main = github.git("rev-parse", "HEAD")
+        assert github.main("--dry-run") == 0
+        assert not github.remote("refs/tags/v1.3.2") and not github.started() and not github.titles
+
+        assert github.main() == 0
+        assert github.remote("refs/tags/v1.3.2")
+        assert github.git("rev-parse", "v1.3.2^{commit}^") == github.base
+        shipped = github.git("show", f"v1.3.2:{versioning.CHANGELOG}")
+        assert "## [1.3.2]" in shipped and "Not in this beta" not in shipped
+        assert github.git("rev-parse", "origin/main") == main
+        assert github.started() == ["v1.3.2"]
+        # The notes are one click away: branch pushed, one issue links to it.
+        notes = github.git("show", f"origin/docs/release-notes-1.3.2:{versioning.CHANGELOG}")
+        assert "Not in this beta" in notes.split("## [1.3.2]")[0]
+        assert "Not in this beta" not in notes.split("## [1.3.2]")[1]
+        assert github.titles == ["v1.3.2 went to Stable: merge its notes"]
+        assert not [a for a in github.asked if a[1] == "pr"]   # its token may not
+
+    def test_a_blocker_stops_the_daily_run(self, github):
+        github.issues[:] = [self._issue()]
+        assert github.main() == 0 and not github.remote("refs/tags/v1.3.2")
+        # Fixed on main after this beta was cut: the beta still has the bug.
+        github.issues[:] = [self._issue("closed", "2026-10-03T10:00:00Z", "completed")]
+        assert github.main() == 0 and not github.remote("refs/tags/v1.3.2")
+
+    def test_a_blocker_also_stops_the_restart_of_a_stable_build(self, github):
+        """v1.3.2 was pulled (or never finished) because of a bad bug: the next
+        run must not build and publish it again."""
+        assert github.main() == 0
+        github.issues[:] = [self._issue()]
+        assert github.main() == 0
+        assert not github.restarted and not github.started()
+        github.issues.clear()                       # a plain failed build is started again
+        assert github.main() == 0 and github.restarted == ["v1.3.2"]
+
+    def test_the_reminder_is_opened_once_even_if_the_first_run_died(self, github):
+        assert github.main() == 0
+        github.titles.clear()                       # died between the tag and the issue
+        github.listing.insert(0, TestPromote._release("v1.3.2"))
+        assert github.main() == 0 and len(github.titles) == 1
+        assert github.main() == 0 and len(github.titles) == 1
+
+    def test_notes_already_told_are_not_news_again(self, github):
+        """Nobody merged v1.3.2's notes: main still lists them as unreleased,
+        which must not ship an empty v1.3.3 or repeat them in it."""
+        assert github.main() == 0
+        github.listing.insert(0, {**TestPromote._release("v1.3.2"), "published_at": "2026-01-01T00:00:00Z"})
+        github.git("commit", "-q", "--allow-empty", "-m", "docs only")
+        github.cut("v1.3.3-beta.1")
+        assert github.main() == 0 and not github.remote("refs/tags/v1.3.3")
+
+        path = github.work / versioning.CHANGELOG
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "## [Unreleased]\n", "## [Unreleased]\n\n### Fixed\n\n- **Brand new.** Yes.\n", 1), encoding="utf-8")
+        github.git("commit", "-qam", "a fix")
+        github.cut("v1.3.3-beta.2")
+        assert github.main() == 0 and github.remote("refs/tags/v1.3.3")
+        section = github.git("show", f"v1.3.3:{versioning.CHANGELOG}").split("## [1.3.3]")[1].split("\n## [")[0]
+        assert versioning.bullet_titles(section) == ["Brand new."]
+
+    def test_a_tag_github_refuses_says_what_to_do(self, github, monkeypatch):
+        import promote
+        (github.work / ".github/workflows").mkdir(parents=True)
+        (github.work / ".github/workflows/release.yml").write_text("on: push\n")
+        github.git("add", "-A")
+        github.git("commit", "-qm", "workflow change")
+        github.git("push", "-q", "origin", "main")
+        real = promote.run
+
+        def run(*args, **kwargs):
+            if args[:3] == ("git", "push", "origin"):
+                raise subprocess.CalledProcessError(1, args)
+            return real(*args, **kwargs)
 
         monkeypatch.setattr(promote, "run", run)
-        monkeypatch.setattr(promote, "automated_betas", lambda: {"v1.3.2-beta.15"})
-        monkeypatch.setattr(promote, "release_for", lambda repo, tag: stable)
-        monkeypatch.setattr(promote, "resume_unfinished", lambda repo, tag, dry: False)
-        monkeypatch.setattr(sys, "argv", ["promote.py", "--auto"])
+        with pytest.raises(SystemExit, match="promote.py --beta v1.3.2-beta.15"):
+            github.main()
 
-        issues.append(self._issue())
-        assert promote.main() == 0
-        assert not git("ls-remote", "origin", "refs/tags/v1.3.2")
-
-        issues.clear()
-        assert promote.main() == 0
-        assert git("ls-remote", "origin", "refs/tags/v1.3.2")
-        assert git("rev-parse", "v1.3.2^{commit}^") == base
-        assert "## [1.3.2]" in git("show", f"v1.3.2:{versioning.CHANGELOG}")
-        assert git("rev-parse", "origin/main") == base   # main is never written
-        started = [a for a in asked if a[1:3] == ("workflow", "run")]
-        assert [a[-1] for a in started] == ["v1.3.2"]
-        assert [a[1] for a in asked].count("issue") == 1
-        assert not [a for a in asked if a[1:3] == ("pr", "create")]
-
-    def test_a_stable_release_whose_build_failed_twice_turns_the_run_red(self, monkeypatch):
+    def test_the_daily_run_takes_no_shortcuts(self, monkeypatch):
         import promote
-        monkeypatch.setattr(promote, "run", lambda *a, **k: "v1.3.1\nv1.3.2" if a[1] == "tag" else "[]")
-        monkeypatch.setattr(promote, "automated_betas", set)
-        monkeypatch.setattr(promote, "release_for", lambda repo, tag: None)
-        monkeypatch.setattr(sys, "argv", ["promote.py", "--auto"])
-        monkeypatch.setattr(promote, "resume_unfinished", lambda repo, tag, dry: tag != "v1.3.2")
-        assert promote.main() == 1
-        monkeypatch.setattr(promote, "resume_unfinished", lambda repo, tag, dry: tag == "v1.3.2")
-        assert promote.main() == 0   # its build was started again
+        for flags in (["--yes"], ["--min-days", "1"], ["--beta", "v1.3.2-beta.15"]):
+            monkeypatch.setattr(sys, "argv", ["promote.py", "--auto", *flags])
+            with pytest.raises(SystemExit):
+                promote.main()
+
+    def test_a_stable_release_whose_build_failed_twice_turns_the_run_red(self, github, monkeypatch):
+        import promote
+        assert github.main() == 0
+        monkeypatch.setattr(promote, "resume_unfinished", lambda repo, tag, dry: False)
+        assert github.main() == 1
 
 
 class TestWorkflows:

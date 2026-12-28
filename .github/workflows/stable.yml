@@ -9,7 +9,7 @@ name: Stable
 
 on:
   schedule:
-    - cron: "0 18 * * *" # 18:00 UTC: midday in the US, when someone is around
+    - cron: "0 14 * * *" # GitHub often starts it hours late: still daytime in the US
   workflow_dispatch:
     inputs:
       dry_run:
