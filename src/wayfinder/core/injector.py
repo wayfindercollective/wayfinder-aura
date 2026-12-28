@@ -409,11 +409,6 @@ SHIFT_ISOLATION_GAP_S = 0.012
 # but the EI bridge showed the bleed in the field. Native Xorg keeps the
 # configured speed.
 XWAYLAND_MIN_KEY_DELAY_MS = 4
-# Per-key floor for characters the keyboard layout lacks ("ü" on a US layout).
-# xdotool binds each to a spare key, types it and unbinds it; an app that looks
-# the key up after that sees nothing. MEASURED 2026-12-27 on Xorg at 2 ms:
-# German, French and Spanish sentences lost letters in 28 of 36 runs.
-REMAP_MIN_KEY_DELAY_MS = 20
 
 # --- XWayland first-key drop ------------------------------------------------
 # Separate field bug (2026-09-18): the FIRST synthetic key of an injection is
@@ -462,15 +457,13 @@ def fold_typography_for_typing(text: str) -> str:
 def _char_class(ch: str) -> str:
     if ch in _SHIFTED_ASCII:
         return "shift"
-    if "\u00c0" <= ch <= "\u00de" and ch != "\u00d7":
-        return "accented capital"
     if ord(ch) > 0x7E or ord(ch) < 0x20:
         return "remap"   # outside the plain keymap: xdotool binds a scratch keycode
     return "plain"
 
 
 def split_shift_segments(text: str) -> list:
-    """Split *text* into runs that share a typing class (see _char_class).
+    """Split *text* into runs that share a typing class (plain / shift / remap).
 
     Consecutive shifted characters ("JSON", "PR") stay in one run: the risky
     transitions are between classes, and that is where the caller inserts a
@@ -515,26 +508,66 @@ def build_xdotool_type_command(
     for i, seg in enumerate(split_shift_segments(text)):
         if i:
             argv += ["sleep", f"{gap_s:.3f}"]
-        kind = _char_class(seg[0])
-        delay = key_delay_ms
-        if kind in ("remap", "accented capital"):
-            delay = max(delay, REMAP_MIN_KEY_DELAY_MS)
-        if kind == "accented capital":
-            # xdotool 3.2016 (Debian, Ubuntu) types "Ä", "É" and "Ñ" without
-            # Shift, so they always arrived in lower case.
-            argv += ["key", "--clearmodifiers", "--delay", str(delay),
-                     *(f"shift+U{ord(ch):04X}" for ch in seg)]
-        else:
-            argv += [
-                "type", "--clearmodifiers", "--delay", str(delay),
-                "--args", "1", "--", seg,
-            ]
-        if kind in ("shift", "accented capital"):
+        argv += [
+            "type", "--clearmodifiers", "--delay", str(key_delay_ms),
+            "--args", "1", "--", seg,
+        ]
+        if _char_class(seg[0]) == "shift":
             # Release Shift again after every shifted run: when the bridge
             # dropped the real release, the rest of the dictation came out
             # shifted in the field ("... JUST WORRY ABOUT ... BUGS>").
             argv += ["sleep", f"{gap_s:.3f}", *SHIFT_RELEASE_SWEEP]
     return argv
+
+
+# How long spare keys keep their letters after the last one was typed: a slow
+# app is still looking them up.
+SPARE_KEYS_STAY_S = 0.3
+
+
+@contextlib.contextmanager
+def letters_on_spare_keys(text: str):
+    """Give each letter the X11 keyboard layout lacks ("ü" on a US one) a spare
+    key of its own while *text* is typed.
+
+    xdotool alone moves one spare key from letter to letter and clears it at
+    once, so an app that looks the key up a moment later sees nothing or the
+    next letter; Ubuntu and Debian's xdotool also types "Ä" as "ä" that way.
+    MEASURED 2026-12-27 on X11: German, French and Spanish sentences lost
+    letters in 28 of 36 runs; with this none of 72, half on half a CPU core.
+    Native X11 only: under XWayland the compositor owns the layout.
+    """
+    letters = dict.fromkeys(ch for ch in text if ord(ch) > 0x7E)
+    server, used = None, []
+    if letters and not _running_under_xwayland():
+        try:
+            from Xlib import display
+
+            from .portal_keyboard import keysym_for_char
+            server = display.Display()
+            low, high = server.display.info.min_keycode, server.display.info.max_keycode
+            keys = server.get_keyboard_mapping(low, high - low + 1)
+            on_layout = {symbol for key in keys for symbol in key}
+            spare = [low + i for i, key in enumerate(keys) if not any(key)]
+            missing = [s for s in map(keysym_for_char, letters) if s not in on_layout]
+            # One spare key stays free: xdotool uses it for letters beyond these.
+            for symbol, key in zip(missing, spare[:-1]):
+                server.change_keyboard_mapping(key, [[symbol, symbol]])
+                used.append(key)
+            server.sync()
+        except Exception as exc:
+            print(f"[INJECT] spare keys unavailable: {type(exc).__name__}", flush=True)
+    try:
+        yield
+    finally:
+        if used:
+            time.sleep(SPARE_KEYS_STAY_S)
+        if server is not None:
+            with contextlib.suppress(Exception):
+                for key in used:
+                    server.change_keyboard_mapping(key, [[0, 0]])
+                server.sync()
+                server.close()
 
 
 def _check_ydotool_result(result, action: str) -> None:
@@ -1515,33 +1548,34 @@ def _inject_text_xdotool(text: str, typing_speed: str = "instant", target_window
     def seconds(piece):
         return xdotool_scheduled_seconds(scheduled(piece))
 
-    for index, piece in _pieces_for_one_window(text, seconds):
-        cmd = scheduled(piece)
-        with _piece_of_a_typing(index):
-            try:
-                result = _run_key_tool(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                    env=_env,
-                )
-                if result.returncode != 0:
-                    error_detail = result.stderr.strip() or result.stdout.strip() or "(no output)"
-                    err = InjectionError(f"xdotool failed (exit {result.returncode}): {error_detail}")
-                    if _is_pre_typing_refusal(error_detail):
-                        err.proven_pre_delivery = True
+    with letters_on_spare_keys(text):
+        for index, piece in _pieces_for_one_window(text, seconds):
+            cmd = scheduled(piece)
+            with _piece_of_a_typing(index):
+                try:
+                    result = _run_key_tool(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        env=_env,
+                    )
+                    if result.returncode != 0:
+                        error_detail = result.stderr.strip() or result.stdout.strip() or "(no output)"
+                        err = InjectionError(f"xdotool failed (exit {result.returncode}): {error_detail}")
+                        if _is_pre_typing_refusal(error_detail):
+                            err.proven_pre_delivery = True
+                        raise err
+                except subprocess.TimeoutExpired:
+                    raise InjectionError("xdotool timed out after 120s")
+                except FileNotFoundError:
+                    err = InjectionError("xdotool not found in PATH")
+                    err.proven_pre_delivery = True
                     raise err
-            except subprocess.TimeoutExpired:
-                raise InjectionError("xdotool timed out after 120s")
-            except FileNotFoundError:
-                err = InjectionError("xdotool not found in PATH")
-                err.proven_pre_delivery = True
-                raise err
-            except OSError as exc:
-                err = InjectionError(f"xdotool could not be started: {type(exc).__name__}")
-                err.proven_pre_delivery = True
-                raise err from exc
+                except OSError as exc:
+                    err = InjectionError(f"xdotool could not be started: {type(exc).__name__}")
+                    err.proven_pre_delivery = True
+                    raise err from exc
 
 
 # Belt-and-suspenders for the very first wtype injection after launch: even with the

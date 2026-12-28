@@ -1020,28 +1020,6 @@ class TestXdotoolShiftIsolation:
         assert argv == ["xdotool", "type", "--clearmodifiers", "--delay", "12",
                         "--args", "1", "--", "no shifts here"]
 
-    def test_letters_the_layout_lacks_get_time_to_arrive(self):
-        """At 2 ms the spare key was unbound before the app had read it."""
-        argv = build_xdotool_type_command("café au", 2)
-        delays = {argv[i + 7]: argv[i + 3] for i, a in enumerate(argv) if a == "type"}
-        assert delays == {"caf": "2", "é": "20", " au": "2"}
-        slow = build_xdotool_type_command("é", 50)
-        assert slow[slow.index("--delay") + 1] == "50"
-
-    def test_accented_capitals_are_pressed_with_shift(self):
-        """Ubuntu's xdotool typed "Österreich" as "österreich"."""
-        argv = build_xdotool_type_command("ÄÉ ist", 2)
-        assert argv == [
-            "xdotool",
-            "key", "--clearmodifiers", "--delay", "20", "shift+U00C4", "shift+U00C9",
-            "sleep", f"{SHIFT_ISOLATION_GAP_S:.3f}", "keyup", "Shift_L", "Shift_R",
-            "sleep", f"{SHIFT_ISOLATION_GAP_S:.3f}",
-            "type", "--clearmodifiers", "--delay", "2", "--args", "1", "--", " ist",
-        ]
-        # Not capitals: a sign in the same range, a lower-case letter, another script.
-        for text in ("×", "ß", "П"):
-            assert build_xdotool_type_command(text, 2)[1] == "type"
-
     def test_inject_folds_typography_before_typing(self):
         with patch("wayfinder.core.injector.subprocess.run",
                    side_effect=_xdotool_dispatcher()) as mock_run, \
@@ -2359,6 +2337,76 @@ class TestLinuxFallbacksLetACancellationThrough:
             with pytest.raises(injector.InjectionCancelled):
                 injector._inject_text_xdotool("retired words", target_window="222")
         assert keys.call_count == 1 and calls == ["getactivewindow"]
+
+
+class TestLettersOnSpareKeys:
+    """2026-12-27, real X11: xdotool lends every letter the layout lacks the same
+    key in turn, and a busy app read it too late ("bis spter")."""
+
+    @pytest.fixture
+    def server(self, monkeypatch):
+        """An X server: keys 8 to 12, the last three with nothing on them."""
+        from types import ModuleType, SimpleNamespace
+
+        import wayfinder.core.injector as injector
+        keys = {8: [0x61, 0x41], 9: [0xFC, 0xDC], 10: [0, 0], 11: [0, 0], 12: [0, 0]}
+        typed = []
+
+        class Display:
+            display = SimpleNamespace(info=SimpleNamespace(min_keycode=8, max_keycode=12))
+
+            def get_keyboard_mapping(self, first, count):
+                return [keys[first + i] for i in range(count)]
+
+            def change_keyboard_mapping(self, first, rows):
+                keys[first] = list(rows[0])
+
+            def sync(self):
+                pass
+
+            close = sync
+
+        xlib = ModuleType("Xlib")
+        xlib.display = ModuleType("Xlib.display")
+        xlib.display.Display = Display
+        monkeypatch.setitem(sys.modules, "Xlib", xlib)
+        monkeypatch.setitem(sys.modules, "Xlib.display", xlib.display)
+        state = SimpleNamespace(keys=keys, typed=typed, xwayland=False, mod=injector)
+        monkeypatch.setattr(injector, "_running_under_xwayland", lambda: state.xwayland)
+        monkeypatch.setattr(injector, "_require_modifier_release", lambda: None)
+        monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+        monkeypatch.setattr(injector, "_run_key_tool", lambda cmd, **_k: typed.append(
+            {s for key in keys.values() for s in key}) or MagicMock(returncode=0))
+        return state
+
+    def test_each_missing_letter_has_its_own_key_while_it_is_typed(self, server):
+        before = {k: list(v) for k, v in server.keys.items()}
+        server.mod._inject_text_xdotool("Ö, für é")
+        assert server.typed and all({0xD6, 0xE9} <= on_keys for on_keys in server.typed)
+        assert server.keys == before   # and the user's layout is as it was
+
+    def test_the_keys_are_cleared_when_typing_fails(self, server, monkeypatch):
+        monkeypatch.setattr(server.mod, "_run_key_tool",
+                            MagicMock(return_value=MagicMock(returncode=1, stderr="no", stdout="")))
+        with pytest.raises(InjectionError):
+            server.mod._inject_text_xdotool("é")
+        assert server.keys[10] == [0, 0]
+
+    def test_xdotool_keeps_a_spare_key_when_there_are_too_many_letters(self, server):
+        server.mod._inject_text_xdotool("éèà")
+        assert all(0xE0 not in on_keys and {0xE9, 0xE8} <= on_keys for on_keys in server.typed)
+
+    def test_the_layout_is_left_alone_under_xwayland(self, server):
+        server.xwayland = True
+        server.mod._inject_text_xdotool("é")
+        assert server.typed and all(0xE9 not in on_keys for on_keys in server.typed)
+
+    def test_game_chat_types_with_them_too(self, server, monkeypatch):
+        from wayfinder.core import linux_game_chat as gc
+        monkeypatch.setattr(gc, "_xdotool", lambda *_a, **_k: server.typed.append(
+            {s for key in server.keys.values() for s in key}))
+        gc.type_text("é")
+        assert server.typed and all(0xE9 in on_keys for on_keys in server.typed)
 
 
 class TestLinuxPasteClipboard:

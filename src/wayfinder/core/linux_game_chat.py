@@ -455,7 +455,7 @@ def type_text(text: str) -> None:
             layout.close()
     from .injector import (
         _piece_of_a_typing, _running_under_xwayland, build_xdotool_type_command,
-        typing_chunks, xdotool_scheduled_seconds,
+        letters_on_spare_keys, typing_chunks, xdotool_scheduled_seconds,
     )
 
     # The injector's hardening: a warm-up key under XWayland (its first synthetic
@@ -469,8 +469,9 @@ def type_text(text: str) -> None:
     def seconds(piece):
         return xdotool_scheduled_seconds(scheduled(piece))
 
-    for index, piece in enumerate(typing_chunks(text, seconds)):
-        argv = scheduled(piece)
-        with _piece_of_a_typing(index):
-            # Never cut a long message off mid-chat: allow twice the typing time.
-            _xdotool(*argv[1:], timeout=10 + 2 * len(piece) * TYPE_DELAY_MS / 1000)
+    with letters_on_spare_keys(text):
+        for index, piece in enumerate(typing_chunks(text, seconds)):
+            argv = scheduled(piece)
+            with _piece_of_a_typing(index):
+                # Never cut a long message off mid-chat: allow twice the typing time.
+                _xdotool(*argv[1:], timeout=10 + 2 * len(piece) * TYPE_DELAY_MS / 1000)
