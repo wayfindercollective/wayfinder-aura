@@ -204,12 +204,12 @@ _SLASHED = frozenset("cost costs price prices budget budgets spending expenses t
 
 _NAME_ENDS = frozenset(   # a spoken name ends before one of these ("at" is not one: "created at")
     "to in on and or with everywhere from for as into instead then of but so when where which that "
-    "because across please inside before after here not than now again since like unless until while "
-    "yesterday today only too also later soon if this".split())
+    "because across please inside before after here not than unless until while if".split())
 # These end one too, but may open it: "is loading user".
 _NAME_VERBS = frozenset("is are was were has have does returns return".split())
-# "to kebab case first, then ...", "to snake case last week": a time, not a name.
-_WHEN_RE = re.compile(r"first$|(?:last|next) (?:week|month|year|night|time|sprint)\b", re.IGNORECASE)
+# "camel case now", "snake case last week": the sentence goes on, no name follows.
+_WHEN_RE = re.compile(r"first$|(?:last|next) (?:week|month|year|night|time|sprint)\b|"
+                      r"(?:now|again|since|like|yesterday|today|only|too|also|later|soon|this)\b", re.IGNORECASE)
 _CASES = {
     "camel": lambda w: w[0].lower() + "".join(x.capitalize() for x in w[1:]),
     "pascal": lambda w: "".join(x.capitalize() for x in w),
@@ -219,10 +219,13 @@ _CASES = {
 _CASE_RE = re.compile(r"\b(camel|pascal|snake|kebab)[ -]?case (?=[a-z0-9])", re.IGNORECASE)
 # "use snake case for the columns" is about names, "the column snake case created
 # at" is one: a style only turns into a name right after something that has a name.
+# "rename X to" is that only when X is a typed name ("maxRetries", "max_retries"):
+# "rename the files to kebab case using a script" goes on with almost any word.
 _NAMED_RE = re.compile(
     r"(?:\b(?:variable|function|method|class|column|field|property|prop|parameter|argument|constant|"
-    r"component|hook|type|interface|table|key|index(?:es)?(?: on)?|called|named|(?:call|name) (?:it|this|that))"
-    r"|\brenam\w+|\brenam\w+\b[^.!?]*\bto) $", re.IGNORECASE)
+    r"component|hook|type|interface|table|key|index(?:es)?(?: on)?|called|(?<!are )named|"
+    r"(?:call|name) (?:it|this|that)|renam\w+)"
+    r"|\brenam\w+ (?:\w+ ){0,2}\w*(?:[_-]|(?-i:[a-z][A-Z]))\w* to) $", re.IGNORECASE)
 _ABOUT_NAMES = frozenset("name names key keys style styles naming convention conventions variables fields "
                          "columns identifiers properties".split())
 _WORD_RE = re.compile(r"([A-Za-z0-9]+)([^\sA-Za-z0-9]*)(\s*)")
@@ -235,10 +238,11 @@ def _apply_cases(text: str) -> str:
         match = _CASE_RE.search(text, at)
         if not match:
             return "".join(out) + text[at:]
-        words, end = [], match.end()
+        words, end, verb = [], match.end(), False
         for word in _WORD_RE.finditer(text, match.end()):
+            verb = bool(words) and word[1].lower() in _NAME_VERBS
             if (word.start() != end or len(words) == _MAX_NAME_WORDS or word[1].lower() in _NAME_ENDS
-                    or words and word[1].lower() in _NAME_VERBS):
+                    or verb):
                 break
             words.append(word[1])
             if word[2] or not word[3]:
@@ -246,7 +250,9 @@ def _apply_cases(text: str) -> str:
                 break
             end = word.end()
         before = "".join(out) + text[at:match.start()]
-        if (not words or words[0].lower() in _ABOUT_NAMES or _WHEN_RE.match(" ".join(words))
+        # "camel case user has access": the name may be "user" or all of it.
+        if (not words or verb and len(words) == 1
+                or words[0].lower() in _ABOUT_NAMES or _WHEN_RE.match(" ".join(words))
                 or not _NAMED_RE.search(before)):
             out.append(text[at:match.end()])
             at = match.end()
@@ -282,8 +288,10 @@ def _apply_slashes(text: str) -> str:
             out += match[0]
             continue
         out = (out if starts else out.rstrip(" ,")) + "/"
-        # The speech engine writes "slash API"; a web path is /api. "TCP/IP" stays.
-        if match[2].isupper() and len(match[2]) > 1 and re.search(r"(?:^|\s)(?:/\w+)*/$", out):
+        # The speech engine writes "slash API"; a web path is /api. "TCP/IP" and
+        # "/docs/README.md" stay.
+        if (match[2].isupper() and len(match[2]) > 1 and re.search(r"(?:^|\s)(?:/\w+)*/$", out)
+                and not re.match(r"\.\w", text[at + len(match[2]):])):
             out += match[2].lower()
             at += len(match[2])
     return out + text[at:]
@@ -388,7 +396,7 @@ _CORRECTION_RE = re.compile(
     r"\b(no wait|wait no|scratch that|actually|i mean|sorry|make that|rather|no)\b", re.IGNORECASE)
 # The ones that can take a "not" back. "Sorry, I can't come" and "There are no
 # tickets" correct nothing.
-_TAKEN_BACK_RE = re.compile(r"\b(?:no wait|scratch that|actually|i mean|make that|rather)\b|, ?(?:no|sorry)\b",
+_TAKEN_BACK_RE = re.compile(r"\b(?:no wait|wait,? no|scratch that|actually|i mean|make that|rather)\b|, ?(?:no|sorry)\b",
                             re.IGNORECASE)
 _LIGHT_WORDS = frozenset(
     "a an the and or but so to of in on at for with from by is are was were be been am it its this "
