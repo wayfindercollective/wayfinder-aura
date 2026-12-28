@@ -149,6 +149,10 @@ def test_free_sees_the_lock_in_the_model_lists(monkeypatch):
         create_model_setter=lambda _key: (lambda *_: None),
         get_available_models=lambda: [{"name": parakeet.NAME, "path": f"/m/{MODEL_FILE}",
                                        "filename": MODEL_FILE}])
+    # Not every computer has the tray library, the Linux build machine included.
+    monkeypatch.setattr(wm, "pystray", SimpleNamespace(
+        Menu=lambda *items: SimpleNamespace(items=items),
+        MenuItem=lambda text, *_a, **_kw: SimpleNamespace(text=text)))
     menu = wm.WayfinderApp._create_model_tray_menu(app)
     assert [item.text for item in menu.items] == ["Parakeet v3 (Ultra)"]
 
@@ -302,6 +306,9 @@ def test_a_hung_graphics_card_costs_one_wait_and_no_dictation(install, monkeypat
         'case " $* " in *" -ng "*) echo "cpu words";; *) exec sleep 30;; esac\n')
     # The app's 120 s timer and the GPU's 45 s limit, scaled down.
     monkeypatch.setattr(ParakeetCppBackend, "GPU_ATTEMPT_LIMIT", 3.0)
+    # Scaled down too, a start 0.15 s late counts as slow and is not held against
+    # the card (tested below). A busy computer needs longer than that.
+    monkeypatch.setattr(transcriber, "helper_budget_shortened", lambda *_a, **_kw: False)
     install.config["timeout"] = 8
     backend = get_backend(install.config)
 
