@@ -16,6 +16,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **Linux: a paste no longer waits 5 seconds and gives up.** Aura waited for the
   clipboard tool to finish, which it only does when something else is copied.
   Pasting also works now with no clipboard tool installed.
+- **Linux: typing works on systems without the "which" command.** Aura said no
+  typing tool was installed when only that small helper was missing.
 - **Long dictations no longer lose whole passages.** Aura sent the speech engine
   a short hint with every recording. On recordings longer than 30 seconds that
   hint now and then made the engine skip half a minute of speech without a word.

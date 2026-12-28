@@ -576,35 +576,17 @@ def get_whisper_model_search_dirs(flatpak: bool | None = None) -> list[Path]:
 
 def is_ydotool_available() -> bool:
     """Check if ydotool is available for text injection (Linux only)."""
-    if not is_linux():
-        return False
-    try:
-        result = subprocess.run(["which", "ydotool"], capture_output=True, timeout=5)
-        return result.returncode == 0
-    except Exception:
-        return False
+    return is_linux() and shutil.which("ydotool") is not None
 
 
 def is_xdotool_available() -> bool:
     """Check if xdotool is available for text injection (Linux/X11 only)."""
-    if not is_linux():
-        return False
-    try:
-        result = subprocess.run(["which", "xdotool"], capture_output=True, timeout=5)
-        return result.returncode == 0
-    except Exception:
-        return False
+    return is_linux() and shutil.which("xdotool") is not None
 
 
 def is_wtype_available() -> bool:
     """Check if wtype is available (Wayland virtual-keyboard injection, Linux only)."""
-    if not is_linux():
-        return False
-    try:
-        result = subprocess.run(["which", "wtype"], capture_output=True, timeout=5)
-        return result.returncode == 0
-    except Exception:
-        return False
+    return is_linux() and shutil.which("wtype") is not None
 
 
 def is_pyautogui_available() -> bool:
