@@ -40,8 +40,8 @@ otherwise it does nothing and tries again the next night
   so the DMG is usually attached minutes after the release appears.
 - A beta is finished when its release carries the AppImage, its zsync file,
   the Flatpak and the Windows installer. If the dispatch, the build or an upload failed, the next
-  night waits on that beta's build, or starts it once more while `main` is
-  unchanged. Once `main` has moved (say, with the fix: a tag always rebuilds
+  night waits on that beta's build, or starts it once more while the app on
+  `main` is unchanged. Once it has changed (say, with the fix: a tag always rebuilds
   with the workflow it was cut with), the next beta replaces it instead.
   After two builds that left it unfinished it is left for a person
   (Actions → Release). Promotion never picks an unfinished beta.
@@ -49,8 +49,8 @@ otherwise it does nothing and tries again the next night
   Flatpak checksums), from the first beta after 2026-10-05. Completeness does
   not require it, so the betas cut before it stay promotable; check that it is
   there when you QA a release.
-- Changes to documents alone (`*.md`, `docs/`, `screenshots/`) bring no new beta:
-  the app would be the same. Run Beta by hand with "force" to cut one anyway.
+- Changes to documents alone (`*.md` except `CHANGELOG.md`, `docs/`, `screenshots/`)
+  bring no new beta: the app would be the same. Run Beta by hand with "force" to cut one anyway.
 - Automated betas older than 14 days that are not among the newest 5 are
   deleted (release and tag). Stable releases and older hand-made tags are
   never touched.

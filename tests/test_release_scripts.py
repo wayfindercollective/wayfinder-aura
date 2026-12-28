@@ -252,11 +252,24 @@ class TestCutBeta:
         # Rebuilding the tag would hang again, so the next beta replaces it.
         assert self._resume(monkeypatch, None, [self.FAILED], beta_base="b" * 40) == (False, False)
 
+    @pytest.mark.parametrize("changed, handled", [("docs/x.md", (True, True)),
+                                                  ("docs/x.md\napp.py", (False, False))])
+    def test_a_document_does_not_replace_an_unfinished_beta(self, monkeypatch, changed, handled):
+        monkeypatch.setattr(cut_beta, "release_for", lambda repo, tag: None)
+        calls = []
+        monkeypatch.setattr(cut_beta, "note", lambda m: None)
+        monkeypatch.setattr(cut_beta, "gh", lambda *a: calls.append(a) or json.dumps([self.FAILED]))
+        monkeypatch.setattr(cut_beta, "git", lambda *a: changed if a[0] == "diff" else "b" * 40)
+        done = cut_beta.resume_unfinished("o/r", "v1.2.0-beta.3", dry_run=False, head=self.MAIN)
+        assert (done, self.DISPATCH in calls) == handled
+
     @pytest.mark.parametrize("changes, unchanged", [
         ({}, True),
         ({"README.md": "x", "docs/CI.md": "x", "screenshots/style.png": "x"}, True),
         ({"README.md": "x", "wayfinder_main.py": "x"}, False),
         ({"src/docs/app.py": "x"}, False),
+        ({"CHANGELOG.md": "x"}, False),       # the beta's notes; promote.py reads them
+        ({"docs/CHANGELOG.md": "x"}, True),
         ({"app.py": None, "docs/app.py": "code\n"}, False),   # moved out of the app
     ])
     def test_documents_alone_bring_no_new_beta(self, monkeypatch, tmp_path, changes, unchanged):
