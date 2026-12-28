@@ -10,11 +10,12 @@ and tests drift, so they are not the development model for this project.
 | Platform | Status | Release promise |
 |---|---|---|
 | Linux | Production baseline | AppImage and Flatpak behavior must not regress |
-| macOS | Active port | Source and bundle work lands on `main` through short `mac/*` branches |
+| macOS | Public release (Apple Silicon) | Signed, notarized DMG attached to every release; work lands on `main` through short `mac/*` branches |
 | Windows | Public, unsigned installer | Installer built and smoke-tested in CI and attached to every release; not code-signed yet (SmartScreen warns) |
 
-Do not advertise macOS or Windows as generally available (out of preview) until
-their manual release checklist has been completed and the owner signs off.
+Do not advertise Windows as generally available until its manual release
+checklist has been completed and the owner signs off.
+Decision 2026-12-27: macOS is out of preview, signed off by the owner.
 Decision 2026-10-04: Windows is public. The installer goes on every release
 and the website lists it, which reverses the 2026-09-21 decision that kept it
 internal.

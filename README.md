@@ -15,7 +15,8 @@ whatever app has focus.
   Troubleshooting).
 - **Windows** is a public release ([download](#windows)). The installer is not
   code-signed yet.
-- **macOS** is in public preview ([download](#macos-public-preview)).
+- **macOS** is a public release for Apple Silicon Macs on macOS 14 or later
+  ([download](#macos)). It is signed and notarized by Apple.
 
 Download for every platform at
 **[wayfindercollective.io/aura/download](https://wayfindercollective.io/aura/download)**,
@@ -153,7 +154,9 @@ then, the AppImage above is the fastest path. (Developers can build the
 Flatpak locally from `flatpak/io.wayfindercollective.WayfinderAura.yml` with
 `flatpak-builder`.)
 
-### macOS (public preview)
+<a id="macos-public-preview"></a>
+
+### macOS
 
 **[⬇ Download for Mac](https://wayfindercollective.io/aura/download/mac)**
 (always the newest signed Stable DMG) ·
