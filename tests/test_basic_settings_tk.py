@@ -546,3 +546,47 @@ def test_the_deck_back_button_help_is_in_the_settings_page_in_use(view, monkeypa
         setattr(app, name, Mock())
     result._build_advanced_system_section(result.frame)
     assert app._create_steam_deck_button_help.call_count == cards
+
+
+def test_earlier_dictations_show_no_words_until_expanded():
+    import tkinter as tk
+
+    from wayfinder_main import WayfinderApp
+
+    try:
+        root = ctk.CTk()
+    except tk.TclError as exc:
+        pytest.skip(f"Tk cannot open here: {exc}")
+    try:
+        root.withdraw()
+        card = ctk.CTkFrame(root)
+        card.pack()
+        label = ctk.CTkLabel(card, text="")
+        label.pack()
+        app = SimpleNamespace(
+            font_body=("DejaVu Sans",), font_header=("DejaVu Sans",),
+            font_sizes={"small": 12, "caption": 11},
+            recent_dictations=[], transcription_label=label, copied=[],
+            _expand_earlier=WayfinderApp._expand_earlier,
+            _hide_dictate_tips=lambda: None, _refresh_dictate_setup_chip=lambda: None,
+        )
+        app._copy_dictation = app.copied.append
+        app._refresh_earlier_dictations = lambda: WayfinderApp._refresh_earlier_dictations(app)
+        WayfinderApp._build_earlier_dictations(app, card)
+        assert not app._earlier_frame.winfo_manager()
+
+        for text in ("a private thought", "the last one"):
+            WayfinderApp._show_on_dictate_tab(app, text)
+        _row, title, body, expand, copy = app._earlier_rows[0]
+        assert title.cget("text").endswith("3 words")
+        assert body.cget("text") == "" and not body.winfo_manager()
+        copy.invoke()
+        assert app.copied == ["a private thought"]
+
+        expand.invoke()
+        assert body.cget("text") == "a private thought" and body.winfo_manager()
+        WayfinderApp._show_on_dictate_tab(app, "a new one")   # closes every card
+        assert all(row[2].cget("text") == "" and not row[2].winfo_manager()
+                   for row in app._earlier_rows)
+    finally:
+        root.destroy()
