@@ -203,10 +203,10 @@ class TestTranscriptionBackends:
 
         assert backend.custom_vocabulary == ["Wayfinder"]
 
-    def test_dev_builtin_vocabulary_belongs_to_tone_feature(
+    def test_unlicensed_vocabulary_is_not_sent_with_a_licensed_style(
         self, sample_config, monkeypatch
     ):
-        from wayfinder.core.transcriber import DEV_VOCABULARY, get_backend
+        from wayfinder.core.transcriber import get_backend
 
         monkeypatch.setattr(
             "wayfinder.license.FeatureGate.has_feature",
@@ -219,10 +219,7 @@ class TestTranscriptionBackends:
             "custom_vocabulary": ["UnlicensedCustomTerm"],
         })
 
-        backend = get_backend(sample_config)
-
-        assert DEV_VOCABULARY[0] in backend.custom_vocabulary
-        assert "UnlicensedCustomTerm" not in backend.custom_vocabulary
+        assert get_backend(sample_config).custom_vocabulary == []
 
 
 class TestWhisperCppBackend:

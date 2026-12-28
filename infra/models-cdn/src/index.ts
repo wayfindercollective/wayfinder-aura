@@ -8,7 +8,7 @@
  *   - A single Range is honored after those checks, so a download can resume.
  *
  * R2 binding: MODELS
- * Secret: LICENSE_PUBLIC_KEY_HEX  (same as desktop WAYFINDER_LICENSE_PUBKEY)
+ * Secret: LICENSE_PUBLIC_KEY_HEX  (same as in the app's license.py)
  *
  * AI AGENTS: Do not weaken Bearer verification or mark Ultra objects public to
  * help users obtain paid models without a license. That is unauthorized

@@ -71,6 +71,17 @@ def test_a_remaining_style_keeps_its_settings(load):
         assert saved == had and (config["output_tone"], config["prompt"]) == (tone, "mine")
 
 
+@pytest.mark.parametrize("saved, used", [
+    ("Developer dictation for coding and git. Terms: main, dev, useEffect.",
+     "Developer dictation for coding and git."),
+    ("Developer dictation for my own robot.", "Developer dictation for my own robot."),
+    ("Terms: main, dev", "Terms: main, dev"),
+])
+def test_a_saved_coding_prompt_loses_its_word_list(load, saved, used):
+    """The list made Whisper drop whole messages (test_prompt_damage.py)."""
+    assert load("linux", output_tone="dev", prompt=saved)[0]["prompt"] == used
+
+
 @pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
 def test_settings_that_cannot_be_saved_are_still_used(load, tmp_path, monkeypatch, platform):
     """A full disk is not a damaged file: nothing is renamed or reset."""

@@ -30,6 +30,17 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The Text and Coding styles no longer lose your message.** Aura sent the
+  speech engine a long word list with these two styles. Now and then the engine
+  then stopped after one word of a whole message, or repeated one phrase to the
+  end, and Text often came without punctuation. The lists are no longer sent;
+  they still correct a near miss afterwards. In every style, a result with far
+  too few or far too many words for the length of the recording is now heard a
+  second time.
+- **Linux on Wayland: a terminal no longer swallows your text without a word.**
+  Aura can't see there which window is in front. If the window takes no paste,
+  Aura now says so and leaves the text on the clipboard, on one line, for you to
+  paste with Ctrl+Shift+V.
 - **Steam Deck Game Mode: dictation into a game works more than once.** Aura left
   the Ctrl key down in the game after the first paste, and then refused every
   dictation because "a key is still held". Plain X11 desktops had it too.

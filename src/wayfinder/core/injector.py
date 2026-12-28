@@ -1718,6 +1718,17 @@ _PORTAL_CLIPBOARD_READ = None    # Callable[[kind], "str | None"], set by the ap
 _PORTAL_CLIPBOARD_RESTORE = None
 _PORTAL_PASTE_SETTLE_S = 0.05
 _PORTAL_RESTORE_AFTER_S = 0.4
+# A window that takes a paste asks for the text right after Ctrl+V (12 ms in
+# KWrite, KWin 6.7); one that ignores it never does. This long is waited for it.
+_PASTE_TAKEN_WAIT_S = 1.5
+
+
+class PasteWatch:
+    """What happened to a text while Aura's window held the clipboard with it."""
+
+    def __init__(self) -> None:
+        self.asked = 0      # how often somebody fetched it
+        self.lost = False   # somebody else took the clipboard over
 
 
 def set_portal_clipboard_hooks(write, read=None, restore=None) -> None:
@@ -1775,11 +1786,19 @@ def _portal_press(combo: str, hold_s: float = 0.0) -> None:
 
 def _portal_paste(text: str) -> None:
     """Clipboard + Ctrl+V through the portal, restoring the old clipboard."""
-    _app_clipboard_paste(text, lambda: _portal_press("ctrl+v", 0.02))
+    _app_clipboard_paste(text, lambda: _portal_press("ctrl+v", 0.02),
+                         one_line=None if _front_app() else text)
 
 
-def _app_clipboard_paste(text: str, press_ctrl_v) -> None:
-    """Paste with Aura's own window holding the clipboard, then put the old one back."""
+def _app_clipboard_paste(text: str, press_ctrl_v, one_line: "str | None" = None) -> bool:
+    """Paste with Aura's own window holding the clipboard, then put the old one back.
+
+    With *one_line* (the portal, and a front window that cannot be named) Aura
+    looks whether the window fetched the text. A window that did not, such as a
+    terminal, gets no paste: *one_line* stays on the clipboard for the user and
+    the InjectionError says so. Returns whether the text was seen to be fetched.
+    """
+    watch = PasteWatch() if one_line is not None else None
     previous = None
     if _PORTAL_CLIPBOARD_READ is not None:
         try:
@@ -1787,9 +1806,12 @@ def _app_clipboard_paste(text: str, press_ctrl_v) -> None:
         except Exception:
             previous = None
     _refuse_if_cancelled()   # retired during the read: the clipboard untouched
-    if _PORTAL_CLIPBOARD_WRITE is None or not _PORTAL_CLIPBOARD_WRITE(text):
+    if _PORTAL_CLIPBOARD_WRITE is None or not (
+            _PORTAL_CLIPBOARD_WRITE(text) if watch is None
+            else _PORTAL_CLIPBOARD_WRITE(text, watch=watch)):
         raise InjectionError("Could not set the clipboard for the paste")
     time.sleep(_PORTAL_PASTE_SETTLE_S)
+    asked = watch.asked if watch is not None else 0   # a clipboard manager reads it too
     try:
         press_ctrl_v()
     except InjectionCancelled:
@@ -1800,9 +1822,37 @@ def _app_clipboard_paste(text: str, press_ctrl_v) -> None:
         time.sleep(_PORTAL_RESTORE_AFTER_S)
         _restore_portal_clipboard(text, previous)
         raise
+    if watch is not None:
+        give_up = time.monotonic() + _PASTE_TAKEN_WAIT_S
+        while watch.asked == asked and not watch.lost:
+            if time.monotonic() >= give_up:
+                raise _paste_not_taken(one_line)
+            time.sleep(0.01)
     if previous is not None and previous != text:
         time.sleep(_PORTAL_RESTORE_AFTER_S)
         _restore_portal_clipboard(text, previous)
+    return watch is not None and watch.asked > asked
+
+
+def _paste_not_taken(one_line: str) -> InjectionError:
+    """The window ignored Ctrl+V: tidy up after it and tell the user what to do."""
+    try:
+        # A shell takes the key after an ignored Ctrl+V literally, and the user's
+        # own paste or Ctrl+C would land as "^[[200~" or "^C". A space, deleted
+        # again, is that key.
+        _portal_press("space")
+        _portal_press("backspace")
+    except InjectionCancelled:
+        raise
+    except InjectionError:
+        pass
+    kept = _PORTAL_CLIPBOARD_WRITE(one_line)
+    err = InjectionError(
+        "This window takes no paste (most terminals do not). "
+        + ("Your text is on the clipboard, on one line: press Ctrl+Shift+V there"
+           if kept else "Press Copy on the Dictate tab"))
+    err.uncertain_delivery = True   # a very late paste may still land: never type it too
+    return err
 
 
 def _restore_portal_clipboard(text: str, previous) -> None:
@@ -2056,20 +2106,23 @@ def inject_text_clipboard_paste(text: str, cancelled=None) -> None:
         _inject_text_clipboard_paste(text, cancelled)
 
 
-def _inject_text_clipboard_paste(text: str, cancelled=None) -> None:
+def _inject_text_clipboard_paste(text: str, cancelled=None,
+                                 one_line: "str | None" = None) -> bool:
+    """Returns whether the window was seen to fetch the text, which only the
+    portal with *one_line* looks at (see _app_clipboard_paste)."""
     if not text:
-        return
+        return False
     text = text.strip()
     if not text:
-        return
+        return False
 
     if sys.platform == "darwin":
         _inject_text_pyautogui(text, "instant", cancelled)
-        return
+        return False
     if sys.platform == "win32":
         from .injector_windows import inject_text_paste_windows
         inject_text_paste_windows(text, cancelled)
-        return
+        return False
     if not sys.platform.startswith("linux"):
         raise InjectionError(
             "Text injection is not implemented for this platform yet."
@@ -2086,8 +2139,8 @@ def _inject_text_clipboard_paste(text: str, cancelled=None) -> None:
     if _app_clipboard_reaches(tool):
         # Aura's own window holds the clipboard: no tool to install, and the
         # user's clipboard is put back in one step.
-        _app_clipboard_paste(text, lambda: _send_ctrl_v_linux(tool))
-        return
+        return _app_clipboard_paste(text, lambda: _send_ctrl_v_linux(tool),
+                                    one_line=one_line if tool == "portal" else None)
 
     old_clipboard = _clipboard_read_linux()
     _refuse_if_cancelled(cancelled)   # the clipboard is not touched for it
@@ -2106,6 +2159,7 @@ def _inject_text_clipboard_paste(text: str, cancelled=None) -> None:
                     _clipboard_write_linux(old_clipboard, restoring=True)
             except Exception:
                 pass
+    return False
 
 
 def _app_clipboard_reaches(tool: str) -> bool:
@@ -2186,7 +2240,6 @@ def inject_text_with_line_breaks(
         if sys.platform == "darwin":
             _inject_text_pyautogui(text, "instant", cancelled)   # paste is its only route
             return ""
-        note = ""
         if sys.platform != "win32":
             if text == flat_text:
                 _inject_text_type_linux(flat_text, typing_speed, target_window)
@@ -2195,17 +2248,16 @@ def inject_text_with_line_breaks(
                 _inject_text_type_linux(flat_text, typing_speed, target_window)
                 return ("Email typed on one line: pasting it would have replaced the picture or "
                         "files you copied")
-            if not front:
-                note = ("Email pasted. If nothing appeared, that window takes no paste (most "
-                        "terminals): press Copy on the Dictate tab")
         try:
             if sys.platform == "win32":
                 from .injector_windows import inject_text_paste_windows
                 # Classic Windows text boxes show a bare line feed as nothing.
                 inject_text_paste_windows(text.replace("\n", "\r\n"), cancelled)
-            else:
-                _inject_text_clipboard_paste(text, cancelled)
-            return note
+            elif not _inject_text_clipboard_paste(
+                    text, cancelled, one_line=None if front else flat_text) and not front:
+                return ("Email pasted. If nothing appeared, that window takes no paste (most "
+                        "terminals): press Copy on the Dictate tab")
+            return ""
         except InjectionError as e:
             _refuse_if_cancelled(cancelled)
             if getattr(e, "uncertain_delivery", False):

@@ -444,7 +444,7 @@ def deliver(monkeypatch):
     calls = []
     monkeypatch.setattr(injector, "_something_else_is_copied", lambda: False)
     monkeypatch.setattr(injector, "_inject_text_clipboard_paste",
-                        lambda text, _c=None: calls.append(("paste", text)))
+                        lambda text, _c=None, one_line=None: calls.append(("paste", text)))
     monkeypatch.setattr(injector, "_inject_text_type_linux",
                         lambda text, *_a, **_k: calls.append(("type", text)))
     monkeypatch.setattr(injector, "_inject_text_pyautogui",
@@ -505,15 +505,22 @@ def test_an_unknown_window_gets_the_email_and_a_note(deliver):
     assert deliver.calls == [("paste", "a\n\nb")] and "terminals" in note
 
 
+def test_an_unknown_window_that_took_the_email_needs_no_note(deliver):
+    asked = []
+    assert deliver(front="", _inject_text_clipboard_paste=lambda text, _c=None, one_line=None:
+                   asked.append(one_line) or True) == ""
+    assert asked == ["a b"]   # what a window that takes no paste is offered instead
+
+
 def test_a_failed_paste_types_one_line(deliver):
-    def refuse(*_a):
+    def refuse(*_a, **_k):
         raise deliver.mod.InjectionError("no clipboard")
     deliver(_inject_text_clipboard_paste=refuse)
     assert deliver.calls == [("type", "a b")]
 
 
 def test_an_uncertain_paste_is_not_typed_a_second_time(deliver):
-    def half(*_a):
+    def half(*_a, **_k):
         error = deliver.mod.InjectionError("timed out")
         error.uncertain_delivery = True
         raise error
@@ -525,7 +532,7 @@ def test_an_uncertain_paste_is_not_typed_a_second_time(deliver):
 def test_a_dictation_cancelled_during_the_paste_is_not_typed(deliver, monkeypatch):
     gone = []
 
-    def refuse(*_a):
+    def refuse(*_a, **_k):
         gone.append(True)
         raise deliver.mod.InjectionError("no clipboard")
     monkeypatch.setattr(deliver.mod.sys, "platform", "linux")

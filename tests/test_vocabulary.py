@@ -115,10 +115,11 @@ def test_backend_gets_budgeted_vocabulary_with_user_terms_last(ultra, tmp_path):
            "custom_vocabulary": ["Wayfinder"],
            "vocabulary_replacements": [["cube cuddle", "kubectl"]]}
     backend = T.get_backend(cfg)
-    vocab = backend.custom_vocabulary
-    assert vocab[-2:] == ["Wayfinder", "kubectl"]
-    assert "git" in vocab  # built-in dev list still there, in front
-    assert sum(len(t) + 2 for t in vocab) <= T.VOCAB_PROMPT_CHAR_BUDGET
+    # Only the user's own: the built-in Coding list costs whole messages.
+    assert backend.custom_vocabulary == ["Wayfinder", "kubectl"]
+    chat = T.get_backend(dict(cfg, gamer_vocabulary=["inc", "LFG"] * 200)).custom_vocabulary
+    assert chat == ["inc", "LFG", "Wayfinder", "kubectl"]  # a game's words go in front
+    assert sum(len(t) + 2 for t in chat) <= T.VOCAB_PROMPT_CHAR_BUDGET
 
 
 def test_free_backend_gets_no_user_vocabulary(free, tmp_path):
@@ -373,19 +374,6 @@ def test_style_list_follows_the_selected_style(ultra):
 
 def test_style_list_is_ultra_only(free):
     assert T.licensed_style_vocabulary({"output_tone": "dev"}) == []
-
-
-def test_dev_ai_names_fit_the_prompt_next_to_user_terms(ultra, tmp_path):
-    model = tmp_path / "ggml-base.en.bin"
-    model.write_bytes(b"\0")
-    cfg = {"transcription_backend": "whisper_cpp", "model_path": str(model),
-           "whisper_server_mode": False, "output_tone": "dev",
-           "custom_vocabulary": ["Daan", "Arawn", "Aura", "Wayfinder", "Cyrus"]}
-    vocab = T.get_backend(cfg).custom_vocabulary
-    assert {"Qwen", "Ollama", "Gemma", "kubectl", "Grok", "Groq"} <= set(vocab)
-    # Only plain-English words Whisper spells anyway made room for them.
-    assert {"TypeScript", "C++", "async", "await", "const", "var"} <= set(vocab)
-    assert vocab[-5:] == ["Daan", "Arawn", "Aura", "Wayfinder", "Cyrus"]
 
 
 def test_dev_style_transcription_snaps_tool_names(ultra, monkeypatch, tmp_path):

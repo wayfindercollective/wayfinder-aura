@@ -831,9 +831,8 @@ def test_release_license_defaults_checker_rejects_dev_and_accepts_non_dev(tmp_pa
     dev_license = tmp_path / "license-dev.py"
     dev_license.write_text(
         """
-import os
-LICENSE_PUBLIC_KEY_HEX = os.environ.get("WAYFINDER_LICENSE_PUBKEY", "e45d352f85af09afd208ca55458964aae2c018f4a538e17a11fd47211190c60a")
-LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "https://valuable-stoat-578.convex.site/activate")
+LICENSE_PUBLIC_KEY_HEX = "e45d352f85af09afd208ca55458964aae2c018f4a538e17a11fd47211190c60a"
+LICENSE_API_URL = "https://valuable-stoat-578.convex.site/activate"
 """,
         encoding="utf-8",
     )
@@ -850,9 +849,8 @@ LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "https://valuable-
     prod_license = tmp_path / "license-prod.py"
     prod_license.write_text(
         """
-import os
-LICENSE_PUBLIC_KEY_HEX = os.environ.get("WAYFINDER_LICENSE_PUBKEY", "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
-LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "https://license.example.com/activate")
+LICENSE_PUBLIC_KEY_HEX = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+LICENSE_API_URL = "https://license.example.com/activate"
 """,
         encoding="utf-8",
     )
@@ -1494,9 +1492,8 @@ def test_release_license_checker_rejects_a_pubkey_that_is_not_productions(tmp_pa
     wrong_pubkey = tmp_path / "license-wrong-pubkey.py"
     wrong_pubkey.write_text(
         """
-import os
-LICENSE_PUBLIC_KEY_HEX = os.environ.get("WAYFINDER_LICENSE_PUBKEY", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
-LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "https://shiny-goshawk-432.convex.site/activate")
+LICENSE_PUBLIC_KEY_HEX = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+LICENSE_API_URL = "https://shiny-goshawk-432.convex.site/activate"
 """,
         encoding="utf-8",
     )
@@ -1528,15 +1525,39 @@ def test_release_license_checker_accepts_the_real_shipping_defaults():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("checker", ["scripts/ci/check-release-license-defaults.py",
+                                     "flatpak/prepare-release-manifest.py"])
+def test_release_license_settings_are_plain_constants(tmp_path, checker):
+    """Both release checks read the shipped file and accept no expression there."""
+    import importlib.util as _ilu
+    spec = _ilu.spec_from_file_location("constants_check", REPO / checker)
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    names = {"LICENSE_API_URL", "LICENSE_PUBLIC_KEY_HEX"}
+
+    def read(root):
+        if "flatpak" in checker:
+            return mod._license_default_literals(root)
+        return mod.license_default_literals(root / "src/wayfinder/license.py")
+
+    assert set(read(REPO)) == names
+    copy = tmp_path / "src/wayfinder/license.py"
+    copy.parent.mkdir(parents=True)
+    source = (REPO / "src/wayfinder/license.py").read_text(encoding="utf-8")
+    for name in names:
+        source = source.replace(f"\n{name} = ", f"\n{name} = str() or ")
+    copy.write_text(source, encoding="utf-8")
+    assert read(tmp_path) == {}
+
+
 def test_release_license_checker_rejects_other_convex_deployments(tmp_path):
     """A Convex deployment that is neither dev nor prod must not ship."""
     checker = REPO / "scripts" / "ci" / "check-release-license-defaults.py"
     lic = tmp_path / "license-other-convex.py"
     lic.write_text(
         '''
-import os
-LICENSE_PUBLIC_KEY_HEX = os.environ.get("WAYFINDER_LICENSE_PUBKEY", "e45d352f85af09afd208ca55458964aae2c018f4a538e17a11fd47211190c60a")
-LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "https://some-other-deploy-999.convex.site/activate")
+LICENSE_PUBLIC_KEY_HEX = "e45d352f85af09afd208ca55458964aae2c018f4a538e17a11fd47211190c60a"
+LICENSE_API_URL = "https://some-other-deploy-999.convex.site/activate"
 ''',
         encoding="utf-8",
     )
@@ -1564,9 +1585,8 @@ def test_pubkey_pin_applies_only_to_the_exact_production_url(tmp_path):
     lic = tmp_path / "license-prod-wrong-key.py"
     lic.write_text(
         '''
-import os
-LICENSE_PUBLIC_KEY_HEX = os.environ.get("WAYFINDER_LICENSE_PUBKEY", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
-LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "https://shiny-goshawk-432.convex.site/activate")
+LICENSE_PUBLIC_KEY_HEX = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+LICENSE_API_URL = "https://shiny-goshawk-432.convex.site/activate"
 ''',
         encoding="utf-8",
     )
@@ -1593,9 +1613,8 @@ def test_pubkey_pin_covers_equivalent_production_urls(tmp_path, prod_variant):
     lic = tmp_path / "license-variant.py"
     lic.write_text(
         f'''
-import os
-LICENSE_PUBLIC_KEY_HEX = os.environ.get("WAYFINDER_LICENSE_PUBKEY", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
-LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "{prod_variant}")
+LICENSE_PUBLIC_KEY_HEX = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+LICENSE_API_URL = "{prod_variant}"
 ''',
         encoding="utf-8",
     )
@@ -1628,9 +1647,8 @@ def test_pubkey_pin_covers_production_urls_with_port_or_userinfo(tmp_path, routa
     lic = tmp_path / "license-routable.py"
     lic.write_text(
         f'''
-import os
-LICENSE_PUBLIC_KEY_HEX = os.environ.get("WAYFINDER_LICENSE_PUBKEY", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
-LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "{routable_variant}")
+LICENSE_PUBLIC_KEY_HEX = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+LICENSE_API_URL = "{routable_variant}"
 ''',
         encoding="utf-8",
     )
@@ -1660,9 +1678,8 @@ def test_pubkey_pin_covers_dot_segment_paths(tmp_path, dotted):
     lic = tmp_path / "license-dotted.py"
     lic.write_text(
         f'''
-import os
-LICENSE_PUBLIC_KEY_HEX = os.environ.get("WAYFINDER_LICENSE_PUBKEY", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
-LICENSE_API_URL = os.environ.get("WAYFINDER_LICENSE_API_URL", "{dotted}")
+LICENSE_PUBLIC_KEY_HEX = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+LICENSE_API_URL = "{dotted}"
 ''',
         encoding="utf-8",
     )

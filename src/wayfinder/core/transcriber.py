@@ -39,18 +39,18 @@ from wayfinder.utils.timeout import carry_into_workers
 _NO_WINDOW = subprocess_no_window_kwargs()
 
 
-# Developer vocabulary - common terms that Whisper often mishears
-# These get added to the prompt when output_tone is "dev" to improve recognition
+# Developer vocabulary - common terms that Whisper often mishears. They correct
+# near misses in the Coding text afterwards and are never sent to the speech
+# model, which lost whole messages with them (docs/EVAL-2026-12-28-prompts.md).
 DEV_VOCABULARY = [
     # Git terminology
     "main", "dev", "master", "branch", "branches", "merge", "commit", "commits",
     "push", "pull", "fetch", "rebase", "checkout", "stash", "cherry-pick",
     "upstream", "origin", "remote", "clone", "fork", "diff", "HEAD", "staging",
     "repo", "repository", "git", "GitHub", "GitLab", "Bitbucket",
-    # AI models and tools: names Whisper has no spelling for. In Minimal, Turbo
-    # Q5 wrote "Quen" for Qwen and "Alima" for Ollama; with them in the Dev
-    # prompt it wrote both right. Grok and Groq sound alike: both listed, so
-    # neither is ever respelled as the other.
+    # AI models and tools: names Whisper has no spelling for ("Quen" for Qwen,
+    # "Alima" for Ollama). Grok and Groq sound alike: both listed, so neither is
+    # ever respelled as the other.
     "Qwen", "Ollama", "Gemma", "DeepSeek", "Grok", "Groq", "kubectl",
     # Common commands
     "npm", "npx", "yarn", "pnpm", "pip", "cargo", "brew", "apt", "sudo",
@@ -63,19 +63,17 @@ DEV_VOCABULARY = [
     # File paths / extensions
     ".js", ".ts", ".py", ".rs", ".go", ".json", ".yaml", ".yml", ".md",
     "src", "lib", "bin", "node_modules", "package.json", "requirements.txt",
-    # Plain-English programming words Whisper already spells right: last, so
-    # they are the first to fall out of the prompt budget.
+    # Plain-English programming words Whisper already spells right.
     "function", "class", "method", "variable", "let", "import", "export",
     "module", "package", "server", "client", "deploy", "production", "debug",
     "console", "log", "error", "exception", "stack trace",
     # More names Whisper mostly knows, here so a lowercased one gets its
-    # spelling back ("pytorch" -> "PyTorch"); in the prompt when there is room.
+    # spelling back ("pytorch" -> "PyTorch").
     "Claude", "Anthropic", "OpenAI", "ChatGPT", "Gemini", "Llama", "Mistral",
     "Copilot", "PyTorch", "CUDA", "llama.cpp", "whisper.cpp", "Postgres", "Neovim",
 ]
 
-# Casual vocabulary - informal terms that Whisper tends to formalize
-# These get added to the prompt when output_tone is "casual" to preserve casual speech
+# Casual vocabulary: spellings a near miss snaps to when output_tone is "casual"
 CASUAL_VOCABULARY = [
     # Contractions/informal speech
     "gonna", "wanna", "gotta", "kinda", "sorta", "coulda", "shoulda", "woulda",
@@ -161,6 +159,12 @@ def _decoding(unprompted: bool = False):
         yield
     finally:
         _decode.unprompted = previous
+
+
+def _sent_prompt() -> str:
+    """The prompt of the last decode in this scope, "" when it had none."""
+    sent = getattr(_decode, "sent", None)
+    return sent[0] if sent else ""
 
 
 def _sent_vocabulary() -> list:
@@ -2930,27 +2934,23 @@ def get_backend(config: dict) -> TranscriptionBackend:
         _gpu_allowed = False
     use_gpu_effective = bool(config.get("use_gpu", False)) and _gpu_allowed
 
-    # Prompt enrichment is entitlement-aware at the backend factory boundary.
-    # That keeps direct get_backend() callers and hand-edited configs from using
-    # paid custom vocabulary while still allowing the
-    # built-in Dev and Casual dictionaries as part of the licensed tone system.
+    # Custom vocabulary is entitlement-aware at the backend factory boundary, so
+    # direct get_backend() callers and hand-edited configs cannot use it unpaid.
+    # The built-in Text and Coding lists are NOT sent: with the Coding one, Base
+    # lost 13 of 160 real recordings (one word for 15 s of speech, or a loop) and
+    # none without, and knew no more terms (docs/EVAL-2026-12-28-prompts.md).
+    # apply_vocabulary_replacements() still corrects near misses from them.
     _effective_prompt = str(config.get("prompt", "") or "")
     _user_vocabulary: list[str] = []
     if _has_feature("custom_vocabulary"):
         # The spellings a user asked for in corrections are terms too.
         _user_vocabulary = user_vocabulary_terms(config)
 
-    _effective_tone = str(config.get("output_tone", "minimal") or "minimal")
-    _builtin_vocabulary: list[str] = []
-    if _has_feature("tone_system"):
-        _builtin_vocabulary = builtin_style_vocabulary(_effective_tone)
     # Gamer mode (macOS game chat): the game in front primes Whisper with its
     # chat slang. Free, like game chat itself; set per dictation by the app.
     _gamer_vocabulary = [str(w) for w in (config.get("gamer_vocabulary") or []) if str(w).strip()]
-    if _gamer_vocabulary:
-        _builtin_vocabulary = _gamer_vocabulary
     # User terms last and first in the budget: Whisper keeps the prompt's tail.
-    _effective_custom_vocabulary = vocabulary_prompt_terms(_user_vocabulary, _builtin_vocabulary)
+    _effective_custom_vocabulary = vocabulary_prompt_terms(_user_vocabulary, _gamer_vocabulary)
 
     # accuracy_mode presets now only feed Faster-Whisper (not measured there);
     # whisper.cpp uses whisper_decoding() - greedy - below.
@@ -3549,8 +3549,8 @@ def vocabulary_prompt_terms(user_terms, builtin_terms=(),
     """Order and trim vocabulary for Whisper's prompt window.
 
     The user's own terms go LAST (the end of the prompt is what Whisper keeps
-    and weighs most) and take the budget first, in their order; built-in tone
-    lists (dev/casual) fill whatever room is left, in front of them.
+    and weighs most) and take the budget first, in their order; a game's chat
+    words fill whatever room is left, in front of them.
     """
     user = normalize_vocabulary_terms(list(user_terms or []))
     kept_user, used = [], 0
@@ -3761,7 +3761,7 @@ def snap_near_vocabulary(text: str, terms, style_terms=()) -> str:
 
 
 def builtin_style_vocabulary(tone: str) -> list[str]:
-    """The built-in list a style primes Whisper with (Dev and Casual only)."""
+    """The built-in spellings a style corrects near misses to (Coding and Text only)."""
     return {"dev": DEV_VOCABULARY, "casual": CASUAL_VOCABULARY}.get(str(tone or ""), [])
 
 
@@ -4126,6 +4126,50 @@ def _settle_vocabulary_prompt_echo(backend, audio_path: str, sent_vocabulary: li
     return unprompted, "replaced"
 
 
+# Written without spaces between words, so a word count says nothing about them.
+_UNSPACED_SCRIPT = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]")
+
+
+def _rehear_what_the_prompt_broke(backend, audio_path: str, text: str, request_token) -> str:
+    """*text*, or a second hearing without a prompt when *text* cannot be whole.
+
+    A prompt now and then makes Whisper stop after one word of a long recording
+    or repeat a phrase to the end. Both show in the number of words for the
+    length of the audio. Without a prompt the same clips came out right (20 of
+    20, docs/EVAL-2026-12-28-prompts.md). The second hearing is kept only when
+    it is clearly fuller, or no loop itself. Recognizer text in, recognizer text
+    out: it holds for Raw Transcript too.
+    """
+    from .chunking import (
+        chunk_text_looks_truncated, prefer_fuller_chunk_text, text_outruns_its_audio)
+
+    seconds = _wav_seconds(audio_path)
+    if _UNSPACED_SCRIPT.search(text or ""):
+        return text
+    looped = text_outruns_its_audio(text, seconds)
+    if not looped and not chunk_text_looks_truncated(text, seconds):
+        return text
+    try:
+        unprompted = _transcribe_unprompted(backend, audio_path)
+    except RequestAbandoned:
+        raise
+    except TranscriptionError as exc:
+        # A retirement while it ran owns the outcome, as for the echo recheck.
+        WhisperServerBackend._check_not_abandoned(request_token)
+        print(f"[Transcription] Second hearing failed ({type(exc).__name__}); kept the first")
+        return text
+    WhisperServerBackend._check_not_abandoned(request_token)
+    if looped:
+        keep = bool(unprompted.strip()) and not text_outruns_its_audio(unprompted, seconds)
+    else:
+        keep = prefer_fuller_chunk_text(text, unprompted) is unprompted
+    # Say what happened, never what was heard.
+    print(f"[Transcription] {'A loop' if looped else 'Too few words'} for {seconds:.0f} s of "
+          f"audio: heard it again without a prompt, kept the {'second' if keep else 'first'} "
+          f"({len(text.split())} and {len(unprompted.split())} words)")
+    return unprompted if keep else text
+
+
 # Acronyms and abbreviations that should stay uppercase
 _PRESERVE_CAPS = {
     'I', 'OK', 'API', 'HTML', 'CSS', 'JSON', 'XML', 'YAML', 'TOML',
@@ -4144,6 +4188,15 @@ _PRESERVE_CAPS = {
 _EVERYDAY_WORDS = frozenset({"us", "rest", "led", "ram", "dom"})
 
 
+def _wav_seconds(audio_path: str) -> float | None:
+    """The length of a recording, None when it cannot be read."""
+    try:
+        with contextlib.closing(wave.open(audio_path, "rb")) as recording:
+            return recording.getnframes() / (recording.getframerate() or 16000)
+    except Exception:
+        return None
+
+
 def _fits_one_window(audio_path: str) -> bool:
     """Whether the recording fits the 30 s Whisper hears at once.
 
@@ -4152,11 +4205,8 @@ def _fits_one_window(audio_path: str) -> bool:
     196 words lost at 60 s, 192 of 375 at 121 s; none with timestamps). So only
     audio that fits in one window goes without them.
     """
-    try:
-        with contextlib.closing(wave.open(audio_path, "rb")) as recording:
-            return recording.getnframes() <= 30 * (recording.getframerate() or 16000)
-    except Exception:
-        return False
+    seconds = _wav_seconds(audio_path)
+    return seconds is not None and seconds <= 30
 
 
 # whisper-cli starts each segment on its own line with "[00:00:00.000 --> 00:00:05.000]  ".
@@ -4396,9 +4446,12 @@ def transcribe_with_config(
         else:
             with _decoding():
                 text = first_text = backend.transcribe(audio_path, context=context)
-                sent_vocabulary = _sent_vocabulary()
+                sent_prompt, sent_vocabulary = _sent_prompt(), _sent_vocabulary()
             text, echo_outcome = _settle_vocabulary_prompt_echo(
                 backend, audio_path, sent_vocabulary, text, request_token)
+            # A later chunk (with context) has its own check in the app.
+            if sent_prompt and echo_outcome is None and not context:
+                text = _rehear_what_the_prompt_broke(backend, audio_path, text, request_token)
 
     if raw_out is not None:
         raw_out.append(first_text)
