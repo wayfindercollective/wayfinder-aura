@@ -13,7 +13,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   graphics card, a Steam Deck for example, and hears 25 European languages by
   itself. It cannot take hints from your custom words, so unusual names come out
   less reliably; your corrections still apply. Large v3 Turbo Q5 stays the
-  default. Pick Parakeet in Settings, under Whisper model catalog.
+  default. To pick Parakeet, turn on "Show advanced settings" in Settings, then
+  open Whisper model catalog.
 
 ### Changed
 

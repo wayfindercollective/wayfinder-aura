@@ -3009,7 +3009,8 @@ def _parakeet_or_stand_in(config: dict, cli_binary: str, use_gpu: bool, load_epo
     stand_in = parakeet.whisper_stand_in(model_path, language, _speech_model_folders(), use_gpu)
     if stand_in is None:
         return _parakeet(f"{problem}, and no installed Whisper model can take over. "
-                         "Download one in Settings, under Whisper model catalog."), None
+                         "Download one: turn on \"Show advanced settings\" in Settings, "
+                         "then open Whisper model catalog."), None
     path, name = stand_in
     notice = f"{problem}. Using Whisper {name} instead."
     if notice not in _parakeet_notices:
