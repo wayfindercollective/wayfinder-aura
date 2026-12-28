@@ -389,8 +389,9 @@ def test_clearing_modifiers_leaves_none_down(monkeypatch, tmp_path, fail_after):
         _settle(kb, kb.READY)
         if fail_after is None:
             kb.clear_modifiers()
-            # Alt and Meta only inside Ctrl: alone they open a menu or the launcher.
-            assert bus.codes == [(29, 1), (56, 1), (56, 0), (125, 1), (125, 0), (29, 0)]
+            # Meta inside Alt inside Ctrl: alone they open a menu or the launcher,
+            # and Slack opens its menu bar on Ctrl+Alt with no key inside Alt.
+            assert bus.codes == [(29, 1), (56, 1), (125, 1), (125, 0), (56, 0), (29, 0)]
         else:
             with pytest.raises(RuntimeError):
                 kb.clear_modifiers()
@@ -398,6 +399,22 @@ def test_clearing_modifiers_leaves_none_down(monkeypatch, tmp_path, fail_after):
         assert sorted(down) == sorted(c for c, p in bus.codes if not p)
     finally:
         kb.close()
+
+
+def test_a_failed_release_still_lets_the_other_modifiers_up(monkeypatch):
+    kb = pk.PortalKeyboard()
+    monkeypatch.setattr(pk, "MODIFIER_SETTLE_S", 0)
+    sent = []
+
+    def key(code, pressed):
+        sent.append((code, pressed))
+        if (code, pressed) == (pk.KEY_LEFTMETA, False):
+            raise pk.PortalKeyboardError("release lost")
+
+    monkeypatch.setattr(kb, "_key", key)
+    with pytest.raises(pk.PortalKeyboardError):   # never type with one stuck down
+        kb.clear_modifiers()
+    assert sent[-2:] == [(pk.KEY_LEFTALT, False), (pk.KEY_LEFTCTRL, False)]
 
 
 def test_combo_presses_modifiers_first_and_releases_them_last(monkeypatch, tmp_path):
