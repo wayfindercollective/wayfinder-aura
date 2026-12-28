@@ -125,6 +125,10 @@ class _Window:
     def __init__(self):
         self.text = self.serve = None
 
+    def _write_tk_clipboard(self, text):
+        self.clipboard_clear()
+        self.clipboard_append(text)
+
     def clipboard_clear(self):
         self.text = ""
 
@@ -149,8 +153,11 @@ class _Window:
         self.lose = command
 
 
-def test_the_app_counts_each_fetch_and_serves_the_whole_text():
+def test_the_app_counts_each_fetch_and_serves_the_whole_text(monkeypatch):
     import wayfinder_main
+    from wayfinder.core import wayland_clipboard
+    monkeypatch.setattr(wayland_clipboard, "desktop_read", lambda *a, **k: None)
+    monkeypatch.setattr(wayland_clipboard, "own_window_sees_it", lambda: True)
 
     app, watch = _Window(), injector.PasteWatch()
     app._serve_watched_clipboard = lambda o, n: (

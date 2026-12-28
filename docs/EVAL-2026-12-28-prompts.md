@@ -106,3 +106,89 @@ each, with and without a clipboard manager running:
   version Aura ships, and the user's clipboard comes back. Tk 8.6 cannot cut a text
   of more than 2,600 bytes inside an emoji, so Aura leaves such a text to Tk and does
   not watch it.
+
+## The clipboard in the background
+
+A test of the built app found the old clipboard was never put back on KDE
+(8 of 8), and three times an earlier dictation replaced what the user had just
+copied. KWin hands Aura's X11 window the Wayland clipboard only while an X11
+window is in front. From behind, Tk reads its own last text or nothing. It also
+thinks it still owns the clipboard, so its ordinary write does not claim it
+again and never reaches the desktop.
+
+Aura now reads the clipboard through the compositor's data-control protocol
+(KWin, wlroots) and claims it again before each write. Where it cannot read it,
+on a Wayland desktop other than GNOME with no X11 window in front, it takes its
+own window's reading only if another program holds the X11 clipboard: what Aura
+put there itself is often the last dictation.
+
+Checked with Aura's delivery code against real windows, another program or a
+Ctrl+C in KWrite holding the clipboard before each dictation. Windows: KWrite
+(Wayland and X11), Firefox, Konsole on KDE; Text Editor, Firefox and GNOME
+Terminal on GNOME.
+
+| Desktop | Dictation arrived | Clipboard as before |
+|---|---|---|
+| KDE, KWin 6.7 | 15 of 15 | 15 of 15 |
+| KDE, KWin 6.8 | 15 of 15 | 15 of 15 |
+| GNOME (Mutter 49) | 10 of 10 | 10 of 10 |
+| KDE with no data-control, as in the Flatpak on 6.8, before | 13 of 15 | 9 of 15 |
+| KDE with no data-control, as in the Flatpak on 6.8 | 15 of 15 | 6 of 15 |
+
+In the Flatpak-like rows every copy made in an X11 app came back. The rest were
+made in Wayland apps and cannot be read there: the new dictation stays on the
+clipboard. Before the change an earlier dictation replaced the user's copy three
+times, and the two long texts with an emoji pasted the user's copy instead of
+the dictation (which also left that copy in place).
+
+One case is left there: after a copy in an X11 app and a later one in a Wayland
+app, the X11 window still reads the X11 copy, and that older text comes back.
+The clipboard portal would close it and is not used yet.
+
+A copy Aura has put back is trusted on the next dictation too, so it comes back
+after every dictation in a row. A dictation, also one copied with the Copy
+button, is never taken for the user's copy.
+
+Tk 8.6, which the Flatpak uses, can damage one emoji of a long text it hands
+out, when the emoji happens to straddle a 4,000-byte step. Such a copy is still
+put back: holding it back lost the whole copy every time.
+
+## KDE's stuck modifiers
+
+A test keyboard grabbed KWin's keyboard, as an on-screen keyboard does, and sent
+a modifier state with no key behind it. KWrite, typing through the portal.
+
+| | KWin 6.7.6 | KWin 6.8.4 |
+| --- | --- | --- |
+| Nothing held: keys tapped before typing | none | none |
+| Alt stuck: KWin reports it, Aura clears it, text whole | yes | yes |
+| Ctrl stuck: the same | yes | yes |
+| Alt stuck and nothing cleared: text | all lost | all lost |
+
+Asked through a security context, which is how a Flatpak connects, KWin 6.7.6
+and 6.8.4 both report held modifiers. 6.7.6 also lets such a client read the
+clipboard, so the Flatpak there does as well as the other builds. 6.8.4 does
+not, so the Flatpak's clipboard limit above holds from 6.8 on. KWin's source
+shows that 6.6 is the first to answer an ordinary app about held keys; older
+ones cannot be asked, and Aura taps there as before.
+
+The on-screen keyboard can echo the tap back late and put the key on again.
+Sentences that arrived whole, Alt or Ctrl stuck, on 6.7.6 and 6.8.4 together:
+
+| Echo late by | One tap | Ask again, then tap slower |
+| --- | --- | --- |
+| none | all | all |
+| 0.1 s | 0 of 4 | 16 of 16 |
+| 0.25 s | 0 of 16 | 16 of 16 |
+| 0.45 s | none | none, and Aura says nothing was typed |
+
+At 0.1 s the one-tap runs mostly could not be set up, the key being stuck from
+the run before, so only 4 count. An email paste gets the same check before its
+Ctrl+V.
+
+The table is typed sentences only. With a late echo an email's Ctrl+V can type
+"v" instead of pasting, stuck key or not. That is older behaviour, not changed
+here. The test keyboard delays only the modifiers, so a real one may not do it.
+
+An echo later than the 0.3 s Aura waits for it (0.8 s in the test) still loses
+the text unnoticed. The latest seen on a busy desktop was about 0.1 s.

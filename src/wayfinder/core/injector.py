@@ -1422,8 +1422,8 @@ def _running_under_xwayland() -> bool:
     """True when DISPLAY is served by Xwayland.
 
     Asks the X server for the XWAYLAND extension (advertised since Xwayland
-    23.1). The Flatpak forces XDG_SESSION_TYPE=x11 and gets no Wayland
-    socket, so on a Wayland desktop this query is the only signal that
+    23.1). The Flatpak forces XDG_SESSION_TYPE=x11 and moves WAYLAND_DISPLAY
+    aside, so on a Wayland desktop this query is the only signal that
     xdotool's keys are really crossing XWayland's EI bridge. Falls back to
     the environment (WAYLAND_DISPLAY without an explicit x11 session) when
     the query cannot run.
@@ -1876,9 +1876,69 @@ def _restore_portal_clipboard(text: str, previous) -> None:
         pass
 
 
+# The on-screen keyboard echoes the tap back, up to 0.25 s late in tests, and a
+# late echo can put the modifier on again: wait for it, then ask KWin once more.
+_MODIFIER_ECHO_S = 0.3
+_SLOW_TAP_SETTLE_S = 0.35   # longer than such an echo takes
+
+
+def _take_off_modifiers(stuck: "bool | None") -> None:
+    """Tap the modifiers off, and see that it worked when KWin can say so.
+
+    A tap that did not work gets one slower one. When that fails too nothing is
+    typed: the keys would run as shortcuts and the dictation be lost unseen.
+    """
+    from . import kwin_keys, portal_keyboard
+
+    keyboard = portal_keyboard.keyboard()
+    keyboard.clear_modifiers()
+    if not stuck:   # KWin would not say, so there is nothing to ask again
+        return
+
+    def still_held():
+        time.sleep(_MODIFIER_ECHO_S)
+        try:
+            _require_modifier_release()   # a key really held meanwhile is not a stuck one
+        except InjectionError as e:
+            e.uncertain_delivery = True   # KWin was not asked again: no other tool types
+            raise
+        return kwin_keys.stuck_modifiers()
+
+    if not still_held():
+        return
+    print("[INJECT] a modifier is still held: tapping again, slower", flush=True)
+    keyboard.clear_modifiers(_SLOW_TAP_SETTLE_S)
+    if not still_held():
+        return
+    err = InjectionError(
+        "KDE still counts Ctrl, Alt or Super as held, so nothing was typed. Tap "
+        "each of those keys once, then dictate again, or press Copy on the Dictate tab")
+    err.uncertain_delivery = True   # no other tool may type into a held key either
+    raise err
+
+
+def _clear_stuck_modifiers() -> None:
+    """Before Aura's own keys: take off modifiers KDE counts as held with none down.
+
+    Only when KWin counts one as held, or cannot say: a tap of Alt is a key
+    press in somebody else's window.
+    """
+    from ..utils.platform import is_kde
+    from . import kwin_keys, portal_keyboard
+
+    stuck = kwin_keys.stuck_modifiers() if is_kde() else False
+    if stuck is False:
+        return
+    print("[INJECT] clearing modifiers: "
+          + ("KDE counts one as held" if stuck else "KDE would not say"), flush=True)
+    try:
+        _take_off_modifiers(stuck)
+    except portal_keyboard.PortalKeyboardError as e:
+        raise _portal_key_error(e) from e
+
+
 def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
     """Type through the RemoteDesktop portal (see core/portal_keyboard.py)."""
-    from ..utils.platform import is_kde
     from . import portal_keyboard
 
     key_delay = TYPING_SPEEDS.get(typing_speed, (2, 2))[0]
@@ -1886,11 +1946,7 @@ def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
     _require_modifier_release()
     layout = portal_keyboard.X11Layout()
     try:
-        if is_kde():
-            try:
-                portal_keyboard.keyboard().clear_modifiers()
-            except portal_keyboard.PortalKeyboardError as e:
-                raise _portal_key_error(e) from e
+        _clear_stuck_modifiers()
         missing = portal_keyboard.untypeable_chars(text, layout) if layout.available else set()
         if missing:
             if _PORTAL_CLIPBOARD_WRITE is not None:
@@ -1971,6 +2027,7 @@ def _send_ctrl_v_linux(tool: str) -> None:
     # behavior) — same XWayland --clearmodifiers gap as the type path.
     _require_modifier_release()
     if tool == "portal":
+        _clear_stuck_modifiers()   # an email is pasted: Alt+Ctrl+V pastes nothing
         _portal_press("ctrl+v")
         return
     if tool == "xdotool":

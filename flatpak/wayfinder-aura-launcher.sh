@@ -10,6 +10,15 @@ export WAYFINDER_FLATPAK=1
 # Set up Python path for package imports
 export PYTHONPATH="/app/lib/wayfinder-aura:/app/lib/wayfinder-aura/src:${PYTHONPATH}"
 
+# Aura's windows and typing stay on X11 (QT_QPA_PLATFORM, GDK_BACKEND and
+# XDG_SESSION_TYPE in the manifest). The Wayland socket is for asking KDE which
+# keys it holds and, up to KDE 6.7, what is on the clipboard. Only Aura's own
+# code looks for the name under AURA_WAYLAND_DISPLAY.
+if [ -n "${WAYLAND_DISPLAY:-}" ]; then
+    export AURA_WAYLAND_DISPLAY="$WAYLAND_DISPLAY"
+    unset WAYLAND_DISPLAY
+fi
+
 # Use the bundled Xft-enabled Tcl/Tk 8.6.14 instead of the runtime's Tk (which is built
 # WITHOUT Xft and can only render the X core "fixed" bitmap font — symbols show as \uXXXX).
 # /app/lib must precede the runtime libs so python's _tkinter loads our libtcl8.6/libtk8.6,

@@ -437,6 +437,7 @@ if "--linux-input-self-test" in sys.argv:
     try:
         import Xlib.display  # noqa: F401
         from wayfinder.core import game_list_data, linux_game_chat, portal_keyboard  # noqa: F401
+        from wayfinder.core import desktop_notify, kwin_keys, wayland_clipboard  # noqa: F401
 
         if portal_keyboard._gi() is None:
             raise RuntimeError("PyGObject Gio/GLib did not load (portal typing)")
