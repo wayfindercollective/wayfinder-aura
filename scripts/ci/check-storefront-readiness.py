@@ -175,8 +175,9 @@ def live_readiness_errors(
         "premium_info_url": (
             info_url,
             # What the app sends people there for: this checkout at this price.
-            # Never the headline: a new one stopped v1.3.2-beta.16.
-            ("Wayfinder Aura", checkout, launch_price),
+            # Never the headline: a new one stopped v1.3.2-beta.16. Only the path,
+            # because the site may link to its own checkout without the domain.
+            ("Wayfinder Aura", urllib.parse.urlparse(checkout).path, launch_price),
         ),
         "premium_url": (
             checkout,

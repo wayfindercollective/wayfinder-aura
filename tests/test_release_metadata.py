@@ -913,7 +913,7 @@ def test_storefront_readiness_checker_accepts_client_rendered_checkout_markers()
     }
     rendered_pages = {
         defaults["premium_info_url"]: (
-            'Wayfinder Aura\nAny headline\n$29.99\n<a href="https://wayfindercollective.io/checkout/product">'
+            'Wayfinder Aura\nAny headline\n$29.99\n<a href="/checkout/product">'
         ),
         defaults["premium_url"]: "Wayfinder Aura\nOne-time license\nCard details\n$29.99 launch",
     }
