@@ -35,8 +35,9 @@ Run it after any change to `linux_game_chat.py`, `injector.py` or
 `portal_keyboard.py`. It proves how keys and pastes reach a window. It cannot show
 that a game's own chat box accepts a paste.
 
-Known gap (2026-12-27): with a Russian keyboard layout and no Latin one beside it,
-Windows games under Proton get no paste in Game Mode. Linux games and other layouts do.
+Known gap (2026-12-27): with a Cyrillic keyboard layout (Russian, Ukrainian, Bulgarian,
+Serbian, Belarusian) and no Latin one beside it, Windows games under Proton get no paste
+in Game Mode. Linux games and other layouts do.
 
 ## 2. The list
 

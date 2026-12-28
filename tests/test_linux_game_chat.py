@@ -523,8 +523,10 @@ def test_letters_game_mode_cannot_type_become_plain_ones(monkeypatch):
     monkeypatch.setattr(gc, "_xdotool", lambda *a, **_k: typed.append(a))
     monkeypatch.setattr(portal_keyboard, "gamescope_x_server", lambda: True)
     monkeypatch.setattr(portal_keyboard, "layout_characters", lambda: set("abcz"))
-    gc.type_text("mañana, straße, łódź")
-    assert typed.pop()[-1] == "manana, strasse, lodz"
+    gc.type_text("mañana, straße, łódź, т")   # nothing plain stands for the last one
+    assert "".join(args[i + 1] for args in typed for i, a in enumerate(args) if a == "--") == (
+        "manana, strasse, lodz, т")
+    typed.clear()
     # A Spanish, Polish or Russian layout has them: nothing to replace.
     monkeypatch.setattr(portal_keyboard, "layout_characters", lambda: set("ñłóźтанк€"))
     gc.type_text("mañana, łódź, танк, 5€")
@@ -532,16 +534,18 @@ def test_letters_game_mode_cannot_type_become_plain_ones(monkeypatch):
         "mañana, łódź, танк, 5€")
 
 
-@pytest.mark.parametrize("wm_class, has_v, keys", [
-    ("dota2", False, "ctrl+55"), ("dota2", True, "ctrl+v"), ("steam_app_230410", False, "ctrl+v")])
-def test_a_russian_keyboard_can_paste_into_a_linux_game(monkeypatch, wm_class, has_v, keys):
+@pytest.mark.parametrize("wm_class, has_v, game_mode, keys", [
+    ("dota2", False, True, "ctrl+55"), ("dota2", True, True, "ctrl+v"),
+    ("steam_app_230410", False, True, "ctrl+v"),
+    ("dota2", False, False, "ctrl+v")])   # a desktop's portal knows no key numbers
+def test_a_russian_keyboard_can_paste_into_a_linux_game(monkeypatch, wm_class, has_v, game_mode, keys):
     """No key says "v" there, and Game Mode dropped the one xdotool made up."""
     from wayfinder.core import portal_keyboard
     disp = _XDisplay()
     _fake_xlib(monkeypatch, disp)
     disp.windows[6] = _XWindow(disp, 6, wm_class, steam="570", title="a game", parent=disp.root)
     disp.active = 6
-    monkeypatch.setattr(portal_keyboard, "gamescope_x_server", lambda: True)
+    monkeypatch.setattr(portal_keyboard, "gamescope_x_server", lambda: game_mode)
     monkeypatch.setattr(portal_keyboard, "layout_characters", lambda: set("vм" if has_v else "м"))
     pressed = []
     monkeypatch.setattr(gc, "press_held", lambda keys, guard=None: pressed.append(keys))

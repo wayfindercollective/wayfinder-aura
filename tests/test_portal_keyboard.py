@@ -91,7 +91,7 @@ def test_the_layout_is_asked_for_every_letter_it_has(monkeypatch, library):
         display = SimpleNamespace(info=SimpleNamespace(min_keycode=8, max_keycode=9))
 
         def get_keyboard_mapping(self, first, count):
-            return [[0x6C, 0x4C, 0, 0, 0x1B3, 0x1A3], [0xF1, 0xD1, 0x1000442, 0, 0xFF0D, 0]][:count]
+            return [[0x6C, 0x4C, 0, 0, 0x1B3, 0x1A3], [0xF1, 0xD1, 0x1000442, 0, 0xFF0D, 0x1008FF13]][:count]
 
         def close(self):
             pass

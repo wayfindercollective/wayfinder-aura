@@ -204,7 +204,8 @@ def layout_characters() -> set:
     except (OSError, AttributeError):
         def to_char(symbol):
             return symbol if symbol < 0x100 else max(0, symbol - 0x01000000)
-    return {chr(code) for code in map(to_char, {s for key in keys for s in key}) if code}
+    return {chr(code) for code in map(to_char, {s for key in keys for s in key})
+            if 0 < code < 0x110000}
 
 
 # Letters with no accent to strip: without these they vanished.
