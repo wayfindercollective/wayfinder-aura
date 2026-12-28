@@ -187,6 +187,7 @@ The manifest requests these permissions:
 | Permission | Reason |
 |------------|--------|
 | `--socket=x11` | CustomTkinter UI and PyQt overlay through XWayland |
+| `--socket=wayland` | Ask KDE whether a modifier is stuck before typing. The launcher moves `WAYLAND_DISPLAY` aside and `GDK_BACKEND=x11` keeps every window on X11 |
 | `--socket=pulseaudio` | Record audio and manager-scoped playback ducking; only Aura's short-lived `pactl` mutation process is marked `media.category=Manager` |
 | `--talk-name=org.freedesktop.Notifications` | Desktop notifications |
 | `--talk-name=org.kde.StatusNotifierWatcher` | KDE/StatusNotifier tray icon |

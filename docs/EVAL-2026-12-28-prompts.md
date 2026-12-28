@@ -139,3 +139,19 @@ older text. Before the change, the two misses were a long text with an emoji:
 the user's own copy was pasted in its place. The clipboard portal would reach
 the Flatpak too and is not used yet.
 
+## KDE's stuck modifiers
+
+A test keyboard grabbed KWin's keyboard, as an on-screen keyboard does, and sent
+a modifier state with no key behind it. KWrite, typing through the portal.
+
+| | KWin 6.7.6 | KWin 6.8.4 |
+| --- | --- | --- |
+| Nothing held: keys tapped before typing | none | none |
+| Alt stuck: KWin reports it, Aura clears it, text whole | yes | yes |
+| Ctrl stuck: the same | yes | yes |
+| Alt stuck and nothing cleared: text | all lost | all lost |
+
+Asked through a security context, which is how a Flatpak connects, KWin 6.8.4
+still reports held modifiers. It does not offer the clipboard there, so the
+Flatpak's clipboard limit above stands.
+

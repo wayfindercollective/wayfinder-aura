@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -1243,6 +1244,8 @@ def test_flatpak_runtime_baseapp_and_permissions_are_release_safe():
         "base-version: '6.11'",
         "BASEAPP_REMOVE_WEBENGINE: '1'",
         "- --socket=x11",
+        "- --socket=wayland",          # to ask KDE about stuck modifiers, nothing else
+        "- --env=GDK_BACKEND=x11",
         "- --env=XDG_SESSION_TYPE=x11",
         "- --env=QT_QPA_PLATFORM=xcb",
         "- --socket=pulseaudio",
@@ -1255,7 +1258,6 @@ def test_flatpak_runtime_baseapp_and_permissions_are_release_safe():
 
     assert "--filesystem=home" not in manifest
     assert "--socket=fallback-x11" not in manifest
-    assert "--socket=wayland" not in manifest
     assert "--filesystem=host" not in manifest
     assert "--filesystem=xdg-config/wayfinder-aura" not in manifest
     assert "--filesystem=xdg-cache/wayfinder-aura:create" not in manifest
@@ -1767,3 +1769,20 @@ def test_release_python_setups_cache_pip():
     assert len(setups) == 2
     for setup in setups:
         assert "cache: pip" in setup[:setup.index("\n      - ")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the Flatpak launcher is a bash script")
+def test_flatpak_launcher_hides_the_wayland_socket_from_everything_else(tmp_path):
+    stub = tmp_path / "python3"
+    stub.write_text('#!/bin/sh\necho "${WAYLAND_DISPLAY-unset} ${AURA_WAYLAND_DISPLAY-unset}"\n')
+    stub.chmod(0o755)
+    launcher = str(FLATPAK_METAINFO.parent / "wayfinder-aura-launcher.sh")
+    env = {"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)}
+
+    def seen(**extra):
+        return subprocess.run(["bash", launcher], env={**env, **extra}, capture_output=True,
+                              text=True, check=True).stdout.split()
+
+    assert seen(WAYLAND_DISPLAY="wayland-7") == ["unset", "wayland-7"]
+    assert seen(AURA_WAYLAND_DISPLAY="wayland-7") == ["unset", "wayland-7"]   # a restart of itself
+    assert seen() == ["unset", "unset"]                                       # X11, Game Mode

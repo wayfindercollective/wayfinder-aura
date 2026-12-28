@@ -13,10 +13,10 @@ from __future__ import annotations
 
 import os
 import select
-import socket
 import struct
-import time
 from typing import NamedTuple
+
+from . import wayland_wire
 
 _MANAGERS = ("ext_data_control_manager_v1", "zwlr_data_control_manager_v1")
 _TEXT_TYPES = ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", "STRING")
@@ -24,8 +24,6 @@ _TEXT_TYPES = ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "TEXT", 
 # hint that keeps it out of the clipboard history.
 _SECRET_TYPE = "x-kde-passwordManagerHint"
 _MAX_TEXT_BYTES = 4 * 1024 * 1024
-# wl_display is object 1: its requests sync(0) and get_registry(1), its event error(0).
-_DISPLAY = 1
 
 
 class Clipboard(NamedTuple):
@@ -33,79 +31,7 @@ class Clipboard(NamedTuple):
     text: "str | None"      # None: no text, a secret, or not read whole
 
 
-def _socket_path() -> "str | None":
-    name = os.environ.get("WAYLAND_DISPLAY")
-    if not name:
-        return None
-    if os.path.isabs(name):
-        return name
-    runtime = os.environ.get("XDG_RUNTIME_DIR")
-    return os.path.join(runtime, name) if runtime else None
-
-
-def _pack_string(value: str) -> bytes:
-    raw = value.encode("utf-8") + b"\0"
-    return struct.pack("=I", len(raw)) + raw + b"\0" * (-len(raw) % 4)
-
-
-def _string(body: bytes, at: int) -> str:
-    length = struct.unpack_from("=I", body, at)[0]
-    return body[at + 4:at + 3 + length].decode("utf-8", "replace")
-
-
-class _Wire:
-    def __init__(self, sock: socket.socket, deadline: float) -> None:
-        self.sock, self.deadline, self.buffer = sock, deadline, b""
-        self.last_id = _DISPLAY
-
-    def left(self) -> float:
-        left = self.deadline - time.monotonic()
-        if left <= 0:
-            raise TimeoutError("the compositor did not answer in time")
-        return left
-
-    def new_id(self) -> int:
-        self.last_id += 1
-        return self.last_id
-
-    def send(self, obj: int, opcode: int, args: bytes = b"", fds=()) -> None:
-        message = struct.pack("=II", obj, (8 + len(args)) << 16 | opcode) + args
-        self.sock.settimeout(self.left())
-        if fds:
-            socket.send_fds(self.sock, [message], list(fds))
-        else:
-            self.sock.sendall(message)
-
-    def event(self) -> "tuple[int, int, bytes]":
-        while True:
-            if len(self.buffer) >= 8:
-                obj, word = struct.unpack_from("=II", self.buffer)
-                size = word >> 16
-                if size < 8:
-                    raise OSError("broken message from the compositor")
-                if len(self.buffer) >= size:
-                    body, self.buffer = self.buffer[8:size], self.buffer[size:]
-                    return obj, word & 0xFFFF, body
-            self.sock.settimeout(self.left())
-            chunk = self.sock.recv(4096)
-            if not chunk:
-                raise OSError("the compositor closed the connection")
-            self.buffer += chunk
-
-    def roundtrip(self, handle) -> None:
-        """Hand every event to *handle* until the compositor has answered."""
-        done = self.new_id()
-        self.send(_DISPLAY, 0, struct.pack("=I", done))
-        while True:
-            obj, opcode, body = self.event()
-            if obj == done:
-                return
-            if obj == _DISPLAY and opcode == 0:
-                raise OSError("protocol error")
-            handle(obj, opcode, body)
-
-
-def _drain(fd: int, wire: _Wire) -> "bytes | None":
+def _drain(fd: int, wire: wayland_wire.Wire) -> "bytes | None":
     """Everything written to the pipe, None if it is too much to put back."""
     data = bytearray()
     while True:
@@ -119,27 +45,12 @@ def _drain(fd: int, wire: _Wire) -> "bytes | None":
             return None
 
 
-def _read(wire: _Wire, want_text: bool) -> "Clipboard | None":
-    registry = wire.new_id()
-    wire.send(_DISPLAY, 1, struct.pack("=I", registry))
-    found: "dict[str, int]" = {}
-
-    def on_global(obj, opcode, body):
-        if obj == registry and opcode == 0:
-            found.setdefault(_string(body, 4), struct.unpack_from("=I", body)[0])
-
-    wire.roundtrip(on_global)
-    manager_interface = next((name for name in _MANAGERS if name in found), None)
-    if manager_interface is None or "wl_seat" not in found:
+def _read(wire: wayland_wire.Wire, want_text: bool) -> "Clipboard | None":
+    wire.list_globals()
+    manager_interface = next((name for name in _MANAGERS if name in wire.offered), None)
+    if manager_interface is None or "wl_seat" not in wire.offered:
         return None
-
-    def bind(interface: str) -> int:
-        new = wire.new_id()
-        wire.send(registry, 0, struct.pack("=I", found[interface]) + _pack_string(interface)
-                  + struct.pack("=II", 1, new))
-        return new
-
-    seat, manager = bind("wl_seat"), bind(manager_interface)
+    seat, manager = wire.bind("wl_seat"), wire.bind(manager_interface)
     device = wire.new_id()
     wire.send(manager, 1, struct.pack("=II", device, seat))   # get_data_device
     offers: "dict[int, list]" = {}
@@ -151,7 +62,7 @@ def _read(wire: _Wire, want_text: bool) -> "Clipboard | None":
         elif obj == device and opcode == 1:     # selection, 0 for none
             selection[:] = [struct.unpack_from("=I", body)[0]]
         elif obj in offers and opcode == 0:     # offer.offer(mime type)
-            offers[obj].append(_string(body, 0))
+            offers[obj].append(wayland_wire.string(body, 0))
 
     wire.roundtrip(on_device)
     if not selection:
@@ -163,7 +74,7 @@ def _read(wire: _Wire, want_text: bool) -> "Clipboard | None":
     read_end, write_end = os.pipe()
     try:
         try:
-            wire.send(selection[0], 0, _pack_string(mime), fds=[write_end])   # receive
+            wire.send(selection[0], 0, wayland_wire.pack_string(mime), fds=[write_end])   # receive
         finally:
             os.close(write_end)
         try:
@@ -183,16 +94,7 @@ def read(want_text: bool = True, timeout: float = 1.0) -> "Clipboard | None":
     Blocks until the program that owns the clipboard has sent the text, which
     may be Aura itself: never call it on the Tk thread.
     """
-    path = _socket_path()
-    if path is None:
-        return None
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
-            sock.settimeout(timeout)
-            sock.connect(path)
-            return _read(_Wire(sock, time.monotonic() + timeout), want_text)
-    except (OSError, ValueError, struct.error):
-        return None
+    return wayland_wire.ask(lambda wire: _read(wire, want_text), timeout)
 
 
 def desktop_read(want_text: bool = True, timeout: float = 1.0) -> "Clipboard | None":

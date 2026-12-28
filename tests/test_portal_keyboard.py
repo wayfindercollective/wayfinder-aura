@@ -691,17 +691,23 @@ def test_type_path_uses_the_portal(portal_ready):
 
 @pytest.mark.parametrize("text", ["Our bus", "café"], ids=["typed", "pasted"])
 @pytest.mark.parametrize("desktop", ["KDE", "GNOME"])
+@pytest.mark.parametrize("stuck", [True, None, False],
+                         ids=["stuck", "cannot tell", "nothing held"])
 def test_kde_forgets_the_shortcuts_modifiers_before_the_text(portal_ready, monkeypatch,
-                                                             desktop, text):
+                                                             stuck, desktop, text):
     """KDE could count Alt as held after Ctrl+Alt+Space: the first space of the
-    text opened KRunner, the rest ran there, and Aura said "Text inserted"."""
+    text opened KRunner, the rest ran there, and Aura said "Text inserted". With
+    nothing held Aura presses nothing: a tap of Alt opened Slack's menu."""
     import wayfinder.core.injector as injector
+    from wayfinder.core import kwin_keys
+    monkeypatch.setattr(kwin_keys, "stuck_modifiers", lambda *_a: stuck)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", desktop)
     monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE", lambda _t: True)
     monkeypatch.setattr(injector, "_PORTAL_PASTE_SETTLE_S", 0)
     injector._inject_text_type_linux(text)
     assert portal_ready.typed or portal_ready.pressed
-    assert getattr(portal_ready, "cleared_before", None) == ([] if desktop == "KDE" else None)
+    cleared = desktop == "KDE" and stuck is not False
+    assert getattr(portal_ready, "cleared_before", None) == ([] if cleared else None)
 
 
 def test_characters_without_a_key_are_pasted(portal_ready, monkeypatch):

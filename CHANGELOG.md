@@ -30,10 +30,13 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- **KDE: dictating into Slack no longer signs you out.** Before typing, Aura
-  taps Ctrl, Alt and Meta to clear a stuck key. Slack and other Electron apps
-  took the Alt tap as "open the menu bar", so the first letters picked a menu
-  item, sometimes Sign Out, and were missing from the message.
+- **KDE: dictating no longer taps Alt, or signs you out of Slack.** Before
+  typing, Aura tapped Ctrl, Alt and Meta to clear a stuck key. Slack and other
+  Electron apps took the Alt tap as "open the menu bar", so the first letters
+  picked a menu item, sometimes Sign Out. Aura now asks KDE whether a key is
+  stuck and presses nothing unless it is, and when it has to, it taps in an
+  order that opens no menu. The Flatpak gets the Wayland socket to be able to
+  ask; its windows stay on X11.
 - **The Text and Coding styles no longer lose your message.** Aura sent the
   speech engine a long word list with these two styles. Now and then the engine
   then stopped after one word of a whole message, or repeated one phrase to the

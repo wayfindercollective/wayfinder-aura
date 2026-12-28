@@ -16,7 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from wayfinder.core import desktop_notify, injector, portal_keyboard, wayland_clipboard
+from wayfinder.core import (desktop_notify, injector, kwin_keys, portal_keyboard,
+                           wayland_clipboard, wayland_wire)
 
 unix_only = pytest.mark.skipif(sys.platform == "win32", reason="Wayland sockets are Unix ones")
 
@@ -30,6 +31,7 @@ class _Compositor:
         self.manager = manager
         self.text, self.types = "", ()     # the selection: none while types is ()
         self.stall = self.silent = False
+        self.keys, self.keys_version = None, 5   # KWin's key states, {key: state}
         self.folder = tempfile.mkdtemp(prefix="wl", dir="/tmp")   # short: macOS caps the path
         self.path = os.path.join(self.folder, "wayland-7")
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -89,12 +91,19 @@ class _Compositor:
                         send(uint(body), 0, struct.pack("=I", 0))
                     elif kind == "display" and opcode == 1:
                         ids[uint(body)] = "registry"
-                        for name, interface in ((1, "wl_seat"), (2, self.manager)):
+                        offered = [(1, "wl_seat", 1), (2, self.manager, 1)]
+                        if self.keys is not None:
+                            offered.append((3, "org_kde_kwin_keystate", self.keys_version))
+                        for name, interface, version in offered:
                             if interface:
                                 send(uint(body), 0, struct.pack("=I", name) + string(interface)
-                                     + struct.pack("=I", 1))
+                                     + struct.pack("=I", version))
                     elif kind == "registry":
-                        ids[uint(body, len(body) - 4)] = "seat" if uint(body) == 1 else "manager"
+                        bound = {1: "seat", 2: "manager", 3: "keystate"}[uint(body)]
+                        ids[uint(body, len(body) - 4)] = bound
+                    elif kind == "keystate" and opcode == 0:
+                        for key, state in self.keys.items():
+                            send(obj, 0, struct.pack("=II", key, state))
                     elif kind == "manager" and opcode == 1:
                         device = uint(body)
                         ids[device] = "device"
@@ -323,3 +332,33 @@ def test_the_notification_is_the_desktops_own(monkeypatch):
     assert kind == "(susssasa{sv}i)" and value[3:5] == ("Text not pasted", "why")
     monkeypatch.setattr(portal_keyboard, "_gi", lambda: None)
     assert not desktop_notify.notify("x", "y")
+
+
+@unix_only
+@pytest.mark.parametrize("held, stuck", [
+    ({}, False), ({3: 3}, True), ({4: 3}, True), ({6: 3}, True),
+    ({3: 1, 4: 2}, False), ({5: 3, 0: 2}, False)],
+    ids=["nothing", "alt", "ctrl", "meta", "sticky keys", "shift and caps lock"])
+def test_kwin_says_which_modifiers_are_stuck(compositor, held, stuck):
+    compositor.keys = {**{key: 0 for key in range(8)}, **held}
+    assert kwin_keys.stuck_modifiers() is stuck
+
+
+@unix_only
+def test_a_kwin_that_cannot_say_which_is_not_a_no(compositor, monkeypatch):
+    assert kwin_keys.stuck_modifiers() is None                  # not KWin
+    compositor.keys, compositor.keys_version = {0: 0}, 4         # an older one
+    assert kwin_keys.stuck_modifiers() is None
+    compositor.keys_version = 5                                  # one that leaves them out
+    assert kwin_keys.stuck_modifiers() is None
+    monkeypatch.delenv("WAYLAND_DISPLAY")                        # the Flatpak
+    assert kwin_keys.stuck_modifiers() is None
+
+
+
+def test_the_flatpak_keeps_the_socket_name_to_itself(monkeypatch):
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+    monkeypatch.setenv("AURA_WAYLAND_DISPLAY", "wayland-1")
+
+    assert wayland_wire.socket_path() == os.path.join("/run/user/1000", "wayland-1")

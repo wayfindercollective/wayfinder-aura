@@ -1879,14 +1879,19 @@ def _restore_portal_clipboard(text: str, previous) -> None:
 def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
     """Type through the RemoteDesktop portal (see core/portal_keyboard.py)."""
     from ..utils.platform import is_kde
-    from . import portal_keyboard
+    from . import kwin_keys, portal_keyboard
 
     key_delay = TYPING_SPEEDS.get(typing_speed, (2, 2))[0]
     text = fold_typography_for_typing(text)
     _require_modifier_release()
     layout = portal_keyboard.X11Layout()
     try:
-        if is_kde():
+        # Only when KWin counts one as held, or cannot say: a tap of Alt is a
+        # key press in somebody else's window.
+        stuck = kwin_keys.stuck_modifiers() if is_kde() else False
+        if stuck is not False:
+            print("[INJECT] clearing modifiers: "
+                  + ("KDE counts one as held" if stuck else "KDE would not say"), flush=True)
             try:
                 portal_keyboard.keyboard().clear_modifiers()
             except portal_keyboard.PortalKeyboardError as e:
