@@ -47,8 +47,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   gets double spaces from it either.
 - **Linux on Wayland: a terminal no longer swallows your text without a word.**
   Aura can't see there which window is in front. If the window takes no paste,
-  Aura now says so and leaves the text on the clipboard, on one line, for you to
-  paste with Ctrl+Shift+V.
+  Aura now says so, in a desktop notification too, and leaves the text on the
+  clipboard, on one line, for you to paste with Ctrl+Shift+V.
+- **Linux on Wayland: what you copied comes back after a paste.** Aura's window
+  was behind yours and saw an old clipboard: your copy was not put back, an
+  earlier dictation could take its place, and a long dictation with an emoji
+  could paste your copy instead of what you said. KDE and other desktops that
+  let an app read the clipboard now get the right one back. In the Flatpak on
+  KDE Aura cannot read it, so after a paste into a Wayland app your dictation
+  stays on the clipboard.
 - **Steam Deck Game Mode: dictation into a game works more than once.** Aura left
   the Ctrl key down in the game after the first paste, and then refused every
   dictation because "a key is still held". Plain X11 desktops had it too.

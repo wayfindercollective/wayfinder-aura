@@ -212,6 +212,7 @@ from wayfinder.utils.platform import (
     get_user_whisper_models_dir,
     get_whisper_model_search_dirs,
 )
+from wayfinder.core import desktop_notify
 from wayfinder.core.injector import inject_text, InjectionError
 from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder, WarmMic, find_best_input_device, list_input_devices, get_input_device_by_name, AudioCalibrator, is_output_device, preload_audio_processing, SILENCE_PEAK_THRESHOLD, get_wav_duration_seconds, analyze_wav_speech_activity
 from wayfinder.core.transcriber import (
@@ -23458,8 +23459,7 @@ class WayfinderApp(ctk.CTk):
         copied = bool(text) and _copy_dictation_marked(text)
         if text and not copied:
             try:
-                self.clipboard_clear()
-                self.clipboard_append(text)
+                self._write_tk_clipboard(text)
                 copied = True
             except Exception:
                 pass
@@ -26227,6 +26227,19 @@ class WayfinderApp(ctk.CTk):
 
         game_chat.paste_clipboard(guard=still_this_game)
 
+    def _write_tk_clipboard(self, text: str) -> None:
+        """Put *text* on the clipboard from Aura's own window (Tk thread), also
+        when another program is in front."""
+        from wayfinder.core import portal_keyboard
+
+        if portal_keyboard.host_is_wayland_desktop():
+            # Tk claims the clipboard again only when it knows it lost it, and
+            # KWin does not tell a window in the background: without this, a
+            # write after another program's copy never reaches the desktop.
+            self.selection_own(selection="CLIPBOARD")
+        self.clipboard_clear()
+        self.clipboard_append(text)
+
     def _serve_watched_clipboard(self, offset, size) -> str:
         """Somebody fetches the text of _set_clipboard_from_worker(watch=...)."""
         text, watch = self._watched_clipboard
@@ -26269,8 +26282,7 @@ class WayfinderApp(ctk.CTk):
                             ch > "\uffff" for ch in text):
                         watch.lost = True
                     if watch is None or watch.lost:
-                        self.clipboard_clear()
-                        self.clipboard_append(text)
+                        self._write_tk_clipboard(text)
                     else:
                         self._watched_clipboard = (text, watch)
                         self.selection_handle(self._serve_watched_clipboard,
@@ -26296,9 +26308,18 @@ class WayfinderApp(ctk.CTk):
         return state["ok"]
 
     def _get_clipboard_from_worker(self, kind: str = "", timeout: float = 1.0) -> "str | None":
-        """The clipboard's text, read on the Tk thread (None if empty or not
-        text): what the portal paste puts back after Ctrl+V. *kind* asks for
-        something else, such as "TARGETS": the list of what it holds."""
+        """The clipboard's text (None if empty, not text, or it cannot be told):
+        what the portal paste puts back after Ctrl+V. *kind* asks for something
+        else, such as "TARGETS": the list of what it holds."""
+        from wayfinder.core import wayland_clipboard
+
+        # Aura's window is an X11 one: in the background of a Wayland desktop it
+        # reads an old clipboard, so the desktop itself is asked where it can be.
+        real = wayland_clipboard.desktop_read(want_text=not kind, timeout=timeout)
+        if real is not None:
+            return (" ".join(real.types) or None) if kind else real.text
+        if not kind and not wayland_clipboard.own_window_sees_it():
+            return None   # maybe an old one, often the last dictation: never put it back
         done = threading.Event()
         value = [None]
 
@@ -26322,6 +26343,12 @@ class WayfinderApp(ctk.CTk):
         """Put ``previous`` back on the clipboard if it still holds ``pasted``.
         Compared and written in one Tk callback, so a copy the user makes in
         between is never overwritten. True when it restored."""
+        from wayfinder.core import wayland_clipboard
+
+        # Aura's window is not told of a copy made while another is in front.
+        real = wayland_clipboard.desktop_read(timeout=timeout)
+        if real is not None and real.text != pasted:
+            return False
         done = threading.Event()
         restored = [False]
 
@@ -26329,9 +26356,9 @@ class WayfinderApp(ctk.CTk):
             try:
                 # Reading its own watched text back, Tk garbles a long one with accents.
                 held, watch = getattr(self, "_watched_clipboard", (None, None))
-                if (held == pasted and not watch.lost) or self.clipboard_get() == pasted:
-                    self.clipboard_clear()
-                    self.clipboard_append(previous)
+                if (real is not None or (held == pasted and not watch.lost)
+                        or self.clipboard_get() == pasted):
+                    self._write_tk_clipboard(previous)
                     self.update_idletasks()
                     restored[0] = True
             except Exception:
@@ -26616,6 +26643,12 @@ class WayfinderApp(ctk.CTk):
             self._show_error_banner(self._error_guidance(message))
         except Exception:
             pass
+        # A terminal is in front when this one comes, so Aura's banner is out of
+        # sight and the pill only flashes: the desktop says it too.
+        if "takes no paste" in str(message):
+            guidance = self._error_guidance(message)
+            threading.Thread(target=desktop_notify.notify, args=("Text not pasted", guidance),
+                             daemon=True).start()
         # The welcome pane covers the Dictate screen, so its first-run errors
         # must be rendered inside that pane instead of only in the hidden banner.
         if getattr(self, "_welcome_active", False):

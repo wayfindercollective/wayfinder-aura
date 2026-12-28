@@ -918,6 +918,10 @@ class _TkLike:
     def __init__(self, clipboard=None, error=None):
         self._clipboard, self._error = clipboard, error
 
+    def _write_tk_clipboard(self, text):
+        self.clipboard_clear()
+        self.clipboard_append(text)
+
     def after(self, _ms, fn):
         fn()
 
@@ -936,8 +940,11 @@ class _TkLike:
         pass
 
 
-def test_app_clipboard_reader_runs_on_the_tk_side():
+def test_app_clipboard_reader_runs_on_the_tk_side(monkeypatch):
     import wayfinder_main as wm
+    from wayfinder.core import wayland_clipboard
+    monkeypatch.setattr(wayland_clipboard, "desktop_read", lambda *a, **k: None)
+    monkeypatch.setattr(wayland_clipboard, "own_window_sees_it", lambda: True)
     read = wm.WayfinderApp._get_clipboard_from_worker
     assert read(_TkLike("https://example.org")) == "https://example.org"
     assert read(_TkLike(error=RuntimeError("CLIPBOARD selection doesn't exist"))) is None
@@ -1441,8 +1448,11 @@ def test_the_start_request_waits_until_the_app_may_ask(monkeypatch, tmp_path):
 
 
 
-def test_app_restores_the_clipboard_only_while_it_holds_the_dictation():
+def test_app_restores_the_clipboard_only_while_it_holds_the_dictation(monkeypatch):
     import wayfinder_main as wm
+    from wayfinder.core import wayland_clipboard
+    monkeypatch.setattr(wayland_clipboard, "desktop_read", lambda *a, **k: None)
+    monkeypatch.setattr(wayland_clipboard, "own_window_sees_it", lambda: True)
     restore = wm.WayfinderApp._restore_clipboard_from_worker
     tk = _TkLike("café")
     assert restore(tk, "café", "user's url") is True and tk._clipboard == "user's url"

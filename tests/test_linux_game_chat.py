@@ -591,6 +591,7 @@ def _tk_clipboard_app(run):
     app.clipboard_clear = lambda: app.clip.clear()
     app.clipboard_append = lambda text: app.clip.append(text)
     app.update_idletasks = lambda: None
+    app._write_tk_clipboard = lambda text: (app.clipboard_clear(), app.clipboard_append(text))
     return app
 
 

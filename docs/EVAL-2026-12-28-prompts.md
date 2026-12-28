@@ -106,3 +106,36 @@ each, with and without a clipboard manager running:
   version Aura ships, and the user's clipboard comes back. Tk 8.6 cannot cut a text
   of more than 2,600 bytes inside an emoji, so Aura leaves such a text to Tk and does
   not watch it.
+
+## The clipboard in the background
+
+A test of the built app found the old clipboard was never put back on KDE
+(8 of 8), and three times an earlier dictation replaced what the user had just
+copied. KWin hands Aura's X11 window the Wayland clipboard only while an X11
+window is in front. From behind, Tk reads its own last text or nothing. It also
+thinks it still owns the clipboard, so its ordinary write does not claim it
+again and never reaches the desktop.
+
+Aura now reads the clipboard through the compositor's data-control protocol
+(KWin, wlroots), claims it again before each write, and never puts back a
+reading it cannot trust: on a Wayland desktop other than GNOME, its own window is
+believed only while an X11 window is in front.
+
+Checked with Aura's delivery code against real windows, another program or a
+Ctrl+C in KWrite holding the clipboard before each dictation. Windows: KWrite
+(Wayland and X11), Firefox, Konsole on KDE; Text Editor, Firefox and GNOME
+Terminal on GNOME.
+
+| Desktop | Dictation arrived | Clipboard as before |
+|---|---|---|
+| KDE, KWin 6.7, before | 10 of 12 | 6 of 12 |
+| KDE, KWin 6.7 | 12 of 12 | 12 of 12 |
+| KDE, KWin 6.8 | 12 of 12 | 12 of 12 |
+| GNOME (Mutter 49) | 10 of 10 | 10 of 10 |
+| KDE with no data-control, as in the Flatpak | 12 of 12 | 3 of 12 |
+
+In the last row the other nine leave the new dictation on the clipboard, never
+older text. Before the change, the two misses were a long text with an emoji:
+the user's own copy was pasted in its place. The clipboard portal would reach
+the Flatpak too and is not used yet.
+
