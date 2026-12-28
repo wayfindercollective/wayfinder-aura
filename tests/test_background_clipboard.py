@@ -328,6 +328,7 @@ def test_an_x11_programs_copy_comes_back_where_the_desktop_cannot_say(aura, comp
     assert compositor.text == "copied in an X11 program"
 
 
+@unix_only
 def test_an_x11_copy_comes_back_after_every_dictation_in_a_row(aura, compositor):
     """After the first restore Aura itself holds that copy: it was then refused,
     and the second dictation stayed on the clipboard."""
@@ -338,6 +339,7 @@ def test_an_x11_copy_comes_back_after_every_dictation_in_a_row(aura, compositor)
         assert compositor.text == "copied in an X11 program", dictation
 
 
+@unix_only
 @pytest.mark.parametrize("by", ["a paste that stayed", "a watched write", "the Copy button"])
 def test_a_dictation_written_after_a_restore_is_not_put_back(aura, compositor, by):
     compositor.manager = None
