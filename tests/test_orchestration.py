@@ -26,7 +26,9 @@ than re-testing it.
 
 from __future__ import annotations
 
+import os
 import queue
+import sys
 import threading
 import wave
 from types import SimpleNamespace
@@ -3486,3 +3488,27 @@ def test_clear_in_history_also_empties_the_activity_log_file(tmp_path):
     WApp.log(app, "after clearing")
     assert path.read_text(encoding="utf-8").splitlines()[0].endswith("] after clearing")
     assert path.stat().st_mode == mode
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no owner-only file mode")
+@pytest.mark.parametrize("mac", [False, True])
+def test_the_activity_log_is_owner_only_from_its_first_byte(tmp_path, monkeypatch, mac):
+    """PRIVACY.md says so, and that you may delete the file at any time. Deleted
+    while Aura ran, it came back readable by every account on the computer."""
+    monkeypatch.setattr(wayfinder_main, "IS_MACOS", mac)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setattr("wayfinder.utils.platform.get_cache_dir", lambda: tmp_path / "wayfinder-aura")
+    monkeypatch.setattr(wayfinder_main.os, "chmod", lambda *_a, **_kw: None)   # too late to count
+    app = SimpleNamespace()
+    app._init_activity_log = lambda: WApp._init_activity_log(app)
+    before = os.umask(0o022)
+    try:
+        WApp._append_activity_log(app, "my private words\n")
+        path = app._activity_log_path
+        assert path.stat().st_mode & 0o777 == 0o600
+        path.unlink()
+        WApp._append_activity_log(app, "more private words\n")
+    finally:
+        os.umask(before)
+    assert path.read_text(encoding="utf-8") == "more private words\n"
+    assert path.stat().st_mode & 0o777 == 0o600

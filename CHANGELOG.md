@@ -48,6 +48,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   Pasting also works now with no clipboard tool installed.
 - **Linux: typing works on systems without the "which" command.** Aura said no
   typing tool was installed when only that small helper was missing.
+- **Linux and Mac: the activity log stays private after you delete it.** It holds
+  the first words of your dictations. Deleted while Aura was running, it came
+  back readable by other accounts on the same computer until the next start.
 - **"Hi Sarah, um, thanks" keeps the comma after the name.** Removing the "um"
   took it along.
 - **Long dictations no longer lose whole passages.** Aura sent the speech engine
