@@ -7,6 +7,7 @@ socket discovery, error handling, and whitespace behavior.
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock, PropertyMock
 
@@ -2336,3 +2337,185 @@ class TestLinuxFallbacksLetACancellationThrough:
             with pytest.raises(injector.InjectionCancelled):
                 injector._inject_text_xdotool("retired words", target_window="222")
         assert keys.call_count == 1 and calls == ["getactivewindow"]
+
+
+class TestLettersOnSpareKeys:
+    """2026-12-27, real X11: xdotool lends every letter the layout lacks the same
+    key in turn, and a busy app read it too late ("bis spter")."""
+
+    @pytest.fixture
+    def server(self, monkeypatch):
+        """An X server: keys 8 to 12, the last three with nothing on them."""
+        from types import ModuleType, SimpleNamespace
+
+        import wayfinder.core.injector as injector
+        keys = {8: [0x61, 0x41], 9: [0xFC, 0xDC], 10: [0, 0], 11: [0, 0], 12: [0, 0]}
+        typed = []
+
+        class Display:
+            display = SimpleNamespace(info=SimpleNamespace(min_keycode=8, max_keycode=12))
+
+            def get_keyboard_mapping(self, first, count):
+                return [keys[first + i] for i in range(count)]
+
+            def change_keyboard_mapping(self, first, rows):
+                keys[first] = list(rows[0])
+
+            def sync(self):
+                pass
+
+            close = sync
+
+        xlib = ModuleType("Xlib")
+        xlib.display = ModuleType("Xlib.display")
+        xlib.display.Display = Display
+        monkeypatch.setitem(sys.modules, "Xlib", xlib)
+        monkeypatch.setitem(sys.modules, "Xlib.display", xlib.display)
+        state = SimpleNamespace(keys=keys, typed=typed, free=set(), xwayland=False,
+                                mod=injector, timers=[])
+
+        class Timer:
+            def __init__(self, delay, clear):
+                assert delay >= 3   # a busy app looked a key up 1.4 s late
+                self.fire = clear
+
+            def start(self):
+                state.timers.append(self)
+
+        def type_it(_cmd, **_kwargs):
+            typed.append({s for key in keys.values() for s in key})
+            state.free = {code for code, key in keys.items() if not any(key)}
+            return MagicMock(returncode=0)
+
+        monkeypatch.setattr(injector, "_running_under_xwayland", lambda: state.xwayland)
+        monkeypatch.setattr(injector, "_require_modifier_release", lambda: None)
+        monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+        monkeypatch.setattr(injector, "_run_key_tool", type_it)
+        monkeypatch.setattr(injector.threading, "Timer", Timer)
+        monkeypatch.setattr(injector, "_spare_keys_used", {})
+        return state
+
+    def test_each_missing_letter_has_its_own_key_while_it_is_typed(self, server):
+        before = {k: list(v) for k, v in server.keys.items()}
+        server.mod._inject_text_xdotool("Ö, für é")
+        assert server.typed and all({0xD6, 0xE9} <= on_keys for on_keys in server.typed)
+        assert server.keys != before   # a busy app is still looking them up
+        server.timers.pop().fire()
+        assert server.keys == before   # and the user's layout is as it was
+
+    def test_the_next_dictation_keeps_its_letters(self, server):
+        """The first one's clearing is due while the second is being typed."""
+        server.mod._inject_text_xdotool("é")
+        with server.mod.letters_on_spare_keys("éü"):
+            server.timers.pop().fire()
+            assert server.keys[11] == [0xE9, 0xE9]
+        server.timers.pop().fire()
+        assert server.keys[11] == [0, 0]
+
+    def test_the_next_dictation_takes_over_keys_it_needs(self, server):
+        """French, then at once Russian: two keys can be lent, both still French."""
+        server.mod._inject_text_xdotool("éè")
+        server.mod._inject_text_xdotool("éш")
+        assert {0xE9, 0x1000448} <= server.typed[-1] and server.free == {10}
+        for timer in server.timers:
+            timer.fire()
+        assert server.keys[11] == server.keys[12] == [0, 0]
+
+    def test_a_key_the_new_layout_uses_is_left_alone(self, server):
+        """US, then a Brazilian layout within the 5 s: its "/" key was wiped."""
+        server.mod._inject_text_xdotool("éè")
+        server.keys[11] = [0x2F, 0x3F]
+        server.mod._inject_text_xdotool("ш")
+        assert server.keys[11] == [0x2F, 0x3F]
+        for timer in server.timers:
+            timer.fire()
+        assert server.keys[11] == [0x2F, 0x3F] and server.keys[12] == [0, 0]
+
+    def test_the_keys_are_cleared_when_typing_fails(self, server, monkeypatch):
+        monkeypatch.setattr(server.mod, "_run_key_tool",
+                            MagicMock(return_value=MagicMock(returncode=1, stderr="no", stdout="")))
+        with pytest.raises(InjectionError):
+            server.mod._inject_text_xdotool("é")
+        server.timers.pop().fire()
+        assert server.keys[11] == [0, 0]
+
+    def test_xdotool_keeps_a_spare_key_when_there_are_too_many_letters(self, server):
+        server.mod._inject_text_xdotool("éèà")
+        assert all(0xE0 not in on_keys and {0xE9, 0xE8} <= on_keys for on_keys in server.typed)
+        assert server.free == {10}   # the one xdotool takes: the lowest
+
+    def test_the_layout_is_left_alone_under_xwayland(self, server):
+        server.xwayland = True
+        server.mod._inject_text_xdotool("é")
+        assert server.typed and all(0xE9 not in on_keys for on_keys in server.typed)
+
+    def test_game_chat_types_with_them_too(self, server, monkeypatch):
+        from wayfinder.core import linux_game_chat as gc
+        monkeypatch.setattr(gc, "_xdotool", lambda *_a, **_k: server.typed.append(
+            {s for key in server.keys.values() for s in key}))
+        gc.type_text("é")
+        assert server.typed and all(0xE9 in on_keys for on_keys in server.typed)
+
+
+class TestLinuxPasteClipboard:
+    """2026-12-27, real X11: the paste waited 5 s for xclip and gave up, and
+    with no clipboard tool installed there was no paste at all."""
+
+    @pytest.fixture
+    def paste(self, monkeypatch):
+        from types import SimpleNamespace
+
+        import wayfinder.core.injector as injector
+        import wayfinder.utils.platform as host
+        state = SimpleNamespace(board="theirs", keys=[], tool="xdotool", tools=set(), mod=injector)
+
+        def restore(pasted, previous):
+            if state.board == pasted:
+                state.board = previous
+
+        monkeypatch.setattr(injector.sys, "platform", "linux")
+        monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+        monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE",
+                            lambda text: setattr(state, "board", text) or True)
+        monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_READ", lambda: state.board)
+        monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_RESTORE", restore)
+        monkeypatch.setattr(injector, "_send_ctrl_v_linux",
+                            lambda tool: state.keys.append((tool, state.board)))
+        monkeypatch.setattr(injector.shutil, "which",
+                            lambda name: name if name in state.tools else None)
+        monkeypatch.setattr(host, "get_text_injector", lambda: state.tool)
+        return state
+
+    @pytest.mark.parametrize("tool", ["xdotool", "portal", "ydotool"])
+    def test_no_clipboard_tool_has_to_be_installed(self, paste, tool):
+        paste.tool = tool
+        paste.mod.inject_text_clipboard_paste("hello")
+        assert paste.keys == [(tool, "hello")] and paste.board == "theirs"
+
+    def test_a_failed_paste_gives_the_clipboard_back(self, paste, monkeypatch):
+        monkeypatch.setattr(paste.mod, "_send_ctrl_v_linux", MagicMock(side_effect=InjectionError))
+        with pytest.raises(InjectionError):
+            paste.mod.inject_text_clipboard_paste("hello")
+        assert paste.board == "theirs"
+
+    def test_a_wayland_app_gets_the_wayland_clipboard(self, paste, monkeypatch):
+        """With ydotool the X11 clipboard may not reach the app in front."""
+        paste.tool, paste.tools, wrote = "ydotool", {"wl-copy"}, []
+        monkeypatch.setattr(paste.mod, "_clipboard_read_linux", lambda: None)
+        monkeypatch.setattr(paste.mod, "_clipboard_write_linux", wrote.append)
+        paste.mod.inject_text_clipboard_paste("hello")
+        assert wrote == ["hello"] and paste.board == "theirs"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+    def test_a_tool_that_stays_in_the_background_is_not_waited_for(self, tmp_path, monkeypatch):
+        """xclip serves the clipboard from a child that keeps its output open."""
+        import time
+
+        import wayfinder.core.injector as injector
+        tool = tmp_path / "wl-copy"
+        tool.write_text("#!/bin/sh\ncat > /dev/null\nsleep 20 &\nexit 0\n")
+        tool.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+        started = time.monotonic()
+        injector._clipboard_write_linux("hello")
+        assert time.monotonic() - started < 3

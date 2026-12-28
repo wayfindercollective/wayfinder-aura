@@ -520,6 +520,90 @@ def build_xdotool_type_command(
     return argv
 
 
+# How long spare keys keep their letters after the last one was typed. A busy
+# app looks them up late: 1.4 s MEASURED 2026-12-27, and every "é" after that
+# was lost with the keys cleared at 0.3 s.
+SPARE_KEYS_STAY_S = 5.0
+
+_spare_keys_lock = threading.Lock()
+_spare_keys_used: dict = {}   # key: the letter Aura put on it
+_spare_keys_timer = None
+
+
+@contextlib.contextmanager
+def letters_on_spare_keys(text: str):
+    """Give each letter the X11 keyboard layout lacks ("ü" on a US one) a spare
+    key of its own while *text* is typed.
+
+    xdotool alone moves one spare key from letter to letter and clears it at
+    once, so an app that looks the key up a moment later sees nothing or the
+    next letter; Ubuntu and Debian's xdotool also types "Ä" as "ä" that way.
+    MEASURED 2026-12-27 on X11: German, French and Spanish sentences lost
+    letters in 28 of 36 runs; with this none of 60 on a busy machine.
+    Native X11 only: under XWayland the compositor owns the layout.
+    """
+    global _spare_keys_timer
+    letters = dict.fromkeys(ch for ch in text if ord(ch) > 0x7E)
+    if not letters or _running_under_xwayland():
+        yield
+        return
+    with _spare_keys_lock:
+        _spare_keys_timer = None   # the last dictation's letters stay for now
+        try:
+            _lend_spare_keys(letters)
+        except Exception as exc:
+            print(f"[INJECT] spare keys unavailable: {type(exc).__name__}", flush=True)
+    try:
+        yield
+    finally:
+        with _spare_keys_lock:
+            timer = threading.Timer(SPARE_KEYS_STAY_S, lambda: _clear_spare_keys(timer))
+            timer.daemon = True
+            _spare_keys_timer = timer
+        timer.start()
+
+
+def _lend_spare_keys(letters) -> None:
+    from Xlib import display
+
+    from .portal_keyboard import keysym_for_char
+    server = display.Display()
+    try:
+        low, high = server.display.info.min_keycode, server.display.info.max_keycode
+        keys = server.get_keyboard_mapping(low, high - low + 1)
+        on_layout = {symbol for key in keys for symbol in key}
+        needed = [keysym_for_char(ch) for ch in letters]
+        missing = [symbol for symbol in needed if symbol not in on_layout]
+        spare = [low + i for i, key in enumerate(keys) if not any(key)]
+        # Then the keys the last dictation used for letters this one has not.
+        old = [key for key, symbol in sorted(_spare_keys_used.items())
+               if symbol not in needed and keys[key - low][0] == symbol]
+        # The lowest spare key stays free: xdotool borrows it for letters
+        # beyond these. With none free it wipes one of the Alt or Super keys.
+        for symbol, key in zip(missing, spare[1:] + old):
+            server.change_keyboard_mapping(key, [[symbol, symbol]])
+            _spare_keys_used[key] = symbol
+        server.sync()
+    finally:
+        server.close()
+
+
+def _clear_spare_keys(timer) -> None:
+    with _spare_keys_lock:
+        if timer is not _spare_keys_timer:
+            return   # a newer dictation is using them
+        with contextlib.suppress(Exception):
+            from Xlib import display
+            server = display.Display()
+            while _spare_keys_used:
+                key, symbol = _spare_keys_used.popitem()
+                # Not a key the user's new layout has meanwhile.
+                if server.get_keyboard_mapping(key, 1)[0][0] == symbol:
+                    server.change_keyboard_mapping(key, [[0, 0]])
+            server.sync()
+            server.close()
+
+
 def _check_ydotool_result(result, action: str) -> None:
     """Raise unless the ydotool run BOTH exited 0 and actually used the daemon.
 
@@ -1498,33 +1582,34 @@ def _inject_text_xdotool(text: str, typing_speed: str = "instant", target_window
     def seconds(piece):
         return xdotool_scheduled_seconds(scheduled(piece))
 
-    for index, piece in _pieces_for_one_window(text, seconds):
-        cmd = scheduled(piece)
-        with _piece_of_a_typing(index):
-            try:
-                result = _run_key_tool(
-                    cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                    env=_env,
-                )
-                if result.returncode != 0:
-                    error_detail = result.stderr.strip() or result.stdout.strip() or "(no output)"
-                    err = InjectionError(f"xdotool failed (exit {result.returncode}): {error_detail}")
-                    if _is_pre_typing_refusal(error_detail):
-                        err.proven_pre_delivery = True
+    with letters_on_spare_keys(text):
+        for index, piece in _pieces_for_one_window(text, seconds):
+            cmd = scheduled(piece)
+            with _piece_of_a_typing(index):
+                try:
+                    result = _run_key_tool(
+                        cmd,
+                        capture_output=True,
+                        text=True,
+                        timeout=120,
+                        env=_env,
+                    )
+                    if result.returncode != 0:
+                        error_detail = result.stderr.strip() or result.stdout.strip() or "(no output)"
+                        err = InjectionError(f"xdotool failed (exit {result.returncode}): {error_detail}")
+                        if _is_pre_typing_refusal(error_detail):
+                            err.proven_pre_delivery = True
+                        raise err
+                except subprocess.TimeoutExpired:
+                    raise InjectionError("xdotool timed out after 120s")
+                except FileNotFoundError:
+                    err = InjectionError("xdotool not found in PATH")
+                    err.proven_pre_delivery = True
                     raise err
-            except subprocess.TimeoutExpired:
-                raise InjectionError("xdotool timed out after 120s")
-            except FileNotFoundError:
-                err = InjectionError("xdotool not found in PATH")
-                err.proven_pre_delivery = True
-                raise err
-            except OSError as exc:
-                err = InjectionError(f"xdotool could not be started: {type(exc).__name__}")
-                err.proven_pre_delivery = True
-                raise err from exc
+                except OSError as exc:
+                    err = InjectionError(f"xdotool could not be started: {type(exc).__name__}")
+                    err.proven_pre_delivery = True
+                    raise err from exc
 
 
 # Belt-and-suspenders for the very first wtype injection after launch: even with the
@@ -1621,7 +1706,8 @@ def prime_wayland_injection() -> "tuple[bool, str]":
 
 # --- RemoteDesktop portal (Wayland desktops) --------------------------------
 # Characters the layout has no plain or Shift key for cannot be typed as keys,
-# so such text is pasted instead: the app's Tk window owns the X11
+# so such text is pasted instead (every other Linux paste uses this clipboard
+# too, see _app_clipboard_reaches): the app's Tk window owns the X11
 # CLIPBOARD (the Flatpak has no clipboard tools) and KWin hands it to Wayland
 # apps; then the portal presses Ctrl+V. The app registers the clipboard hooks.
 _PORTAL_CLIPBOARD_WRITE = None   # Callable[[str], bool], set by the app
@@ -1688,6 +1774,11 @@ def _portal_press(combo: str, hold_s: float = 0.0) -> None:
 
 def _portal_paste(text: str) -> None:
     """Clipboard + Ctrl+V through the portal, restoring the old clipboard."""
+    _app_clipboard_paste(text, lambda: _portal_press("ctrl+v", 0.02))
+
+
+def _app_clipboard_paste(text: str, press_ctrl_v) -> None:
+    """Paste with Aura's own window holding the clipboard, then put the old one back."""
     previous = None
     if _PORTAL_CLIPBOARD_READ is not None:
         try:
@@ -1699,9 +1790,14 @@ def _portal_paste(text: str) -> None:
         raise InjectionError("Could not set the clipboard for the paste")
     time.sleep(_PORTAL_PASTE_SETTLE_S)
     try:
-        _portal_press("ctrl+v", 0.02)
+        press_ctrl_v()
     except InjectionCancelled:
         _restore_portal_clipboard(text, previous)   # nothing pasted: now
+        raise
+    except Exception:
+        # The keys may have gone out all the same: a slow app reads it late.
+        time.sleep(_PORTAL_RESTORE_AFTER_S)
+        _restore_portal_clipboard(text, previous)
         raise
     if previous is not None and previous != text:
         time.sleep(_PORTAL_RESTORE_AFTER_S)
@@ -1776,10 +1872,14 @@ def _clipboard_write_linux(text: str, *, restoring: bool = False) -> None:
         if not restoring:
             _refuse_if_cancelled()
         try:
+            # Not capture_output: these tools stay in the background to serve
+            # the clipboard and keep the pipes open, so waiting for the output
+            # to end timed out after 5 s and the paste was given up.
             result = subprocess.run(
                 cmd,
                 input=text.encode("utf-8"),
-                capture_output=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 timeout=5,
             )
             if result.returncode == 0:
@@ -1818,11 +1918,13 @@ def _send_ctrl_v_linux(tool: str) -> None:
         _portal_press("ctrl+v")
         return
     if tool == "xdotool":
+        from wayfinder.utils.hostexec import host_env
         result = _run_key_tool(
             ["xdotool", "key", "--clearmodifiers", "ctrl+v"],
             capture_output=True,
             text=True,
             timeout=10,
+            env=host_env(),   # not the AppImage's own libraries
         )
         if result.returncode != 0:
             detail = result.stderr.strip() or result.stdout.strip() or "(no output)"
@@ -1980,6 +2082,12 @@ def _inject_text_clipboard_paste(text: str, cancelled=None) -> None:
             "No text injection tool available for clipboard paste on Linux."
         )
 
+    if _app_clipboard_reaches(tool):
+        # Aura's own window holds the clipboard: no tool to install, and the
+        # user's clipboard is put back in one step.
+        _app_clipboard_paste(text, lambda: _send_ctrl_v_linux(tool))
+        return
+
     old_clipboard = _clipboard_read_linux()
     _refuse_if_cancelled(cancelled)   # the clipboard is not touched for it
     _clipboard_write_linux(text)
@@ -1996,6 +2104,18 @@ def _inject_text_clipboard_paste(text: str, cancelled=None) -> None:
                     _clipboard_write_linux(old_clipboard, restoring=True)
             except Exception:
                 pass
+
+
+def _app_clipboard_reaches(tool: str) -> bool:
+    """Whether what Aura's window puts on the clipboard gets to the app in front.
+
+    Yes on X11 and through the portal. With wtype or ydotool the app in front may
+    be a Wayland one the X11 clipboard is not shared with, so wl-copy goes first.
+    """
+    if _PORTAL_CLIPBOARD_WRITE is None:
+        return False
+    return tool in ("portal", "xdotool") or not any(
+        shutil.which(name) for name in ("wl-copy", "xclip", "xsel"))
 
 
 def _inject_text_type_linux(

@@ -488,6 +488,15 @@ class TestTextInjector:
              patch("wayfinder.utils.platform.is_ydotool_available", return_value=True):
             assert get_text_injector() == "ydotool"
 
+    def test_an_installed_tool_is_found_without_the_which_program(self, x11_env, tmp_path, monkeypatch):
+        """Fedora's smallest install has no `which`: Aura said xdotool was missing."""
+        tool = tmp_path / "xdotool"
+        tool.write_text("#!/bin/sh\n")
+        tool.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path))
+        assert is_xdotool_available() and not is_ydotool_available()
+        assert get_text_injector() == "xdotool"
+
     def test_get_text_injector_none_when_nothing_available(self, x11_env):
         """Returns 'none' when no injector tools are available."""
         with patch("wayfinder.utils.platform.is_xdotool_available", return_value=False), \
