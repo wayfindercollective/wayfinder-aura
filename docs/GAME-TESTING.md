@@ -12,6 +12,7 @@ Enter, and whether a game that looks at the keyboard once per frame saw the keys
     scripts/game_test/run.sh proton games    # every game in games.tsv, by its own rule
     scripts/game_test/run.sh sdl2 texts      # symbols, accents, Cyrillic, long messages
     scripts/game_test/run.sh glfw repeat     # 40 messages in a row
+    XKB_DEFAULT_LAYOUT=es scripts/game_test/run.sh sdl2 say "¿Mañana? 5€"   # a Spanish keyboard
 
 | Window | Stands for |
 |---|---|
@@ -26,14 +27,22 @@ The Windows window has to be built once, anywhere with podman, and copied next t
       apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 &&
       x86_64-w64-mingw32-gcc -O1 -mwindows -o /w/window_proton.exe /w/window_proton.c"
 
+The script gives the window each game's name and Steam number itself. Whether the
+real game carries them is part of level 3. The list also holds two programs that are
+no games (Discord added to Steam, and Steam): Aura must leave those to normal typing.
+
 Run it after any change to `linux_game_chat.py`, `injector.py` or
 `portal_keyboard.py`. It proves how keys and pastes reach a window. It cannot show
 that a game's own chat box accepts a paste.
 
+Known gap (2026-12-27): with a Russian keyboard layout and no Latin one beside it,
+Windows games under Proton get no paste in Game Mode. Linux games and other layouts do.
+
 ## 2. The list
 
 Popularity: Steam players online on 2026-12-27, plus the large MMOs outside Steam.
-"Chat key" is the game's default. All of them pass level 1.
+"Chat key" is the game's default. All of them pass level 1 except Minecraft, which has no
+Steam number: Aura types there as in any other window.
 
 | MMO | Chat key | Aura does | Needs for level 3 |
 |---|---|---|---|
@@ -61,8 +70,11 @@ Popularity: Steam players online on 2026-12-27, plus the large MMOs outside Stea
 | Palworld | Enter | pastes | bought game, own world |
 | Minecraft (Java) | T | types | bought game, own world |
 
-Destiny 2, Rust, PUBG, Apex Legends, Black Desert, MapleStory and Where Winds Meet
-do not run on Linux, mostly because of their anti-cheat.
+Next in line: Dune: Awakening, Fallout 76, Black Desert and Where Winds Meet. Valve
+rates the last two "Unsupported" on the Deck; players report that they run.
+
+Destiny 2, Rust, PUBG, Apex Legends and MapleStory do not run on Linux, mostly
+because of their anti-cheat.
 
 ## 3. In the real game (about two minutes each)
 

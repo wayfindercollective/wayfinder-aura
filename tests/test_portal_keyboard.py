@@ -7,9 +7,11 @@ restore token skipped the dialog, Escape on the dialog read as declined, and
 characters without a key in the layout were pasted instead.
 """
 import os
+import sys
 import threading
 import time
 import types
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -79,6 +81,33 @@ def test_no_x_server_means_no_layout():
 
 def test_ascii_fold_keeps_the_letters():
     assert pk.ascii_fold("café naïve") == "cafe naive"
+    assert pk.ascii_fold("cœur, yarın, đường, STRAẞE, þú") == "coeur, yarin, duong, STRASSE, thu"
+
+
+@pytest.mark.parametrize("library", [True, False])
+def test_the_layout_is_asked_for_every_letter_it_has(monkeypatch, library):
+    """AltGr letters count, and layouts name letters the old way too: ł is 0x1b3."""
+    class Display:
+        display = SimpleNamespace(info=SimpleNamespace(min_keycode=8, max_keycode=9))
+
+        def get_keyboard_mapping(self, first, count):
+            return [[0x6C, 0x4C, 0, 0, 0x1B3, 0x1A3], [0xF1, 0xD1, 0x1000442, 0, 0xFF0D, 0]][:count]
+
+        def close(self):
+            pass
+
+    xlib = ModuleType("Xlib")
+    xlib.display = SimpleNamespace(Display=Display)
+    monkeypatch.setitem(sys.modules, "Xlib", xlib)
+    known = {0x6C: 0x6C, 0x4C: 0x4C, 0x1B3: 0x142, 0x1A3: 0x141, 0xF1: 0xF1, 0xD1: 0xD1, 0x1000442: 0x442}
+
+    def load(_name):
+        if not library:
+            raise OSError("no such library")
+        return SimpleNamespace(xkb_keysym_to_utf32=lambda symbol: known.get(symbol, 0))
+
+    monkeypatch.setattr(pk.ctypes, "CDLL", load)
+    assert pk.layout_characters() == set("lLñÑт") | (set("łŁ") if library else set())
 
 
 def test_state_round_trip_is_private(tmp_path):

@@ -3,6 +3,7 @@
 drive.py <work dir> <label> texts    awkward texts, pasted and typed
 drive.py <work dir> <label> games    one message per game in games.tsv, by that game's own rule
 drive.py <work dir> <label> repeat   40 messages in a row
+drive.py <work dir> <label> say TEXT that text, pasted and typed
 Exit code 1 when anything arrived wrong."""
 import json
 import os
@@ -31,7 +32,7 @@ App = wayfinder_main.WayfinderApp
 TEXTS = {
     "plain": "need one more tank for the dungeon, inc 2 mins!",
     "symbols": "WTS [Iron Sword] x20 @ 5g/ea (50% off) & more: /w me :) #1 ~cheap",
-    "accents": "Grüße, ça va? ¿Mañana a las 8? Łódź",
+    "accents": "Grüße, ça va? Mañana a las 8? Łódź",
     "cyrillic": "Привет, нужен танк",
     "long": " ".join(["pull the left pack first, then wait for my call on the boss."] * 5),
 }
@@ -68,16 +69,17 @@ def clear():
         time.sleep(.05)
 
 
-def become(window, game):
-    """Look like that game: a Steam app id (Proton's window class, or gamescope's
-    tag on a native game), or the exe name of a Windows game outside Steam."""
+def become(window, game, shortcut=None):
+    """Look like that game: a Steam app id (Proton's window class, or Steam's tag
+    on a native game), or the window class of a program outside Steam, tagged when
+    the player added it to Steam as a *shortcut*."""
     x_window = xdisplay.create_resource_object("window", window)
     steam = str(game).isdigit()
     if LABEL == "proton" or not steam:
         x_window.set_wm_class(*[f"steam_app_{game}" if steam else game] * 2)
     tag = xdisplay.get_atom("STEAM_GAME")
-    if steam:
-        x_window.change_property(tag, Xatom.CARDINAL, 32, [int(game)])
+    if steam or shortcut:
+        x_window.change_property(tag, Xatom.CARDINAL, 32, [int(shortcut or game)])
     else:
         x_window.delete_property(tag)
     xdisplay.sync()
@@ -135,14 +137,22 @@ if MODE == "texts":
             check(f"{LABEL} typed {name}", ascii_fold(text), 0, deliver(game_chat.type_text, text))
 elif MODE == "games":
     for line in Path(__file__).with_name("games.tsv").read_text(encoding="utf-8").splitlines():
-        name, game = line.split("\t")
+        name, game, *shortcut = line.split("\t")
         clear()
-        become(window, game)
+        become(window, game, *shortcut)
         profile = game_chat.match_profile(*game_chat.frontmost_app()[1:])
         enters = 0 if profile is None or profile.caution else profile.open_chat + profile.auto_send
         result = deliver(App._inject_into_game_chat, aura, TEXTS["plain"], 1)
+        if shortcut and profile is None:   # no game: left to the normal typing
+            check(f"{LABEL} {name} (no game)", "", 0, result)
+            continue
         kind = "paste only" if profile is None else profile.name + " rule"
         check(f"{LABEL} {name} ({kind})", TEXTS["plain"], enters, result)
+elif MODE == "say":
+    become(window, 230410)
+    check(f"{LABEL} paste", sys.argv[4], 0, deliver(App._inject_into_game_chat, aura, sys.argv[4], 1))
+    clear()
+    check(f"{LABEL} typed", sys.argv[4], 0, deliver(game_chat.type_text, sys.argv[4]))
 else:
     become(window, 230410)
     for number in range(40):

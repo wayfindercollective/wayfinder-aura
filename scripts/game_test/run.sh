@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# run.sh sdl2|sdl3|glfw|proton  texts|games|repeat
+# run.sh sdl2|sdl3|glfw|proton  texts|games|repeat|say TEXT
+# XKB_DEFAULT_LAYOUT=es run.sh ...   the same with a Spanish keyboard
 #
 # Tests Aura's real game path (wayfinder_main._inject_into_game_chat) on a Steam
 # Deck without a game, an account or the screen: a game-like window runs inside a
@@ -32,5 +33,5 @@ for _ in $(seq 300); do [ -s "$W/report.json" ] || ! kill -0 $SCOPE 2>/dev/null 
 sleep 1
 DISPLAY=$(cat "$W/display") timeout 170 flatpak run --filesystem="$W" --filesystem="$REPO:ro" \
   --env=PYTHONDONTWRITEBYTECODE=1 --command=python3 io.wayfindercollective.WayfinderAura \
-  "$HERE/drive.py" "$W" "$KIND" "$MODE" 2>&1 | grep -v "xauth\|pystray\|dbus-python\|FontManager\|customtkinter\|circle_shapes"
+  "$HERE/drive.py" "$W" "$KIND" "$MODE" "${3:-}" 2>&1 | grep -v "xauth\|pystray\|dbus-python\|FontManager\|customtkinter\|circle_shapes"
 exit "${PIPESTATUS[0]}"

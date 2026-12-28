@@ -470,6 +470,20 @@ def test_a_native_steam_game_in_game_mode_is_known_by_its_tag(monkeypatch):
     assert gc.frontmost_app() == (6, "steam_app_730", "Counter-Strike 2")
 
 
+@pytest.mark.parametrize("cls, tag", [
+    ("eden_2gb.dll", "2915447348"),   # the player added Eden to Steam: still Eden
+    ("discord", "3929200458"),        # added to Steam too, and no game
+    ("steam", "769"),                 # Steam's own windows
+])
+def test_a_steam_tag_that_names_no_steam_game_is_ignored(monkeypatch, cls, tag):
+    monkeypatch.setattr(gc, "_STEAM_WINDOWS", {})
+    disp = _XDisplay()
+    _fake_xlib(monkeypatch, disp)
+    disp.windows[6] = _XWindow(disp, 6, cls, steam=tag, title="a title", parent=disp.root)
+    disp.active = 6
+    assert gc.frontmost_app() == (6, cls, "a title") and not gc.is_steam_game(6, cls)
+
+
 def test_the_window_lookup_uses_what_xlib_really_offers():
     """The fake above can only be as good as this: the installed python-xlib."""
     protocol = pytest.importorskip("Xlib.display")._BaseDisplay
@@ -508,8 +522,41 @@ def test_letters_game_mode_cannot_type_become_plain_ones(monkeypatch):
     typed = []
     monkeypatch.setattr(gc, "_xdotool", lambda *a, **_k: typed.append(a))
     monkeypatch.setattr(portal_keyboard, "gamescope_x_server", lambda: True)
+    monkeypatch.setattr(portal_keyboard, "layout_characters", lambda: set("abcz"))
     gc.type_text("mañana, straße, łódź")
-    assert typed[0][-1] == "manana, strasse, lodz"
+    assert typed.pop()[-1] == "manana, strasse, lodz"
+    # A Spanish, Polish or Russian layout has them: nothing to replace.
+    monkeypatch.setattr(portal_keyboard, "layout_characters", lambda: set("ñłóźтанк€"))
+    gc.type_text("mañana, łódź, танк, 5€")
+    assert "".join(args[i + 1] for args in typed for i, a in enumerate(args) if a == "--") == (
+        "mañana, łódź, танк, 5€")
+
+
+@pytest.mark.parametrize("wm_class, has_v, keys", [
+    ("dota2", False, "ctrl+55"), ("dota2", True, "ctrl+v"), ("steam_app_230410", False, "ctrl+v")])
+def test_a_russian_keyboard_can_paste_into_a_linux_game(monkeypatch, wm_class, has_v, keys):
+    """No key says "v" there, and Game Mode dropped the one xdotool made up."""
+    from wayfinder.core import portal_keyboard
+    disp = _XDisplay()
+    _fake_xlib(monkeypatch, disp)
+    disp.windows[6] = _XWindow(disp, 6, wm_class, steam="570", title="a game", parent=disp.root)
+    disp.active = 6
+    monkeypatch.setattr(portal_keyboard, "gamescope_x_server", lambda: True)
+    monkeypatch.setattr(portal_keyboard, "layout_characters", lambda: set("vм" if has_v else "м"))
+    pressed = []
+    monkeypatch.setattr(gc, "press_held", lambda keys, guard=None: pressed.append(keys))
+    gc.frontmost_app()
+    gc.paste_clipboard()
+    assert pressed == [keys]
+
+
+@pytest.mark.parametrize("front", [
+    (6, "notepad.exe", "Dr Smith - test results - Notepad"), (6, "steam_app_570", "Dr Smith - test results")])
+def test_the_window_title_stays_out_of_the_log(monkeypatch, front):
+    """The log is saved, and people send it to support."""
+    wm, app, _calls, logs = _linux_app(monkeypatch, front)
+    wm.WayfinderApp._inject_into_game_chat(app, "hello", 1)
+    assert logs and "Smith" not in "".join(logs)
 
 
 def test_game_chat_xdotool_presses_nothing_for_a_retired_dictation(monkeypatch):
