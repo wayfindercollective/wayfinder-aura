@@ -127,6 +127,7 @@ _DISK_FULL_MESSAGE = (
 )
 # About 26 minutes of 16 kHz audio.
 _LOW_DISK_BYTES = 50_000_000
+RECENT_DICTATIONS = 5   # on the Dictate tab, the last one included
 
 
 def _flatten_dictation_line_breaks(text: str) -> str:
@@ -7041,6 +7042,7 @@ class WayfinderApp(ctk.CTk):
         
         # Track last transcription for Dictate tab
         self.last_transcription = ""
+        self.recent_dictations = []   # (clock, text), newest first; memory only
         
         # Main container with gradient background
         # macOS glass: the window surface is transparent over native vibrancy.
@@ -8936,6 +8938,7 @@ class WayfinderApp(ctk.CTk):
             anchor="center",
         )
         self.transcription_label.pack(fill="x", padx=20, pady=(16, 18))
+        self._build_earlier_dictations(trans_card)
 
         def _rewrap_transcription(event, label=self.transcription_label):
             if event.width <= 40:
@@ -8943,6 +8946,8 @@ class WayfinderApp(ctk.CTk):
             try:
                 width = event.width / label._get_widget_scaling() - 44
                 label.configure(wraplength=int(min(620, max(220, width))))
+                for _row, _title, body, _expand, _copy in self._earlier_rows:
+                    body.configure(wraplength=int(min(596, max(196, width - 24))))
             except Exception:
                 pass
 
@@ -9106,10 +9111,75 @@ class WayfinderApp(ctk.CTk):
 
     def _copy_last_transcription(self) -> None:
         """Copy the last transcription to clipboard."""
-        if self.last_transcription:
+        self._copy_dictation(self.last_transcription)
+
+    def _copy_dictation(self, text: str) -> None:
+        if text:
             self.clipboard_clear()
-            self.clipboard_append(self.last_transcription)
+            self.clipboard_append(text)
             self.log("📋 Transcription copied to clipboard")
+
+    def _build_earlier_dictations(self, card) -> None:
+        """Cards for the dictations before the last one. Closed, they show no
+        words, so somebody glancing at the screen cannot read them."""
+        self._earlier_frame = ctk.CTkFrame(card, fg_color="transparent")
+        small = (self.font_body[0], self.font_sizes["small"])
+        ctk.CTkLabel(
+            self._earlier_frame, text="Earlier", anchor="w",
+            font=(self.font_header[0], self.font_sizes["caption"], "bold"),
+            text_color=COLORS["text_secondary"],
+        ).pack(fill="x")
+        self._earlier_rows = []
+        for _ in range(RECENT_DICTATIONS - 1):
+            row = ctk.CTkFrame(
+                self._earlier_frame, fg_color=COLORS["bg_elevated"], corner_radius=RADIUS["sm"])
+            head = ctk.CTkFrame(row, fg_color="transparent")
+            head.pack(fill="x", padx=12, pady=6)
+            title = ctk.CTkLabel(head, text="", font=small, text_color=COLORS["text_secondary"])
+            title.pack(side="left")
+            copy, expand = (ctk.CTkButton(
+                head, text=label, font=small, width=60, height=26,
+                fg_color=COLORS["bg_hover"], hover_color=COLORS["bg_surface"],
+                text_color=COLORS["text_secondary"], corner_radius=RADIUS["sm"],
+            ) for label in ("Copy", "Expand"))
+            copy.pack(side="right")
+            expand.pack(side="right", padx=(0, SPACING["sm"]))
+            body = ctk.CTkLabel(
+                row, text="", font=small, text_color=COLORS["text_primary"],
+                wraplength=480, justify="left", anchor="w",
+            )
+            self._earlier_rows.append((row, title, body, expand, copy))
+        self._refresh_earlier_dictations()
+
+    def _refresh_earlier_dictations(self) -> None:
+        """Newest first, every card closed."""
+        earlier = self.recent_dictations[1:]
+        for index, (row, title, body, expand, copy) in enumerate(self._earlier_rows):
+            row.pack_forget()
+            self._expand_earlier(body, expand, "")
+            if index < len(earlier):
+                when, text = earlier[index]
+                words = len(text.split())
+                title.configure(text=f"{when}  ·  {words} word{'' if words == 1 else 's'}")
+                expand.configure(command=lambda body=body, expand=expand, text=text:
+                                 self._expand_earlier(body, expand, "" if body.cget("text") else text))
+                copy.configure(command=lambda text=text: self._copy_dictation(text))
+                row.pack(fill="x", pady=(SPACING["sm"], 0))
+        if earlier:
+            self._earlier_frame.pack(
+                fill="x", padx=20, pady=(0, 18), after=self.transcription_label)
+        else:
+            self._earlier_frame.pack_forget()
+
+    @staticmethod
+    def _expand_earlier(body, expand, text: str) -> None:
+        """Show *text* under the card's title, or close the card when empty."""
+        body.configure(text=text)
+        expand.configure(text="Hide" if text else "Expand")
+        if text:
+            body.pack(fill="x", padx=12, pady=(0, 10))
+        else:
+            body.pack_forget()
 
     def _toggle_basic_mic_test(self) -> None:
         self._dictate_mic_test_open = not getattr(self, "_dictate_mic_test_open", False)
@@ -25949,6 +26019,11 @@ class WayfinderApp(ctk.CTk):
     def _show_on_dictate_tab(self, text: str) -> None:
         """Put *text* on the Dictate card, where Copy takes it from."""
         self.last_transcription = text
+        self.recent_dictations = [
+            (datetime.now().strftime("%H:%M"), text), *getattr(self, "recent_dictations", ()),
+        ][:RECENT_DICTATIONS]
+        if hasattr(self, '_earlier_rows'):
+            self._refresh_earlier_dictations()
         if hasattr(self, 'transcription_label'):
             self.transcription_label.configure(
                 text=self.last_transcription,

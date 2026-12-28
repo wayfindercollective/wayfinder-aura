@@ -77,6 +77,11 @@ from your dictations, and never sends those files anywhere. It also does not
 delete them without asking: while they are there, the Style tab and Vocabulary (in
 advanced settings) show a **Delete** button that removes them.
 
+The Dictate tab keeps your last five dictations so you can copy one that did not
+land. This list is kept in memory only and is gone when you quit Aura. The
+activity log separately holds the first words of each dictation (see
+[Local diagnostic logs](#local-diagnostic-logs)).
+
 ## License activation
 
 Activating an Ultra license contacts the licensing server. When it does, the
