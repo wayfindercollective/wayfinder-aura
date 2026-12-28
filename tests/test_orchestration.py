@@ -1765,6 +1765,104 @@ class TestChunkRetryAfterReset:
         assert store[1] == "[empty]"
         assert any("echo check (replaced)" in message for message in app.logs)
 
+
+class TestShortChunkHeardInHalves:
+    """28 Dec 2026: a 30 s first chunk with about 24 s of speech came back as
+    "The" and only the dictation's last 12 s pasted. The first chunk has no
+    context, so the unprompted re-hear never ran; it is now heard again in
+    two halves cut at a pause."""
+
+    FIRST = "This email needs to be way shorter. And what is the point of the email?"
+    SECOND = "I don't understand what the message is, but either way it needs to get shorter."
+
+    @pytest.fixture
+    def heard(self, app, monkeypatch, tmp_path):
+        import wave
+
+        import numpy as np
+        from wayfinder.core import transcriber
+        from wayfinder.core.recorder import SpeechActivity
+
+        monkeypatch.setattr(WApp, "_asr_config_for_dictation", lambda self: {})
+        monkeypatch.setattr(wayfinder_main, "IS_WINDOWS", True)
+        monkeypatch.setattr(wayfinder_main, "IS_MACOS", False)
+        self.activity = SpeechActivity("speech", 0.5, 0.05, 0.5)
+        monkeypatch.setattr(wayfinder_main, "analyze_wav_speech_activity",
+                            lambda _p: self.activity)
+        monkeypatch.setattr(app.recorder, "start", lambda: None)
+        self.replies = {"whole": "The", "half-a": self.FIRST, "half-b": self.SECOND}
+        paths = []
+
+        class Backend:
+            custom_vocabulary = []
+
+            def transcribe(backend, audio_path, context=""):
+                paths.append(audio_path)
+                name = audio_path.rsplit(".half-", 1)
+                return self.replies["whole" if len(name) == 1 else "half-" + name[1][0]]
+
+        monkeypatch.setattr(transcriber, "get_backend", lambda _config: Backend())
+        rng = np.random.default_rng(3)
+        audio = rng.uniform(-0.3, 0.3, 30 * 16000)
+        audio[int(14.2 * 16000): int(14.8 * 16000)] = 0.0
+        self.chunk = tmp_path / "chunk.wav"
+        with wave.open(str(self.chunk), "wb") as out:
+            out.setnchannels(1)
+            out.setsampwidth(2)
+            out.setframerate(16000)
+            out.writeframes((audio * 32767).astype("<i2").tobytes())
+        app.start_recording()
+        return paths
+
+    def _run_first_chunk(self, app):
+        """The chunk's stored text; cleanup may end a fragment with a full stop."""
+        store = []
+        app._transcribe_chunk(str(self.chunk), 0, app.session_generation, store)
+        return [text.rstrip(".") for text in store]
+
+    def test_a_first_chunk_heard_as_one_word_is_heard_again_in_halves(self, app, heard, tmp_path):
+        store = self._run_first_chunk(app)
+
+        assert store == [f"{self.FIRST} {self.SECOND}".rstrip(".")]
+        assert [p.rsplit("chunk", 1)[1] for p in heard] == [".wav", ".half-a.wav", ".half-b.wav"]
+        assert any("heard again in halves (1 → " in message for message in app.logs)
+        assert list(tmp_path.glob("*.half-*")) == [], "halves left behind"
+
+    def test_halves_that_are_not_clearly_fuller_keep_the_original(self, app, heard):
+        self.replies.update({"whole": "The email", "half-a": "The", "half-b": "email."})
+
+        assert self._run_first_chunk(app) == ["The email"]
+        assert any("kept the original (2 words)" in message for message in app.logs)
+
+    def test_halves_that_loop_keep_the_original(self, app, heard):
+        loop = " ".join(["if the player is level one they are going to be level one."] * 14)
+        self.replies.update({"half-a": loop, "half-b": ""})
+
+        assert self._run_first_chunk(app) == ["The"]
+        assert any("they looped, kept the original" in message for message in app.logs)
+
+    def test_a_chunk_with_enough_words_is_heard_once(self, app, heard):
+        self.replies["whole"] = " ".join([self.FIRST, self.SECOND, self.FIRST])
+
+        self._run_first_chunk(app)
+
+        assert len(heard) == 1
+
+    def test_unmeasured_audio_is_not_split(self, app, heard, monkeypatch):
+        monkeypatch.setattr(wayfinder_main, "analyze_wav_speech_activity", lambda _p: None)
+
+        assert self._run_first_chunk(app) == ["The"]
+        assert len(heard) == 1
+
+    @pytest.mark.parametrize("platform", ["macos", "linux"])
+    def test_other_platforms_are_unchanged_for_now(self, app, heard, monkeypatch, platform):
+        monkeypatch.setattr(wayfinder_main, "IS_WINDOWS", False)
+        monkeypatch.setattr(wayfinder_main, "IS_MACOS", platform == "macos")
+
+        assert self._run_first_chunk(app) == ["The"]
+        assert len(heard) == 1
+
+
 class TestLoopedChunkRetry:
     @pytest.fixture(autouse=True)
     def _chunks_carry_speech(self, monkeypatch):

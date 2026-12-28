@@ -212,7 +212,7 @@ from wayfinder.utils.platform import (
     get_whisper_model_search_dirs,
 )
 from wayfinder.core.injector import inject_text, InjectionError
-from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder, WarmMic, find_best_input_device, list_input_devices, get_input_device_by_name, AudioCalibrator, is_output_device, preload_audio_processing, SILENCE_PEAK_THRESHOLD, get_wav_duration_seconds, analyze_wav_speech_activity
+from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder, WarmMic, find_best_input_device, list_input_devices, get_input_device_by_name, AudioCalibrator, is_output_device, preload_audio_processing, SILENCE_PEAK_THRESHOLD, get_wav_duration_seconds, analyze_wav_speech_activity, split_wav_at_pause
 from wayfinder.core.transcriber import (
     RequestAbandoned, TranscriptionError, dictation_requests, transcribe_with_config,
 )
@@ -25210,6 +25210,66 @@ class WayfinderApp(ctk.CTk):
         None, and then each request takes its own."""
         return (getattr(self, "_request_tokens", None) or {}).get(gen)
 
+    def _rehear_short_chunk_in_halves(self, chunk_path, chunk_index, text, asr_cfg, request_token):
+        """Hear a chunk of speech again in two halves when its text is far too short.
+
+        Whisper sometimes returns a word or two for a whole chunk of speech
+        (28 Dec 2026: a 30 s first chunk with about 24 s of talking came back
+        as "The", and only the last 12 s of the dictation pasted; 18 of 336
+        long dictations on that laptop lost most of their first chunk). The
+        first chunk has no context, so the unprompted re-hear never ran for
+        it, and hearing the same audio the same way again gives the same
+        answer. The halves are cut at a pause near the middle and each heard
+        on its own; their text is kept only when clearly fuller
+        (prefer_fuller_chunk_text) and not a loop. Logs counts, never words.
+        """
+        from wayfinder.core.chunking import (
+            chunk_text_looks_looped,
+            chunk_text_looks_truncated,
+            prefer_fuller_chunk_text,
+        )
+
+        if not chunk_text_looks_truncated(text, get_wav_duration_seconds(chunk_path)):
+            return text
+        halves = split_wav_at_pause(chunk_path)
+        if not halves:
+            return text
+        parts, raws = [], []
+        try:
+            for half in halves:
+                raw = []
+                parts.append(transcribe_with_config(
+                    half, asr_cfg, context="", skip_post_processing=True,
+                    request_token=request_token, raw_out=raw,
+                ).strip())
+                # The loop check reads the backend's own text: the default
+                # cleanup already collapses a loop to its first sentence,
+                # which then passes for ordinary speech (Sol loop r1).
+                raws.append(raw[0] if raw else parts[-1])
+        finally:
+            for half in halves:
+                try:
+                    os.remove(half)
+                except OSError:
+                    pass
+        from wayfinder.core.transcriber import WhisperServerBackend
+
+        # A retirement while the halves were heard: none of it is trusted.
+        WhisperServerBackend._check_not_abandoned(request_token)
+        joined = " ".join(part for part in parts if part)
+        before = len(text.split())
+        if any(chunk_text_looks_looped(raw) for raw in raws):
+            self.log(f"✂ Chunk {chunk_index + 1} heard again in halves; "
+                     f"they looped, kept the original ({before} words)")
+            return text
+        if prefer_fuller_chunk_text(text, joined) is not joined:
+            self.log(f"✂ Chunk {chunk_index + 1} heard again in halves; "
+                     f"kept the original ({before} words)")
+            return text
+        self.log(f"✂ Chunk {chunk_index + 1} heard again in halves "
+                 f"({before} → {len(joined.split())} words)")
+        return joined
+
     def _transcribe_chunk(self, chunk_path: str, chunk_index: int, gen=None, store=None):
         """Transcribe a single chunk in the background."""
         if store is None:
@@ -25390,6 +25450,17 @@ class WayfinderApp(ctk.CTk):
                         self.log(f"↻ Chunk {chunk_index + 1} re-heard without context "
                                  f"({len(text.split())} → {len(fuller.split())} words)")
                     text = fuller
+            # Still far too short for a chunk of speech, first chunk included
+            # (it has no context, so the re-hear above never runs for it):
+            # hear it again in two halves. Not for noise (a prompt-free split
+            # of a fan or hum invites invented words) nor for a chunk the echo
+            # guard already settled (Sol echo r3). Windows only for now: that
+            # is where it was seen and measured.
+            if (IS_WINDOWS and not IS_MACOS
+                    and not raw_session and not echo_checked and not noise
+                    and activity is not None and activity.verdict == "speech"):
+                text = WayfinderApp._rehear_short_chunk_in_halves(
+                    self, chunk_path, chunk_index, text, asr_cfg, request_token)
             # Write into this session's private store — never touches a newer session's list.
             with self.chunk_transcription_lock:
                 while len(store) <= chunk_index:
