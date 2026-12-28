@@ -717,9 +717,11 @@ def test_kde_forgets_the_shortcuts_modifiers_before_the_text(portal_ready, monke
     ([True, False], True),                  # one tap did it
     ([True, None], True),                   # KWin stopped saying: as before
     ([True, True, False], True),            # the slower tap did it
+    ([True, True, None], True),             # KWin stopped saying after it
     ([True, True, True], False),            # still held: nothing typed
     ([None], True),                         # nothing to ask: one tap, no wait
-], ids=["cleared", "cannot tell after", "second tap", "still held", "cannot tell"])
+], ids=["cleared", "cannot tell after", "second tap", "cannot tell after two", "still held",
+        "cannot tell"])
 def test_a_key_still_held_after_the_tap_is_not_typed_into(portal_ready, monkeypatch,
                                                           answers, typed):
     """A late echo of the on-screen keyboard put the modifier back after the tap:
@@ -732,15 +734,17 @@ def test_a_key_still_held_after_the_tap_is_not_typed_into(portal_ready, monkeypa
     monkeypatch.setattr(portal_ready, "clear_modifiers",
                         lambda settle_s=None: events.append(("tap", settle_s)))
     monkeypatch.setattr(injector.time, "sleep", events.append)
+    monkeypatch.setattr(injector, "_require_modifier_release",
+                        lambda *_a: events.append("hands off"))
     monkeypatch.setattr(injector, "_fallback_after_portal_error",
                         lambda err: pytest.fail(f"another tool would type it: {err}"))
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
     wait, slow = injector._MODIFIER_ECHO_S, injector._SLOW_TAP_SETTLE_S
-    want = ["ask", ("tap", None)]
+    want = ["hands off", "ask", ("tap", None)]
     if answers[0]:
-        want += [wait, "ask"]
+        want += [wait, "hands off", "ask"]
     if answers[1:2] == [True]:
-        want += [("tap", slow), wait, "ask"]
+        want += [("tap", slow), wait, "hands off", "ask"]
     if typed:
         injector._inject_text_type_linux("Our bus")
     else:
@@ -750,6 +754,34 @@ def test_a_key_still_held_after_the_tap_is_not_typed_into(portal_ready, monkeypa
     assert events == want and not left
     assert [t for t, _delay in portal_ready.typed] == (["Our bus"] if typed else [])
     assert wait >= 0.25 and slow >= 0.3     # longer than the latest echo measured
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["cleared", "still held"])
+def test_an_email_paste_takes_a_stuck_key_off_first(portal_ready, monkeypatch, held):
+    """An email is pasted, not typed: with Alt stuck, Ctrl+V pasted nothing and
+    Aura blamed the window for taking no paste."""
+    import wayfinder.core.injector as injector
+    from wayfinder.core import kwin_keys
+    answers = [True] if not held else [True, True, True]
+    monkeypatch.setattr(kwin_keys, "stuck_modifiers",
+                        lambda *_a: answers.pop(0) if answers else False)
+    monkeypatch.setattr(injector, "_MODIFIER_ECHO_S", 0)
+    monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")
+    clipboard = {"text": "user's url"}
+    monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_READ", lambda *_a: clipboard["text"])
+    monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE",
+                        lambda t, **_k: clipboard.update(text=t) or True)
+    monkeypatch.setattr(injector, "_PORTAL_PASTE_SETTLE_S", 0)
+    monkeypatch.setattr(injector, "_PORTAL_RESTORE_AFTER_S", 0)
+    mail = "Hi Sam,\n\nSee you then."
+    if held:
+        with pytest.raises(injector.InjectionError, match="nothing was typed"):
+            injector.inject_text_with_line_breaks(mail, "Hi Sam, See you then.")
+        assert portal_ready.pressed == [] and portal_ready.typed == []
+    else:
+        injector.inject_text_with_line_breaks(mail, "Hi Sam, See you then.")
+        assert portal_ready.pressed == ["ctrl+v"] and portal_ready.cleared_before == []
+    assert clipboard["text"] == "user's url"
 
 
 def test_the_slower_tap_gives_each_step_the_time(monkeypatch):
@@ -774,6 +806,7 @@ def test_the_held_key_message_reaches_the_user_outside_the_window(monkeypatch):
     monkeypatch.setattr(kwin_keys, "stuck_modifiers", lambda *_a: True)
     monkeypatch.setattr(pk, "keyboard", lambda: _Keyboard())
     monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(injector, "_require_modifier_release", lambda *_a: None)
     with pytest.raises(injector.InjectionError) as e:
         injector._take_off_modifiers(True)
     banners, told, done = [], [], threading.Event()

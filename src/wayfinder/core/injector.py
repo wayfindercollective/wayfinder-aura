@@ -1894,13 +1894,17 @@ def _take_off_modifiers(stuck: "bool | None") -> None:
     keyboard.clear_modifiers()
     if not stuck:   # KWin would not say, so there is nothing to ask again
         return
-    time.sleep(_MODIFIER_ECHO_S)
-    if not kwin_keys.stuck_modifiers():
+
+    def still_held():
+        time.sleep(_MODIFIER_ECHO_S)
+        _require_modifier_release()   # a key really held meanwhile is not a stuck one
+        return kwin_keys.stuck_modifiers()
+
+    if not still_held():
         return
     print("[INJECT] a modifier is still held: tapping again, slower", flush=True)
     keyboard.clear_modifiers(_SLOW_TAP_SETTLE_S)
-    time.sleep(_MODIFIER_ECHO_S)
-    if not kwin_keys.stuck_modifiers():
+    if not still_held():
         return
     err = InjectionError(
         "KDE still counts Ctrl, Alt or Super as held, so nothing was typed. Tap "
@@ -1909,26 +1913,36 @@ def _take_off_modifiers(stuck: "bool | None") -> None:
     raise err
 
 
-def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
-    """Type through the RemoteDesktop portal (see core/portal_keyboard.py)."""
+def _clear_stuck_modifiers() -> None:
+    """Before Aura's own keys: take off modifiers KDE counts as held with none down.
+
+    Only when KWin counts one as held, or cannot say: a tap of Alt is a key
+    press in somebody else's window.
+    """
     from ..utils.platform import is_kde
     from . import kwin_keys, portal_keyboard
+
+    stuck = kwin_keys.stuck_modifiers() if is_kde() else False
+    if stuck is False:
+        return
+    print("[INJECT] clearing modifiers: "
+          + ("KDE counts one as held" if stuck else "KDE would not say"), flush=True)
+    try:
+        _take_off_modifiers(stuck)
+    except portal_keyboard.PortalKeyboardError as e:
+        raise _portal_key_error(e) from e
+
+
+def _inject_text_portal(text: str, typing_speed: str = "instant") -> None:
+    """Type through the RemoteDesktop portal (see core/portal_keyboard.py)."""
+    from . import portal_keyboard
 
     key_delay = TYPING_SPEEDS.get(typing_speed, (2, 2))[0]
     text = fold_typography_for_typing(text)
     _require_modifier_release()
     layout = portal_keyboard.X11Layout()
     try:
-        # Only when KWin counts one as held, or cannot say: a tap of Alt is a
-        # key press in somebody else's window.
-        stuck = kwin_keys.stuck_modifiers() if is_kde() else False
-        if stuck is not False:
-            print("[INJECT] clearing modifiers: "
-                  + ("KDE counts one as held" if stuck else "KDE would not say"), flush=True)
-            try:
-                _take_off_modifiers(stuck)
-            except portal_keyboard.PortalKeyboardError as e:
-                raise _portal_key_error(e) from e
+        _clear_stuck_modifiers()
         missing = portal_keyboard.untypeable_chars(text, layout) if layout.available else set()
         if missing:
             if _PORTAL_CLIPBOARD_WRITE is not None:
@@ -2009,6 +2023,7 @@ def _send_ctrl_v_linux(tool: str) -> None:
     # behavior) — same XWayland --clearmodifiers gap as the type path.
     _require_modifier_release()
     if tool == "portal":
+        _clear_stuck_modifiers()   # an email is pasted: Alt+Ctrl+V pastes nothing
         _portal_press("ctrl+v")
         return
     if tool == "xdotool":

@@ -173,9 +173,13 @@ Sentences that arrived whole, Alt or Ctrl stuck, on 6.7.6 and 6.8.4 together:
 | Echo late by | One tap | Ask again, then tap slower |
 | --- | --- | --- |
 | none | all | all |
-| 0.1 s | none | 16 of 16 |
-| 0.25 s | none | 16 of 16 |
+| 0.1 s | 0 of 4 | 16 of 16 |
+| 0.25 s | 0 of 16 | 16 of 16 |
 | 0.45 s | none | none, and Aura says nothing was typed |
+
+At 0.1 s the one-tap runs mostly could not be set up, the key being stuck from
+the run before, so only 4 count. An email paste gets the same check before its
+Ctrl+V.
 
 An echo later than the 0.3 s Aura waits for it (0.8 s in the test) still loses
 the text unnoticed. The latest seen on a busy desktop was about 0.1 s.
