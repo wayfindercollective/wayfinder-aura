@@ -881,8 +881,13 @@ class WhisperCppBackend(TranscriptionBackend):
                 # out, NOT that the GPU hung — so it must NOT memoize CPU fallback
                 # (that would poison GPU health for every future dictation). Bail
                 # cleanly instead of degrading global state on a false signal.
-                if (deadline is not None and attempt_timeout < limit
-                        or helper_budget_shortened(exc, limit)):
+                slow_start = (deadline is not None and attempt_timeout < limit
+                              or helper_budget_shortened(exc, limit))
+                if slow_start and time_for_cpu and exc.execution_budget >= limit / 2:
+                    # The GPU still had most of its time. Blamed wrongly, it is tested
+                    # again in 60 s; let off wrongly, it costs every dictation the wait.
+                    slow_start = False
+                if slow_start:
                     if time_for_cpu:   # a slow program start (a virus scan) ate the limit
                         WhisperServerBackend._check_not_abandoned(abandoned_at)
                         continue

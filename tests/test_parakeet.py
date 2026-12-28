@@ -305,15 +305,12 @@ def test_a_hung_graphics_card_costs_one_wait_and_no_dictation(install, monkeypat
         f'echo "$*" >> "{calls}"\n'
         'case " $* " in *" -ng "*) echo "cpu words";; *) exec sleep 30;; esac\n')
     # The app's 120 s timer and the GPU's 45 s limit, scaled down.
-    monkeypatch.setattr(ParakeetCppBackend, "GPU_ATTEMPT_LIMIT", 3.0)
-    # Scaled down too, a start 0.15 s late counts as slow and is not held against
-    # the card (tested below). A busy computer needs longer than that.
-    monkeypatch.setattr(transcriber, "helper_budget_shortened", lambda *_a, **_kw: False)
-    install.config["timeout"] = 8
+    monkeypatch.setattr(ParakeetCppBackend, "GPU_ATTEMPT_LIMIT", 4.0)
+    install.config["timeout"] = 10
     backend = get_backend(install.config)
 
     def dictate():
-        app_timer = threading.Timer(6, WhisperServerBackend.abandon_requests)
+        app_timer = threading.Timer(8, WhisperServerBackend.abandon_requests)
         app_timer.start()
         try:
             with transcriber.dictation_requests(WhisperServerBackend.request_token()):
@@ -347,12 +344,18 @@ def test_the_gpu_attempt_gives_up_a_minute_before_the_apps_timer(
     assert cpu == 120 + 15 * transcriber.extra_windows(seconds)
 
 
-def test_a_graphics_card_run_that_used_its_whole_limit_falls_back(install, monkeypatch, audio):
+@pytest.mark.parametrize("had", [44.9, 43.0, 22.5])
+def test_a_graphics_card_that_had_half_its_time_or_more_is_remembered(
+        install, monkeypatch, audio, had):
+    """A frozen card and slow program starts (a virus scan) together must not
+    cost every dictation the 45 s."""
     licence(monkeypatch, *ULTRA)
     hung = subprocess.TimeoutExpired("parakeet-cli", 45)
-    hung.execution_budget = 44.9   # what run_tracked records: it had all 45 s
-    Runs(monkeypatch, hung, done("on the processor\n"))
-    assert get_backend(install.config).transcribe(audio) == "on the processor"
+    hung.execution_budget = had   # what run_tracked records: its share of the 45 s
+    runs = Runs(monkeypatch, hung, done("on the processor\n"))
+    for _ in range(2):
+        assert get_backend(install.config).transcribe(audio) == "on the processor"
+    assert [cmd[-1] == "-ng" for cmd, _kwargs in runs.calls] == [False, True, True]
 
 
 def slow_start(ate):
