@@ -319,12 +319,12 @@ class SmoothScrollableFrame(ctk.CTkScrollableFrame):
 
 # Model recommendations for post-processing (based on testing)
 MODEL_RECOMMENDATIONS = """
-✅ Styles (Professional, Casual, Dev, Personal):
+✅ Styles (Email, Coding, Text, Personal):
   • qwen3:4b — ⭐ Best overall (most reliable in every style we tested; Ultra)
 
 ✅ Normal needs no model — it removes um/uh instantly.
   • gemma3:1b — Fast; fine for Normal, but rewords technical terms in styles
-  • qwen3.5:2b — Leaves text largely unchanged; Normal only
+  • qwen3.5:2b — Good for Email, Coding and Text; no Personal or Strong
 
 ⚠️ Use with caution:
   • phi3:mini — Rewrites in standard mode (use strong/caricature only)

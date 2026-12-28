@@ -58,9 +58,9 @@ ICONS = [
     "pen-line",         # sidebar: Style
     "history",          # sidebar: History
     "mic",              # tone: minimal
-    "briefcase",        # tone: professional
-    "message-circle",   # tone: casual
-    "terminal",         # tone: dev
+    "mail",             # tone: professional (Email)
+    "message-circle",   # tone: casual (Text)
+    "terminal",         # tone: dev (Coding)
     "sparkles",         # tone: personal
     "download",         # model download affordance
     "check",            # generic confirm

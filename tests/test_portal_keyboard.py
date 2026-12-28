@@ -920,10 +920,10 @@ class _TkLike:
     def after(self, _ms, fn):
         fn()
 
-    def clipboard_get(self):
+    def clipboard_get(self, type=None):
         if self._error:
             raise self._error
-        return self._clipboard
+        return self.kinds[type] if type else self._clipboard
 
     def clipboard_clear(self):
         self._clipboard = ""
@@ -940,6 +940,9 @@ def test_app_clipboard_reader_runs_on_the_tk_side():
     read = wm.WayfinderApp._get_clipboard_from_worker
     assert read(_TkLike("https://example.org")) == "https://example.org"
     assert read(_TkLike(error=RuntimeError("CLIPBOARD selection doesn't exist"))) is None
+    copied = _TkLike("https://example.org")
+    copied.kinds = {"TARGETS": "image/png"}
+    assert read(copied, "TARGETS") == "image/png"
 
 
 def _start_portal(monkeypatch, offered):

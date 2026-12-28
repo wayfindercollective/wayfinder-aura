@@ -14,6 +14,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Optional, Dict, Any
 
+from wayfinder.core import modes
 from wayfinder.core.transcriber import (
     RequestAbandoned, _dictation_cancelled, _retired_dictation, dictating_english,
 )
@@ -51,9 +52,9 @@ class PostProcessingError(Exception):
 #
 # The new system has 5 presets that cycle via hotkey:
 #   1. Minimal - Universal cleanup, just removes um/uh/ah (no style applied)
-#   2. Professional - Clean + business-appropriate tone
-#   3. Casual - Clean + relaxed texting style  
-#   4. AI Prompt - Clean + formatted for AI assistants
+#   2. Email (id: professional) - greeting, paragraphs, lists, sign-off
+#   3. Text (id: casual) - short, casual, no final period
+#   4. Coding (id: dev) - file names, flags and identifiers as typed
 #   5. Personal - Clean + user's learned speech patterns
 #
 # Each styled preset (2-5) has two intensities:
@@ -670,9 +671,9 @@ def get_upgrade_suggestion_for_intensity(intensity: str) -> Dict[str, Any]:
             "recommended_models": [
                 {"name": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf", "type": "gguf", "description": "4B - reliable in every style (Ultra)"},
                 {"name": "google_gemma-3-1b-it-Q4_K_M.gguf", "type": "gguf", "description": "Fast; changed meaning in styles, Normal only"},
-                {"name": "Qwen3.5-2B-Q4_K_M.gguf", "type": "gguf", "description": "Leaves text almost unchanged, Normal only"},
+                {"name": "Qwen3.5-2B-Q4_K_M.gguf", "type": "gguf", "description": "Email, Coding and Text; no Personal or Strong"},
             ],
-            "message": "Styles need Qwen3 4B (Ultra); the 1-2B models are for Normal only.",
+            "message": "Qwen3 4B (Ultra) does every style; Qwen 3.5 2B does Email, Coding and Text.",
         }
     else:  # light
         return {
@@ -702,13 +703,19 @@ _SMALL_MODEL_STYLE_GAPS = frozenset(
 STYLE_SUPPORT: Dict[str, Dict[str, Any]] = {
     "gemma-3-1b": {"name": "Gemma 3 1B", "unsupported": _SMALL_MODEL_STYLE_GAPS,
                    "better": "Qwen3 4B"},
-    "qwen3.5-2b": {"name": "Qwen 3.5 2B", "unsupported": _SMALL_MODEL_STYLE_GAPS,
+    # Email, Coding and Text run on it since the worked-example prompts
+    # (docs/MODES-2026-12-27.md). Personal and Strong still need the larger model.
+    "qwen3.5-2b": {"name": "Qwen 3.5 2B",
+                   "unsupported": (("personal", "standard"),) + tuple(
+                       (tone, "strong") for tone in ("professional", "casual", "dev", "personal")),
                    "better": "Qwen3 4B"},
 }
 
 STYLE_IDS = ("minimal", "professional", "casual", "dev", "personal")
-STYLE_NAMES = {"minimal": "Normal", "professional": "Professional", "casual": "Casual",
-               "dev": "Dev", "personal": "Personal"}
+# The ids are what configs and scripts store; only the names people see changed
+# when Professional, Dev and Casual became Email, Coding and Text.
+STYLE_NAMES = {"minimal": "Normal", "professional": "Email", "casual": "Text",
+               "dev": "Coding", "personal": "Personal"}
 
 
 def _cleanup_model_name(config: dict) -> tuple[str, str]:
@@ -758,7 +765,7 @@ def style_availability(config: dict, check_model_file: bool = True) -> Dict[str,
             if not config.get("post_processing_enabled", True):
                 reason = "Turn on Post-Processing in Settings to use styles."
             elif model_missing:
-                reason = "Download a cleanup model in Settings → Models & Processing (Qwen3 4B for styles)."
+                reason = "Download a cleanup model in Settings → Models & Processing (Qwen3 4B is best)."
             elif intensity == "strong" and not strong_ok:
                 reason = f"Strong needs a larger model than {pretty} (Qwen3 4B or cloud)."
             elif support and (tone, intensity) in support.get("unsupported", ()):
@@ -787,6 +794,28 @@ def effective_style(config: dict) -> tuple[str, str, Optional[str]]:
     if intensity == "strong" and table[tone]["standard"][0]:
         return tone, "standard", reason
     return "minimal", "standard", reason
+
+
+def keeps_line_breaks(config: dict) -> bool:
+    """Whether line breaks in a finished dictation were put there on purpose.
+
+    Only Email lays text out, and it flattens what the recognizer heard first.
+    Everywhere else a line break is a stray that must never reach a chat box or
+    a terminal as Enter. Any doubt (no license answer, Raw Transcript, cleanup
+    off, a style that falls back) counts as no.
+    """
+    if config.get("raw_transcription") or not config.get("post_processing_enabled", True):
+        return False
+    if config.get("caricature_mode"):
+        return False
+    try:
+        from ..license import get_feature_gate
+        if not get_feature_gate().has_feature("tone_system"):
+            return False
+    except Exception:
+        return False
+    tone, intensity, _note = effective_style(config)
+    return modes.mode_for(tone, intensity) == "email"
 
 
 def check_settings_compatibility(config: dict) -> Dict[str, Any]:
@@ -1004,6 +1033,13 @@ _NORMAL_REPEAT_RE = re.compile(
     r"\b(the|a|an|to|and|of|i|it|in|on|we|you|my|is)(\s+\1\b)+", re.IGNORECASE)
 
 
+# "Hi Sarah, um, the pricing works": the comma after a greeting is not the
+# filler's own, so it stays when the filler goes.
+_GREETING_FILLER_RE = re.compile(
+    r"^(\s*(?i:hi|hey|hello|dear|good (?:morning|afternoon|evening))(?: [A-Z][\w.'-]*){0,3}),\s*"
+    r"(?:(?i:um+|uhm+|uh+|erm+|hmm+)\s*,\s*)+")
+
+
 def normal_filler_removal(text: str, english: bool = True) -> str:
     """Normal style: remove um/uh-type sounds and doubled small words. Instant,
     deterministic, and needs no cleanup model.
@@ -1018,7 +1054,7 @@ def normal_filler_removal(text: str, english: bool = True) -> str:
     if not text or not text.strip():
         return text
     first_alpha = re.search(r"[A-Za-z]", text)
-    out = text
+    out = _GREETING_FILLER_RE.sub(r"\1, ", text) if english else text
     for pattern, repl in _NORMAL_STEPS if english else _OTHER_STEPS:
         out = pattern.sub(repl, out)
     if english:
@@ -1644,6 +1680,10 @@ def build_prompt(text: str, config: dict, apply_compatibility: bool = True) -> t
     
     # === STYLED PROCESSING ===
     
+    mode = modes.mode_for(tone, intensity)
+    if mode and backend in CLOUD_BACKENDS:
+        return modes.flat_prompt(mode, text, _normalized_custom_vocabulary(config)), compatibility
+
     # Get all the dynamic rules based on tone + intensity
     formatting_rules = get_formatting_rules(tone, intensity)
     filler_rules = get_filler_rules(tone, intensity)
@@ -2249,6 +2289,19 @@ _CHAT_TEMPLATE_MODELS: Dict[str, str] = {
     "googlegemma31bitq4km": "gemma",
 }
 
+# Models measured on Email, Coding and Text (scripts/tone_eval/modes_eval.py).
+# Separate from _CHAT_TEMPLATE_MODELS: Qwen3.5 2B is good at the three modes but
+# was never measured with a template on Strong, Personal or the parody.
+_MODE_MODELS = ("qwenqwen34binstruct2507q4km", "qwen352bq4km")
+
+
+def _runs_modes(model_path: str, setting: str = "auto") -> bool:
+    """Whether this cleanup model runs the worked-example Email, Coding and Text prompts."""
+    if not model_path or str(setting or "auto").strip().lower() == "off":
+        return False
+    return chat_template_key(model_path) in _MODE_MODELS
+
+
 _ECHO_TOKEN_RE = re.compile(r"[a-z0-9']+")
 
 
@@ -2456,6 +2509,9 @@ class LlamaCppCliBackend(PostProcessorBackend):
         # eval-only probe all agree on the prompt shape.
         self.chat_template_setting = chat_template
         self.template = _chat_template_for(self.model_path, chat_template)
+        # "email", "coding" or "text" when this style runs as a mode on this model.
+        self.mode = (modes.mode_for(self.output_tone, self.intensity)
+                     if _runs_modes(self.model_path, chat_template) else None)
         # Residency policy for the llama-server fast path (config:
         # llama_cpp_residency). force_subprocess still wins over all of it — the
         # eval harness relies on that to pin the deterministic one-shot path.
@@ -2829,6 +2885,10 @@ class LlamaCppCliBackend(PostProcessorBackend):
         18 corpus samples and burned the entire token budget. llama-simple has no
         sampling flags, so this is only expressible here.
         """
+        if getattr(self, "mode", None):
+            # Copying what was said IS repetition: a penalty makes the model
+            # swap a repeated name or path for something else.
+            return {"temperature": 0.0, "repeat_penalty": 1.0, "repeat_last_n": 0, "top_p": 1.0}
         if self.intensity == "caricature":
             return {"temperature": max(self.temperature, 0.8),
                     "repeat_penalty": 1.15, "repeat_last_n": 128, "top_p": 0.95}
@@ -3088,6 +3148,14 @@ class LlamaCppCliBackend(PostProcessorBackend):
         # None, which keeps the raw prompt byte-identical to the historical one.
         text = strip_control_atoms(text, template)
 
+        mode = getattr(self, "mode", None)
+        if mode and mode == modes.mode_for(tone, intensity):
+            atoms = _CHAT_TEMPLATES["chatml"]
+            return modes.chatml_prompt(
+                modes.chat_turns(mode, strip_control_atoms(text, atoms),
+                                 [strip_control_atoms(t, atoms) for t in self.custom_vocabulary]),
+                skip_thinking=getattr(self, "is_reasoning", False))
+
         if tone == "minimal" and intensity != "caricature":
             # Minimal: just remove um/uh/ah - use clear instruction format
             prompt = f"""Task: Remove only filler sounds (um, uh, ah, er) from the text below. Keep every other word and the original order. Output ONLY the cleaned text, nothing else.
@@ -3164,7 +3232,27 @@ Cleaned text:"""
             prompt += "<think>\n\n</think>\n"
         return prompt
     
-    def process(self, text: str, prompt_template: str) -> str:
+    def _process_pieces(self, parts: list, prompt_template: str) -> str:
+        """A dictation too long for one prompt, one piece after another.
+
+        All pieces share the time limit of a single cleanup; a piece that would
+        start after it is typed as said, so the end of a long dictation is never
+        lost to the watchdog.
+        """
+        import time
+
+        ends = time.monotonic() + self.CLEANUP_TOTAL_BUDGET
+        done, slowest = [], 0.0
+        for part in parts:
+            started = time.monotonic()
+            if started + slowest >= ends:
+                done.append(part)
+                continue
+            done.append(self.process(part, prompt_template, _deadline=ends))
+            slowest = max(slowest, time.monotonic() - started)
+        return modes.join_pieces(self.mode, parts, done)
+
+    def process(self, text: str, prompt_template: str, _deadline: Optional[float] = None) -> str:
         """
         Process text using llama.cpp CLI (llama-simple).
         
@@ -3191,6 +3279,11 @@ Cleaned text:"""
         
         if not text or not text.strip():
             return text
+
+        if getattr(self, "mode", None):
+            parts = modes.pieces(text)
+            if len(parts) > 1:
+                return self._process_pieces(parts, prompt_template)
         
         try:
             # Route by the explicit tone threaded in from config. This is the fix
@@ -3227,6 +3320,8 @@ Cleaned text:"""
             start_time = time.time()
             # One deadline for the whole attempt, shared by every rung below.
             overall_deadline = time.monotonic() + self.CLEANUP_TOTAL_BUDGET
+            if _deadline is not None:
+                overall_deadline = min(overall_deadline, _deadline)
 
             # Fast path: resident in-process model (instant after warm-up). Reuses
             # the EXACT same compact prompt + extraction as the subprocess path, so
@@ -3320,6 +3415,8 @@ Cleaned text:"""
                 )
                 if served.get("stop_type") == "limit":
                     print("[Post-processing] \u26a0 generation hit the token cap")
+                    if getattr(self, "mode", None):
+                        return text   # it ran on or stopped halfway: neither is the message
                 spawned = served.get("_spawned_ngl")
                 mode = ("server-GPU" if spawned else "server-CPU") if spawned is not None \
                     else "server"
@@ -3387,7 +3484,13 @@ Cleaned text:"""
             # both halves are wrong. Measured over the 198-row matrix, faithful
             # strong rewrites reach 14% and unrelated text reaches 100%.)
             guard_threshold = self._guard_threshold()
-            if self.intensity != "caricature" and is_hallucination(
+            if getattr(self, "mode", None):
+                if self.mode == "email":
+                    cleaned = modes.only_said(text, cleaned)
+                if not modes.trustworthy(text, cleaned):
+                    print("[Post-processing] ⚠ Model changed the message - using original text")
+                    return text
+            elif self.intensity != "caricature" and is_hallucination(
                 text, cleaned, model_name=Path(self.model_path).stem, threshold=guard_threshold
             ):
                 print("[Post-processing] ⚠ Model hallucinated - using original text")
@@ -3428,6 +3531,15 @@ Cleaned text:"""
         # Primary: split on the exact prompt. Verified verbatim (including literal
         # special tokens) on llama-simple, llama-simple-cpu and resident echo=True.
         idx = stdout.find(prompt)
+        mode = getattr(self, "mode", None)
+        if mode:
+            # Email's line breaks are the point, so none of the single-line
+            # handling below applies.
+            head = _CHAT_TEMPLATES["chatml"][2]
+            start = idx + len(prompt) if idx != -1 else stdout.rfind(head) + len(head)
+            if start < len(head):
+                return ""   # no answer boundary: the caller types what was said
+            return modes.finish(mode, modes.extract(stdout[start:]))
         if idx != -1:
             gen = stdout[idx + len(prompt):]
         elif template:
@@ -4408,6 +4520,16 @@ def _process_with_config(text: str, config: dict) -> str:
     if not config.get("post_processing_enabled", True):
         return text
 
+    english = dictating_english(config)
+    mode = None if config.get("caricature_mode") else modes.mode_for(
+        tone, "strong" if config.get("strong_mode") else "standard")
+    if mode:
+        text = modes.prepare(mode, text, english=english)
+
+    def as_said() -> str:
+        """What is typed when the model can't be used: the speaker's words, tidied by rules."""
+        return modes.finish(mode, normal_filler_removal(text, english=english), english) if mode else text
+
     # === SHORT INPUT BYPASS: Skip LLM for ULTRA-short text only ===
     # Small models can hallucinate on short inputs, but the is_hallucination()
     # guard already falls back to the original text when that happens. The bypass
@@ -4422,7 +4544,7 @@ def _process_with_config(text: str, config: dict) -> str:
     if input_words <= SHORT_INPUT_BYPASS_MAX_WORDS and backend_type == "llama_cpp":
         start_time = time.time()
         # Sounds only: in three words "right" or "so" is what was said ("Turn right.").
-        result = normal_filler_removal(text, english=dictating_english(config))
+        result = as_said() if mode else normal_filler_removal(text, english=english)
         elapsed = time.time() - start_time
         print(f"[Post-processing] ⚡ Short input ({input_words} words) — regex cleanup in {elapsed*1000:.1f}ms")
         return result
@@ -4461,7 +4583,7 @@ def _process_with_config(text: str, config: dict) -> str:
                     print(f"[Post-processing] ⚠ llama.cpp: No model selected - download one from Settings")
                 else:
                     print(f"[Post-processing] ⚠ llama.cpp: Model not found at {model_path}")
-            return text
+            return as_said()
         
         # Get timing info
         tone = config.get("output_tone", "professional")
@@ -4487,9 +4609,17 @@ def _process_with_config(text: str, config: dict) -> str:
         result = backend.process(text, prompt)
         elapsed = time.time() - start_time
 
+        if mode and backend_type in CLOUD_BACKENDS:   # the local backend checks its own
+            result = modes.extract(result)
+            if mode == "email":
+                result = modes.only_said(text, result)
+            if not modes.trustworthy(text, result):
+                print("[Post-processing] ⚠ Model changed the message; typing your words")
+                return as_said()
+
         if model_added_meta(result):
             print("[Post-processing] ⚠ Model added its own notes; typing your words")
-            return text
+            return as_said()
 
         # Strip trailing LLM self-annotations in parentheses
         # Small models add commentary like "(no filler words, correct grammar)"
@@ -4499,7 +4629,11 @@ def _process_with_config(text: str, config: dict) -> str:
         # Deterministic repairs a small model tends to leave behind (fillers,
         # split contractions, shouted words). Caricature is meant to be loud.
         if not _prompt_is_caricature(prompt):
-            repaired = post_llm_hygiene(result, text, english=dictating_english(config))
+            # Line by line: the repairs join words across a line break otherwise.
+            repaired = "\n".join(
+                post_llm_hygiene(line, text, english=english) for line in result.split("\n"))
+            if mode:
+                repaired = modes.finish(mode, repaired, english)
             if repaired != result:
                 print("[Post-processing] 🧹 Post-LLM hygiene applied")
                 result = repaired
@@ -4516,11 +4650,11 @@ def _process_with_config(text: str, config: dict) -> str:
     except PostProcessingError as e:
         # If post-processing fails, return original text
         print(f"[Post-processing] ✗ Error: {e}")
-        return text
+        return as_said()
     except Exception as e:
         # Catch-all for unexpected errors
         print(f"[Post-processing] ✗ Unexpected error: {e}")
-        return text
+        return as_said()
 
 
 def get_available_backends() -> list:
@@ -4595,9 +4729,9 @@ def get_tone_options() -> list:
     """Get list of available output tones (5 presets)."""
     return [
         {"id": "minimal", "name": "Minimal", "icon": "🎤", "description": "Just removes um/uh. Your exact words."},
-        {"id": "professional", "name": "Professional", "icon": "💼", "description": "Clean, business-appropriate tone"},
-        {"id": "casual", "name": "Casual", "icon": "💬", "description": "Relaxed, texting style"},
-        {"id": "dev", "name": "Dev", "icon": "🖥️", "description": "Developer mode - recognizes git, code, and tech terms"},
+        {"id": "professional", "name": "Email", "icon": "✉️", "description": "Greeting, paragraphs, lists and sign-off laid out for you"},
+        {"id": "casual", "name": "Text", "icon": "💬", "description": "Short and casual, the way you text"},
+        {"id": "dev", "name": "Coding", "icon": "🖥️", "description": "File names, commands and code terms written as you would type them"},
         {"id": "personal", "name": "Personal", "icon": "✨", "description": "Your learned speech patterns"},
     ]
 
@@ -4717,26 +4851,26 @@ def get_model_recommendation_for_style(style: str, strong_mode: bool = False) ->
     elif style == "dev":
         return {
             "recommended": ["qwen3:4b"],
-            "also_works": [],
-            "avoid": small_gap + ["phi3:mini"],
+            "also_works": ["qwen3.5:2b"],
+            "avoid": [m for m in small_gap if m != "qwen3.5:2b"] + ["phi3:mini"],
             "avoid_reason": small_reason,
-            "message": "Dev keeps code and git terms exactly. Qwen3 4B recommended.",
+            "message": "Coding writes file names, flags and code terms as typed. Qwen3 4B recommended.",
         }
     elif style == "professional":
         return {
             "recommended": ["qwen3:4b"],
-            "also_works": [],
-            "avoid": small_gap + ["phi3:mini"],
+            "also_works": ["qwen3.5:2b"],
+            "avoid": [m for m in small_gap if m != "qwen3.5:2b"] + ["phi3:mini"],
             "avoid_reason": small_reason,
-            "message": "Professional tidies punctuation and slang. Qwen3 4B recommended.",
+            "message": "Email lays out your greeting, paragraphs and sign-off. Qwen3 4B recommended.",
         }
     elif style == "casual":
         return {
             "recommended": ["qwen3:4b"],
-            "also_works": [],
-            "avoid": small_gap + ["phi3:mini"],
+            "also_works": ["qwen3.5:2b"],
+            "avoid": [m for m in small_gap if m != "qwen3.5:2b"] + ["phi3:mini"],
             "avoid_reason": small_reason,
-            "message": "Casual keeps your words with a relaxed feel. Qwen3 4B recommended.",
+            "message": "Text keeps your words short and casual. Qwen3 4B recommended.",
         }
     else:  # personal or unknown
         return {

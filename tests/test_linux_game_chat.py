@@ -141,13 +141,14 @@ def test_games_without_a_chat_profile_paste_and_never_type(monkeypatch, frontmos
     assert any("pasting normally" in line.lower() for line in logs)
 
 
-@pytest.mark.parametrize("frontmost", [
-    (8, "konsole", "Konsole"),
-    (6, "notepad.exe", "Untitled - Notepad"),   # any Wine window has an .exe class
+@pytest.mark.parametrize("frontmost, answer", [
+    ((8, "konsole", "Konsole"), False),
+    # Any Wine window has an .exe class, so this may be a game: one line only.
+    ((6, "notepad.exe", "Untitled - Notepad"), None),
 ])
-def test_ordinary_apps_keep_the_normal_injection(monkeypatch, frontmost):
+def test_ordinary_apps_keep_the_normal_injection(monkeypatch, frontmost, answer):
     wm, app, calls, logs = _linux_app(monkeypatch, frontmost)
-    assert wm.WayfinderApp._inject_into_game_chat(app, "ls", 1) is False
+    assert wm.WayfinderApp._inject_into_game_chat(app, "ls", 1) is answer
     assert calls == []
     assert not any("pasting" in line.lower() for line in logs)
 

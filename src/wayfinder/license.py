@@ -193,7 +193,7 @@ PREMIUM_FEATURES = {
     # tigers (never enforced) and are intentionally free — not listed here.
     "custom_vocabulary": ("Custom Vocabulary", "Add your own terms and names"),
     "voice_profiles": ("Voice Profiles", "Learns your speech patterns for better accuracy"),
-    "tone_system": ("Writing Styles", "Professional, Casual, Dev and Personal writing styles"),
+    "tone_system": ("Writing Styles", "Email, Coding, Text and Personal writing styles"),
     "large_cleanup_models": (
         "Large Cleanup Models",
         "3B+ local LLM cleanup (e.g. Qwen3 4B Instruct) via authenticated model CDN",

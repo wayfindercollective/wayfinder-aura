@@ -109,7 +109,8 @@ def socket_listener(
                     log("✎ Style toggle received via socket")
                     event_queue.put((EventType.STYLE_TOGGLE, None))
                 elif data_str.startswith("style:"):
-                    # Set specific style (style:professional, style:dev, style:casual, style:minimal, style:personal)
+                    # Set specific style (style:email, style:coding, style:text, style:normal, style:personal;
+                    # the old names professional, dev, casual and minimal still work)
                     style = data_str.split(":", 1)[1]
                     log(f"✎ Style set to '{style}' via socket")
                     event_queue.put((EventType.STYLE_TOGGLE, style))
@@ -197,7 +198,7 @@ def send_style(style: Optional[str] = None):
     Send a style command to a running Wayfinder Aura instance.
     
     Args:
-        style: Optional style name ("minimal", "professional", "casual", "dev", "personal").
+        style: Optional style name ("normal", "email", "text", "coding", "personal").
                If None, cycles to the next style.
     
     Returns:

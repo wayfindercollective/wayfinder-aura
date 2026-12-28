@@ -559,15 +559,15 @@ STYLE_PALETTES = {
         color="#8B8B8F",    # app text_secondary (muted gray)
     ),
     "professional": StyleColors(
-        letter="Pro",
+        letter="Email",
         color="#5B8FD4",    # app state_ready (soft brand blue)
     ),
     "casual": StyleColors(
-        letter="Chat",      # Conversational, friendly
+        letter="Text",
         color="#5DD4A8",    # app state_typing (mint)
     ),
     "dev": StyleColors(
-        letter="Dev",
+        letter="Code",
         color="#E5AC2A",    # app accent_yellow (gold)
     ),
     "personal": StyleColors(

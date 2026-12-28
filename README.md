@@ -60,7 +60,7 @@ does not regress the Linux app.
 | 🎙️ **Hotkey dictation** | Right Option on macOS (tap, or hold to talk), Right Alt on Windows, Ctrl+Alt+Space on Linux (configurable); text lands at your cursor |
 | 🔒 **100% local pipeline** | whisper.cpp transcription plus optional llama.cpp cleanup, both on-device |
 | ⚡ **GPU acceleration (Ultra)** | Vulkan on AMD/Intel/NVIDIA with per-machine CPU fallback |
-| 🎨 **Tone presets (Ultra)** | Normal, Professional, Casual, Dev, Personal — cycle with Ctrl+Alt+Enter |
+| 🎨 **Writing styles (Ultra)** | Normal, Email, Text, Coding, Personal — cycle with Ctrl+Alt+Enter |
 | 🎮 **Game-aware** | Single-key hotkeys pause while a GameMode game is registered (Lutris/Steam; AppImage and source installs); Gamer mode keeps Ctrl/Alt shortcuts working |
 | 🖥️ **Glassmorphic overlay** | Always-visible recording status, designed for Wayland |
 | 🎧 **Smart mic handling** | Picker shows exactly the mics your OS sees; selections survive device renumbering |
@@ -225,7 +225,7 @@ python main.py
 3. Your transcript is typed at the cursor. The default Normal style removes
    um/uh and doubled small words instantly, with no model.
 4. With Ultra, press **Ctrl+Alt+Enter** to cycle output styles (Normal →
-   Professional → Casual → Dev → Personal).
+   Email → Text → Coding → Personal).
 
 First run walks you through model download, microphone selection, and — where
 your system allows it — sets up the background typing service with one click,
@@ -247,13 +247,17 @@ them in your desktop's keyboard shortcut settings.
 
 ## Output styles (Ultra)
 
-Normal needs no model. The other styles reword your transcript with a local
-language model, and need Qwen3 4B (a 2.5 GB download):
+Normal needs no model. The other styles use a language model on your own
+computer. Qwen3 4B (a 2.5 GB download) runs all of them; the smaller Qwen 3.5 2B
+runs Email, Text and Coding:
 
 - **Normal** — instantly removes um/uh and doubled small words, no model needed.
-- **Professional** — clean, business-appropriate phrasing.
-- **Casual** — relaxed, texting-style.
-- **Dev** — understands git, code terms, and technical phrasing.
+- **Email** — greeting, paragraphs, lists and sign-off laid out for you, in your
+  own words.
+- **Text** — short and casual, slang kept, no period at the end.
+- **Coding** — for talking to an AI coding assistant: file names, paths, flags and
+  identifiers written as you would type them ("dash dash force" becomes
+  `--force`).
 - **Personal** — learns your speech patterns over time.
 
 Each style has standard and strong intensities. (There may also be a secret

@@ -60,7 +60,7 @@ REGISTRY = [
     "pen-line",
     "history",
     "mic",
-    "briefcase",
+    "mail",
     "message-circle",
     "terminal",
     "sparkles",
@@ -77,7 +77,7 @@ REGISTRY = [
 # in wayfinder_main.py, which stays text-only for logs).
 STYLE_ICONS = {
     "minimal": "mic",
-    "professional": "briefcase",
+    "professional": "mail",
     "casual": "message-circle",
     "dev": "terminal",
     "personal": "sparkles",

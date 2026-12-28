@@ -269,7 +269,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "hotkey_key": _default_hotkey_key,  # Space; Right Option (macOS) / Right Alt (Windows)
     "hotkey_modifiers": _default_hotkey_modifiers,
 
-    # Style toggle hotkey (cycles Minimal → Professional → Casual → Dev → Personal).
+    # Style toggle hotkey (cycles Normal → Email → Text → Coding → Personal).
     # Enter (not a letter): KEY_CODES/display maps carry no letter keys, and
     # Non-macOS Ctrl+Alt+letter chords collide with IDE bindings (e.g. Ctrl+Alt+S).
     "style_toggle_key": _default_style_toggle_key,
@@ -502,7 +502,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     
     # Style settings (5 presets that cycle via hotkey)
     # Minimal cleanup remains Free; the Style workspace/presets are Ultra.
-    "output_tone": "minimal",  # minimal | professional | casual | dev | personal
+    "output_tone": "minimal",  # minimal (Normal) | professional (Email) | casual (Text) | dev (Coding) | personal
     "strong_mode": False,  # When True, allows sentence restructuring. When False, preserves user's words.
     "caricature_mode": False,  # 🎭 Secret easter egg! Unlocked by typing "lol" on Style tab.
     

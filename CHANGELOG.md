@@ -7,6 +7,19 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **Professional, Casual and Dev are now Email, Text and Coding, and they do
+  their job.** Email puts your greeting, paragraphs, lists and sign-off on their
+  own lines, in your own words. Text stays short and casual with no period at
+  the end. Coding writes file names, paths, flags and identifiers the way you
+  would type them. When you correct yourself ("Thursday, no wait, Friday"), only
+  the corrected version is typed. Your saved style carries over. An email is
+  pasted, so its line breaks never press Enter; a terminal or a game gets it on
+  one line. Personal and Strong work as before.
+- **Email, Text and Coding also run on Qwen 3.5 2B.** They needed the larger
+  Qwen3 4B before, and quietly did nothing without it.
+
 ### Fixed
 
 - **Steam Deck Game Mode: dictation into a game works more than once.** Aura left
@@ -27,6 +40,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   Pasting also works now with no clipboard tool installed.
 - **Linux: typing works on systems without the "which" command.** Aura said no
   typing tool was installed when only that small helper was missing.
+- **"Hi Sarah, um, thanks" keeps the comma after the name.** Removing the "um"
+  took it along.
 - **Long dictations no longer lose whole passages.** Aura sent the speech engine
   a short hint with every recording. On recordings longer than 30 seconds that
   hint now and then made the engine skip half a minute of speech without a word.

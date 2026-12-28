@@ -134,6 +134,17 @@ def _flatten_dictation_line_breaks(text: str) -> str:
     return _DICTATION_LINE_BREAKS.sub(" ", text)
 
 
+def _email_layout(text: str, config: dict) -> str:
+    """The text with Email's own line breaks tidied, or "" when it has none to keep."""
+    if "\n" not in text:
+        return ""
+    from wayfinder.core.modes import tidy_line_breaks
+    from wayfinder.core.postprocessor import keeps_line_breaks
+
+    laid_out = tidy_line_breaks(text) if keeps_line_breaks(config) else ""
+    return laid_out if "\n" in laid_out else ""
+
+
 def _footer_tagline(is_macos: bool | None = None, is_windows: bool | None = None) -> str:
     """Settings footer line; names the platform the build was made for."""
     if is_macos is None:
@@ -535,9 +546,9 @@ STYLE_CYCLE = ["minimal", "professional", "casual", "dev", "personal"]
 
 TONE_PROMPTS = {
     "minimal": "Dictation with natural speech.",
-    "professional": "This is a professional dictation with formal language, proper punctuation, and business-appropriate terminology.",
-    "casual": "This is a casual conversation with natural, relaxed language and everyday expressions.",
-    # Dev mode includes vocabulary hints to help recognize git/coding terms
+    "professional": "This is an email, dictated with a greeting, full sentences and a sign-off.",
+    "casual": "This is a casual text message with natural, relaxed language and everyday expressions.",
+    # Coding includes vocabulary hints to help recognize git/coding terms
     "dev": "Developer dictation for coding and git. Terms: main, dev, branch, pull, push, commit, merge, rebase, checkout, stash, diff, log, fetch, clone, fork, repo, PR, issue, Cursor, VS Code, npm, pip, yarn, pnpm, API, JSON, TypeScript, Python, JavaScript, React, function, class, variable, const, let, import, export, async, await, promise, callback, component, props, state, hook, useState, useEffect.",
     "personal": "Natural dictation in the user's personal speaking style.",
 }
@@ -547,11 +558,15 @@ TONE_PROMPTS = {
 # that used to prefix these strings were retired with the icon system.
 STYLE_LABELS = {
     "minimal": "Normal",  # id stays "minimal"; users see "Normal"
-    "professional": "Professional",
-    "casual": "Casual",
-    "dev": "Dev",
+    "professional": "Email",
+    "casual": "Text",
+    "dev": "Coding",
     "personal": "Personal",
 }
+
+# Names scripts can send to the control socket ("style:email"). The ids that
+# older scripts and configs hold keep working.
+STYLE_ALIASES = {"normal": "minimal", "email": "professional", "text": "casual", "coding": "dev"}
 
 
 # === Cleanup residency ===
@@ -2062,7 +2077,7 @@ LLM_GGUF_MODELS = {
         "filename": "Qwen3.5-2B-Q4_K_M.gguf",
         "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
         "cdn_object": "llm/Qwen3.5-2B-Q4_K_M.gguf",
-        "description": "Leaves text almost unchanged in testing, fillers included. Normal already removes um/uh without a model; styles use Qwen3 4B.",
+        "description": "Runs Email, Coding and Text well (22 of 24 test dictations; Qwen3 4B got all 24). No Personal or Strong.",
         "speed": "Very Fast",
         "accuracy": "Fair",
     },
@@ -11187,8 +11202,8 @@ class WayfinderApp(ctk.CTk):
                 "Off: no LLM rewrite; basic artifact cleanup and Normal-style "
                 "um/uh removal can still run.\n"
                 "Raw Transcript above bypasses all Aura text cleanup.\n"
-                "Professional, Casual, Dev and Personal (Ultra) rewrite with a local "
-                "model; Qwen3 4B is the one that does them well."
+                "Email, Coding, Text and Personal (Ultra) use a local cleanup "
+                "model; Qwen3 4B does all of them best."
             ),
         )
         
@@ -11816,9 +11831,9 @@ class WayfinderApp(ctk.CTk):
         # titles were retired with the icon system.
         tones = [
             ("minimal", "Normal", "Removes um/uh when text cleanup is on. Nothing is rewritten."),
-            ("professional", "Professional", "Clean + business-appropriate tone"),
-            ("casual", "Casual", "Clean + relaxed texting style"),
-            ("dev", "Dev", "Developer mode - recognizes git & code terms"),
+            ("professional", STYLE_LABELS["professional"], "Lays out your greeting, paragraphs, lists and sign-off"),
+            ("casual", STYLE_LABELS["casual"], "Short and casual, the way you text"),
+            ("dev", STYLE_LABELS["dev"], "File names, commands and code terms, written as you would type them"),
             ("personal", "Personal", "Clean + your learned speech patterns"),
         ]
 
@@ -12031,7 +12046,7 @@ class WayfinderApp(ctk.CTk):
         
         ctk.CTkLabel(
             hotkey_content,
-            text="Press this key to cycle: Normal → Professional → Casual → Dev → Personal",
+            text="Press this key to cycle: " + " → ".join(STYLE_LABELS[s] for s in STYLE_CYCLE),
             font=(self.font_body[0], self.font_sizes["small"]),
             text_color=COLORS["text_muted"],
         ).pack(anchor="w", padx=16, pady=(0, 4))
@@ -12496,9 +12511,8 @@ class WayfinderApp(ctk.CTk):
                 )
         
         # Log the change
-        tone_labels = {"professional": "Professional", "casual": "Casual", "dev": "Dev", "personal": "Personal"}
         intensity_labels = {"light": "Light", "standard": "Standard", "strong": "Strong"}
-        self.log(f"✎ {tone_labels.get(tone_id, tone_id)} intensity: {intensity_labels.get(intensity_id, intensity_id)}")
+        self.log(f"✎ {STYLE_LABELS.get(tone_id, tone_id)} intensity: {intensity_labels.get(intensity_id, intensity_id)}")
         
         # Update compatibility check
         self._update_compatibility_banner()
@@ -25231,6 +25245,7 @@ class WayfinderApp(ctk.CTk):
             return
 
         # Cycle order + labels live in module-level STYLE_CYCLE / STYLE_LABELS (single source).
+        target_style = STYLE_ALIASES.get(target_style, target_style)
         if target_style and target_style in STYLE_CYCLE:
             # Set specific style
             next_style = target_style
@@ -26453,7 +26468,8 @@ class WayfinderApp(ctk.CTk):
             return
         # Even Raw Transcript is a single-line dictation. A recognizer newline
         # must never turn into Enter or an accidental form submission.
-        text = _flatten_dictation_line_breaks(text)
+        # The one exception is Email, whose line breaks Aura wrote itself.
+        text = _email_layout(text, self.config) or _flatten_dictation_line_breaks(text)
         if not text.strip():
             self.on_error("No speech detected", gen)
             return
@@ -26509,6 +26525,8 @@ class WayfinderApp(ctk.CTk):
         try:
             # Guard this boundary too, including callers that bypass the usual
             # transcription-done handoff. Raw preserves other whitespace.
+            # Email keeps the lines it laid out, for the paste below only.
+            laid_out = _email_layout(text, self.config)
             text = _flatten_dictation_line_breaks(text)
             if not WayfinderApp._raw_session_enabled(self):
                 text = re.sub(r'\s+', ' ', text).strip()
@@ -26580,6 +26598,8 @@ class WayfinderApp(ctk.CTk):
                 if sent:
                     self.event_queue.put((EventType.INJECTION_DONE, (None, gen)))
                     return
+                if sent is None:
+                    laid_out = ""   # a game all the same: its chat takes one line
 
             # Phase 3.2: optional desktop clipboard paste when focus already drifted
             # and the type backend cannot retarget (Wayland ydotool/wtype). Off by
@@ -26601,6 +26621,16 @@ class WayfinderApp(ctk.CTk):
                 )
                 from wayfinder.core.injector import inject_text_clipboard_paste
                 inject_text_clipboard_paste(text, cancelled=retired)
+            elif laid_out and not in_game_mode:
+                from wayfinder.core.injector import inject_text_with_line_breaks
+                note = inject_text_with_line_breaks(
+                    laid_out, text,
+                    typing_speed=str(self.config.get("typing_speed", "instant")),
+                    target_window=fallback_target,
+                    cancelled=retired,
+                )
+                if note:
+                    self.log(f"✉ {note}")
             else:
                 inject_text(
                     text,
@@ -26750,15 +26780,16 @@ class WayfinderApp(ctk.CTk):
             raise InjectionCancelled("the dictation was retired: nothing injected")
         return state["ok"]
 
-    def _get_clipboard_from_worker(self, timeout: float = 1.0) -> "str | None":
+    def _get_clipboard_from_worker(self, kind: str = "", timeout: float = 1.0) -> "str | None":
         """The clipboard's text, read on the Tk thread (None if empty or not
-        text): what the portal paste puts back after Ctrl+V."""
+        text): what the portal paste puts back after Ctrl+V. *kind* asks for
+        something else, such as "TARGETS": the list of what it holds."""
         done = threading.Event()
         value = [None]
 
         def _get():
             try:
-                value[0] = self.clipboard_get()
+                value[0] = self.clipboard_get(**({"type": kind} if kind else {}))
             except Exception:
                 pass
             finally:
@@ -26798,8 +26829,9 @@ class WayfinderApp(ctk.CTk):
         done.wait(timeout)
         return restored[0]
 
-    def _inject_into_game_chat(self, text: str, gen=None) -> bool:
-        """Gamer mode: dictate into a supported game's chat. False = not a game.
+    def _inject_into_game_chat(self, text: str, gen=None) -> "bool | None":
+        """Gamer mode: dictate into a supported game's chat. False = not a game,
+        None = a game that gets the normal delivery.
 
         Runs on the injection worker. Raises (-> INJECTION_ERROR) if the game
         left the foreground mid-send; the text stays on the Dictate tab.
@@ -26827,13 +26859,14 @@ class WayfinderApp(ctk.CTk):
                 if linux and not steam_game:
                     self.log(f"🎮 {app}: {reason} Aura hasn't been "
                              "tested with; typing as usual. See the Games tab.")
-                    return False
+                    return None
                 self.log(f"🎮 {app}: {reason} Aura hasn't been tested "
                          "with; pasting normally. See the Games tab.")
                 if IS_WINDOWS and not IS_MACOS:
                     return self._windows_game_paste_only(text)
                 if linux:
                     return self._linux_game_paste_only(text, pid, gen)
+                return None
             return False
         if profile.caution:
             # Not recommended, but not restricted: the normal paste, with a heads-up.
@@ -26843,7 +26876,7 @@ class WayfinderApp(ctk.CTk):
                 return self._windows_game_paste_only(text)
             if _IS_LINUX and not IS_MACOS:
                 return self._linux_game_paste_only(text, pid, gen)
-            return False
+            return None
         send = bool(self.config.get("game_chat_send", True)) and profile.auto_send
         typed = profile.key in getattr(game_chat, "TYPE_PROFILES", ())
         if typed:

@@ -676,6 +676,63 @@ class TestHappyPath:
         app.pump_events()
         assert injected == ["line one line two end"]
 
+    @pytest.mark.parametrize("game_mode, style_keeps, routes", [
+        (False, True, ["paste"]),   # Email: its own lines, as a paste
+        (True, True, ["type"]),     # a game gets one line, whatever the style
+        (False, False, ["type"]),   # every other style
+    ])
+    def test_email_line_breaks_only_ever_travel_as_a_paste(
+        self, app, monkeypatch, game_mode, style_keeps, routes
+    ):
+        import wayfinder.core.injector as injector
+        import wayfinder.core.postprocessor as postprocessor
+        email, calls = "Hi Bo,\n\nSee you at six.\n\nAnn", []
+        monkeypatch.setattr(postprocessor, "keeps_line_breaks", lambda _cfg: style_keeps)
+        monkeypatch.setattr(injector, "inject_text_with_line_breaks",
+                            lambda text, flat, **_k: calls.append(("paste", text, flat)))
+        monkeypatch.setattr(wayfinder_main, "inject_text",
+                            lambda text, **_k: calls.append(("type", text)))
+        app._game_mode = game_mode
+
+        app.on_transcription_done(email, app.session_generation)
+        app.pump_events()
+
+        flat = "Hi Bo, See you at six. Ann"
+        assert [c[0] for c in calls] == routes
+        assert calls[0][1:] == ((email, flat) if routes == ["paste"] else (flat,))
+        assert app.last_transcription == (email if style_keeps else flat)
+
+    def test_a_game_that_gets_the_normal_delivery_still_gets_one_line(self, app, monkeypatch):
+        import wayfinder.core.injector as injector
+        import wayfinder.core.postprocessor as postprocessor
+        calls = []
+        monkeypatch.setattr(postprocessor, "keeps_line_breaks", lambda _cfg: True)
+        monkeypatch.setattr(injector, "inject_text_with_line_breaks",
+                            lambda text, _flat, **_k: calls.append(("paste", text)) or "")
+        monkeypatch.setattr(wayfinder_main, "inject_text",
+                            lambda text, **_k: calls.append(("type", text)))
+        monkeypatch.setattr(wayfinder_main, "_IS_LINUX", True)
+        app.config["gamer_mode"] = True
+        for answer, expected in ((None, ("type", "Hi Bo, bye.")), (False, ("paste", "Hi Bo,\n\nbye."))):
+            app._inject_into_game_chat = lambda _text, _gen=None, answer=answer: answer
+            app.update_state(AppState.PASTING)
+            app.do_inject("Hi Bo,\n\nbye.", app.session_generation)
+            app.pump_events()
+            assert calls.pop() == expected and not calls
+
+    def test_the_user_reads_how_an_email_went(self, app, monkeypatch):
+        import wayfinder.core.injector as injector
+        import wayfinder.core.postprocessor as postprocessor
+        logs = []
+        monkeypatch.setattr(postprocessor, "keeps_line_breaks", lambda _cfg: True)
+        monkeypatch.setattr(injector, "inject_text_with_line_breaks",
+                            lambda *_a, **_k: "Email typed on one line")
+        monkeypatch.setattr(app, "log", logs.append)
+        app.update_state(AppState.PASTING)
+        app.do_inject("Hi Bo,\n\nbye.", app.session_generation)
+        app.pump_events()
+        assert any("Email typed on one line" in line for line in logs)
+
     def test_raw_transcript_flattens_line_breaks_for_history_and_injection(
         self, app, monkeypatch
     ):

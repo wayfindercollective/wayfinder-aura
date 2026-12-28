@@ -4,13 +4,13 @@ How a post-processing model gets replaced. **Every step here is manual and
 reviewed.** The biweekly scout (`.github/workflows/model-scout.yml`) only
 *reports*; it has no credential that could publish, and it must stay that way.
 
-Current lineup (2026-09):
+Current lineup (2026-12):
 
 | Tier | Model | Tier gate | Why |
 |------|-------|-----------|-----|
 | Light | Gemma 3 1B (`google_gemma-3-1b-it-Q4_K_M.gguf`) | No `requires_feature` | Small and fast, but it changed meaning in every style (docs/EVAL-2026-09-24.md), so styles are greyed out on it |
-| Medium | Qwen 3.5 2B (`Qwen3.5-2B-Q4_K_M.gguf`) | No `requires_feature` | Leaves text almost unchanged; styles greyed out |
-| Heavy | Qwen3 4B Instruct 2507 (`Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf`) | Ultra (`large_cleanup_models`), `recommended` | The only shipped model that does the styles reliably; **no reasoning latency** |
+| Medium | Qwen 3.5 2B (`Qwen3.5-2B-Q4_K_M.gguf`) | No `requires_feature` | Runs Email, Text and Coding since the worked-example prompts (docs/MODES-2026-12-27.md): 39 of 42 held-back and unseen samples; Personal and Strong greyed out |
+| Heavy | Qwen3 4B Instruct 2507 (`Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf`) | Ultra (`large_cleanup_models`), `recommended` | 42 of 42 on the same samples, and the only one that runs Personal and Strong; **no reasoning latency** |
 
 Everyday cleanup needs no model at all: the Normal style removes um/uh in about
 a millisecond (`normal_filler_removal`), and that is all Free runs (owner

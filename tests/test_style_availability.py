@@ -59,7 +59,7 @@ def test_graded_failures_are_unavailable(model, monkeypatch):
         "name": "Tiny Test", "unsupported": {("professional", "standard")}, "better": "Gemma 3 1B"})
     table = P.style_availability(_cfg(model("tinytest-1b.gguf")))
     ok, reason = table["professional"]["standard"]
-    assert ok is False and reason == "Tiny Test can't do Professional reliably — try Gemma 3 1B."
+    assert ok is False and reason == "Tiny Test can't do Email reliably — try Gemma 3 1B."
     assert table["casual"]["standard"] == (True, None)
 
 
@@ -71,13 +71,20 @@ def test_effective_style_falls_back_to_standard_then_normal(model, monkeypatch):
     assert P.effective_style(_cfg(small, output_tone="dev", strong_mode=True))[:2] == ("minimal", "standard")
 
 
-def test_graded_small_models_only_do_normal(model):
-    for name in ("google_gemma-3-1b-it-Q4_K_M.gguf", "Qwen3.5-2B-Q4_K_M.gguf"):
-        table = P.style_availability(_cfg(model(name)))
-        assert table["minimal"]["standard"] == (True, None)
-        for tone in ("professional", "casual", "dev", "personal"):
-            ok, reason = table[tone]["standard"]
-            assert ok is False and "try Qwen3 4B" in reason
+def test_gemma_3_1b_only_does_normal(model):
+    table = P.style_availability(_cfg(model("google_gemma-3-1b-it-Q4_K_M.gguf")))
+    assert table["minimal"]["standard"] == (True, None)
+    for tone in ("professional", "casual", "dev", "personal"):
+        ok, reason = table[tone]["standard"]
+        assert ok is False and "try Qwen3 4B" in reason
+
+
+def test_qwen35_2b_does_email_coding_and_text_only(model):
+    table = P.style_availability(_cfg(model("Qwen3.5-2B-Q4_K_M.gguf")))
+    assert [tone for tone in P.STYLE_IDS if table[tone]["standard"][0]] == [
+        "minimal", "professional", "casual", "dev"]
+    assert [tone for tone in P.STYLE_IDS if table[tone]["strong"][0]] == ["minimal"]
+    assert "try Qwen3 4B" in table["personal"]["standard"][1]
 
 
 def test_qwen3_4b_offers_every_style(model):
