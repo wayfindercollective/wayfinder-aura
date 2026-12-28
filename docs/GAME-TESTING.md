@@ -45,31 +45,40 @@ Popularity: Steam players online on 2026-12-27, plus the large MMOs outside Stea
 "Chat key" is the game's default. All of them pass level 1 except Minecraft, which has no
 Steam number: Aura types there as in any other window.
 
-| MMO | Chat key | Aura does | Needs for level 3 |
-|---|---|---|---|
-| World of Warcraft | Enter | opens, pastes, sends | subscription or free trial |
-| Final Fantasy XIV | Enter | opens, pastes | account (free trial) |
-| Old School RuneScape | always open | pastes; its chat takes none, and Jagex forbids key-press software | not recommended |
-| Warframe | T | pastes | free account |
-| The Elder Scrolls Online | Enter | opens, pastes | bought game |
-| Guild Wars 2 | Enter | pastes | free account |
-| Albion Online | Enter | opens, pastes | free account |
-| EVE Online | click | pastes | free account |
-| Lost Ark | Enter | pastes | free account |
-| Star Wars: The Old Republic | Enter | pastes | free account |
+| MMO | Chat key | Aura does | Needs for level 3 | Its own rule on key-press tools |
+|---|---|---|---|---|
+| World of Warcraft | Enter | opens, pastes, sends | subscription or free trial | **Unclear.** Bans unauthorized software that "changes and/or facilitates the gameplay or other functionality" ([EULA 1.C](https://www.blizzard.com/en-us/legal/fba4d00f-c7e4-4883-b8b9-1b4500a402ea/blizzard-end-user-license-agreement)) |
+| Final Fantasy XIV | Enter | opens, pastes | skip: its rules | **Forbids.** "The use of third-party tools is strictly prohibited" ([Square Enix](https://na.finalfantasyxiv.com/lodestone/topics/detail/36c4d699763603fadd2e61482b0c5d56cb2e4547)) |
+| Old School RuneScape | always open | pastes; its chat takes none | skip: its rules | **Forbids.** No software that "generates mouse clicks or key presses" ([Jagex](https://legal.jagex.com/docs/rules/macro-and-client-features-not-permitted)) |
+| Warframe | T | pastes | free account | **Unclear.** Bans "automation programs that interact with the Services in any way" ([EULA](https://www.warframe.com/eula)) |
+| The Elder Scrolls Online | Enter | opens, pastes | skip: its rules | **Probably forbids.** Staff: no "bots, scripts, automation tools, or unapproved third-party software" ([forum](https://forums.elderscrollsonline.com/en/discussion/678078)) † |
+| Guild Wars 2 | Enter | pastes | free account | **Allows macros,** unless they give "an unnatural advantage over other players" ([ArenaNet](https://help.guildwars2.com/hc/en-us/articles/360013762153)) † |
+| Albion Online | Enter | opens, pastes | free account | **Unclear.** Bans "software playing in place of the player (such as scripts or bots)" ([EULA 13.3](https://store.steampowered.com/eula/761890_eula_0)) |
+| EVE Online | click | pastes | free account | **Unclear.** Bans third-party software that would "change how the Game is played", and macros that speed up earning items, money or rank ([EULA 6](https://store.steampowered.com/eula/8500_eula_0)) |
+| Lost Ark | Enter | pastes | free account | Not read ([Amazon Games](https://www.amazon.com/gp/help/customer/display.html?nodeId=GK4QHHHAC82SQTS8) did not load) |
+| Star Wars: The Old Republic | Enter | pastes | free account | **Unclear.** Bans "'auto' software programs, 'macro' software programs" ([rules](https://www.swtor.com/legalnotices/rulesofconduct)) |
 
-| Other | Chat key | Aura does | Needs for level 3 |
-|---|---|---|---|
-| Counter-Strike 2 | Y, U for team | pastes | free on Steam, bots offline |
-| Dota 2 | Enter | pastes | free on Steam, bots offline |
-| Team Fortress 2 | Y, U for team | pastes | free on Steam, bots offline |
-| Path of Exile 2 | Enter | opens, pastes | account |
-| Marvel Rivals | Enter | pastes | free account |
-| Overwatch 2 | Enter | pastes | free account |
-| War Thunder | Enter | pastes | free account |
-| Terraria | Enter | pastes | bought game, single player |
-| Palworld | Enter | pastes | bought game, own world |
-| Minecraft (Java) | T | types | bought game, own world |
+| Other | Chat key | Aura does | Needs for level 3 | Its own rule on key-press tools |
+|---|---|---|---|---|
+| Counter-Strike 2 | Y, U for team | pastes | free on Steam, offline against the game's own bots | **Unclear.** Steam's agreement, below |
+| Dota 2 | Enter | pastes | free on Steam, offline against the game's own bots | **Unclear.** Steam's agreement, below |
+| Team Fortress 2 | Y, U for team | pastes | free on Steam, offline against the game's own bots | **Unclear.** Steam's agreement, below |
+| Path of Exile 2 | Enter | opens, pastes | account | **Allows** a macro started by hand that does one thing: "sending a single chat message or command counts as one action" ([GGG](https://www.pathofexile.com/developer/docs)) |
+| Marvel Rivals | Enter | pastes | free account | **Unclear.** Lists "AutoHotkey, etc." and hardware macros as prohibited while the game runs ([list](https://www.marvelrivals.com/guide/20250226/41348_1214569.html)) |
+| Overwatch 2 | Enter | pastes | free account | As World of Warcraft ([EULA 1.C](https://www.blizzard.com/en-us/legal/fba4d00f-c7e4-4883-b8b9-1b4500a402ea/blizzard-end-user-license-agreement)) |
+| War Thunder | Enter | pastes | free account | **Unclear.** Bans tools "that automate gameplay", such as bots and macros ([Gaijin](https://legal.gaijin.net/codeofconduct)) |
+| Terraria | Enter | pastes | bought game, single player | No rule of its own found; Steam's applies |
+| Palworld | Enter | pastes | bought game, own world | Its own not found; Steam's applies |
+| Minecraft (Java) | T | types | bought game, own world | No rule on macros or bots found; allows "modifications, tools, or plugins" ([EULA](https://www.minecraft.net/en-us/eula)) |
+
+The last column was read on 2026-12-27 and quotes the publisher. None of these texts
+mentions dictation, so "unclear" means the wording could be read against a tool that
+presses keys. † The page refuses automated reading; the words come from a search
+result, so read it once by hand before relying on it.
+
+Any game started through Steam also falls under
+[Steam's agreement, 4.C](https://store.steampowered.com/subscriber_agreement/), whatever its
+row says: no "scripts, bots, macros, or other non-human-controlled systems".
 
 Next in line: Dune: Awakening, Fallout 76, Black Desert and Where Winds Meet. Valve
 rates the last two "Unsupported" on the Deck; players report that they run.
@@ -78,6 +87,11 @@ Destiny 2, Rust, PUBG, Apex Legends and MapleStory do not run on Linux, mostly
 because of their anti-cheat.
 
 ## 3. In the real game (about two minutes each)
+
+The account's owner plays: they press the keys and speak, and a script at most reads
+what arrived. A script that plays could cost them the account, on Steam offline too.
+Where the last column says "Forbids" or "Probably forbids", Aura itself could: skip the
+game.
 
 Use an account that is already signed in. Stay offline, in your own world or in a
 party or guild channel nobody else reads: never send test text to strangers.
