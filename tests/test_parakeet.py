@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import io
 import os
 import subprocess
 import sys
@@ -11,7 +10,6 @@ import tempfile
 import threading
 import time
 import wave
-import zipfile
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
@@ -23,7 +21,7 @@ import wayfinder_main as wm
 
 from wayfinder import config as app_config
 from wayfinder import models_cdn
-from wayfinder.core import parakeet, setup, transcriber
+from wayfinder.core import parakeet, transcriber
 from wayfinder.core.transcriber import (
     ParakeetCppBackend,
     RequestAbandoned,
@@ -1023,122 +1021,6 @@ def test_the_old_processor_advice_covers_both_engines(monkeypatch, engine):
     app = SimpleNamespace(config={"transcription_backend": "whisper_cpp"})
     message = f"Transcription: {engine} failed: illegal instruction"
     assert wm.WayfinderApp._error_guidance(app, message) == "This processor is too old."
-
-
-@pytest.mark.parametrize("installed,succeeds", [
-    (("whisper-cli.exe", "whisper-server.exe"), True),
-    (("whisper-cli.exe",), False),
-    ((), False),
-])
-@pytest.mark.parametrize("network", [
-    Mock(side_effect=OSError("offline")),
-    Mock(return_value=SimpleNamespace(raise_for_status=lambda: None, content=b"<html>sign in")),
-], ids=["offline", "sign-in page"])
-def test_windows_setup_offline_keeps_a_working_whisper(
-        monkeypatch, tmp_path, installed, succeeds, network):
-    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
-    for name in installed:
-        program(tmp_path / "whisper.cpp" / "build" / "bin" / name)
-    monkeypatch.setattr("requests.get", network)
-    finished, result = threading.Event(), []
-    setup._download_whisper_binary_windows(
-        lambda _message: None, lambda *args: (result.extend(args), finished.set()))
-    assert finished.wait(timeout=10) and result[0] is succeeds
-
-
-def windows_update(monkeypatch, tmp_path):
-    """An install from before Parakeet, and run() to add parakeet-cli to it."""
-    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
-    folder = tmp_path / "whisper.cpp" / "build" / "bin"
-    names = ("whisper-cli.exe", "whisper-server.exe")
-    for name in names:
-        program(folder / name)
-    before = {name: (folder / name).read_bytes() for name in names}
-    packed = io.BytesIO()
-    with zipfile.ZipFile(packed, "w") as archive:
-        for name in (*names, "parakeet-cli.exe"):
-            archive.writestr(f"Release/{name}", b"newer")
-    monkeypatch.setattr("requests.get", Mock(return_value=SimpleNamespace(
-        raise_for_status=lambda: None, content=packed.getvalue())))
-
-    def run():
-        finished, result, messages = threading.Event(), [], []
-        setup._download_whisper_binary_windows(
-            messages.append, lambda *args: (result.extend(args), finished.set()))
-        assert finished.wait(timeout=10) and result[0] is True
-        return messages[-1], {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
-    return SimpleNamespace(run=run, folder=folder, before=before,
-                           after=dict.fromkeys((*names, "parakeet-cli.exe"), b"newer"))
-
-
-def test_windows_setup_adds_parakeet(monkeypatch, tmp_path):
-    update = windows_update(monkeypatch, tmp_path)
-    message, files = update.run()
-    assert "installed at" in message and files == update.after
-    assert not [path for path in update.folder.iterdir() if path.is_dir()]
-
-
-# Moves 1 to 5: parakeet-cli goes in, then each old Whisper program steps aside
-# and its new one goes in.
-@pytest.mark.parametrize("fails", ["no folder", "disk full", 1, 2, 3, 4, 5])
-def test_a_failed_windows_update_leaves_the_installed_whisper_whole(monkeypatch, tmp_path, fails):
-    update = windows_update(monkeypatch, tmp_path)
-    full = Mock(side_effect=OSError(28, "disk full"))
-    if fails == "no folder":
-        monkeypatch.setattr(setup.tempfile, "TemporaryDirectory", full)
-    elif fails == "disk full":
-        monkeypatch.setattr(setup.shutil, "copyfileobj", full)
-    else:
-        move, moves = setup._move, []
-
-        def one_fails(source, target):
-            moves.append(target)
-            if len(moves) == fails:
-                raise OSError(5, "in use")
-            move(source, target)
-        monkeypatch.setattr(setup, "_move", one_fails)
-    message, files = update.run()
-    assert "keeping the installed one" in message and files == update.before
-
-
-def test_a_windows_update_works_while_auras_own_server_runs(monkeypatch, tmp_path):
-    """Windows refuses to overwrite or delete a running program, not to move it."""
-    update = windows_update(monkeypatch, tmp_path)
-    replace, unlink = os.replace, os.unlink
-    running = (update.folder / "whisper-server.exe").stat().st_ino
-
-    def refuse(path):
-        if os.path.exists(path) and os.stat(path).st_ino == running:
-            raise PermissionError(13, "in use")
-
-    def guarded_replace(source, target):
-        refuse(target)
-        replace(source, target)
-
-    def guarded_unlink(path, *, dir_fd=None):
-        if os.stat(path, dir_fd=dir_fd).st_ino == running:
-            raise PermissionError(13, "in use")
-        unlink(path, dir_fd=dir_fd)
-
-    monkeypatch.setattr(os, "replace", guarded_replace)
-    monkeypatch.setattr(os, "unlink", guarded_unlink)
-    message, files = update.run()
-    assert "installed at" in message and files == update.after
-
-
-@pytest.mark.parametrize("platform,refusals,waits", [("win32", 2, 2), ("win32", 9, 3), ("linux", 9, 0)])
-def test_a_file_held_by_a_virus_scan_is_tried_again_on_windows(
-        monkeypatch, tmp_path, platform, refusals, waits):
-    replace, slept = Mock(side_effect=[PermissionError(13, "in use")] * refusals + [None]), []
-    monkeypatch.setattr(setup, "os", SimpleNamespace(replace=replace))
-    monkeypatch.setattr(setup, "sys", SimpleNamespace(platform=platform))
-    monkeypatch.setattr(setup, "time", SimpleNamespace(sleep=slept.append))
-    if refusals > waits:
-        with pytest.raises(PermissionError):
-            setup._move(tmp_path / "a", tmp_path / "b")
-    else:
-        setup._move(tmp_path / "a", tmp_path / "b")
-    assert len(slept) == waits
 
 
 def test_the_download_is_checked_against_the_published_file():

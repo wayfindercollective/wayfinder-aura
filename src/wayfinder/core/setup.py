@@ -12,9 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -904,42 +902,6 @@ WHISPER_WINDOWS_URL = (
 WHISPER_WINDOWS_BINARIES = ("whisper-cli.exe", "whisper-server.exe", "parakeet-cli.exe")
 
 
-def _move(source: Path, target: Path) -> None:
-    """os.replace(), patient on Windows while a virus scan holds a new file."""
-    for delay in (0.1, 0.5, 2.0):
-        try:
-            os.replace(source, target)
-            return
-        except PermissionError:
-            if sys.platform != "win32":
-                raise
-            time.sleep(delay)
-    os.replace(source, target)
-
-
-def _swap_in(staged: Path, dest: Path) -> None:
-    """Move every file in *staged* to *dest*, or leave *dest* as it was.
-
-    Windows never overwrites a running program (Aura's own whisper-server and
-    its DLLs), but it does let one be moved. So each old file steps aside first.
-    """
-    names = sorted(path.name for path in staged.iterdir())
-    old = staged / "old"
-    old.mkdir()
-    try:
-        for name in names:
-            if (dest / name).exists():
-                _move(dest / name, old / name)
-            _move(staged / name, dest / name)
-    except OSError:
-        for name in names:
-            if (old / name).exists():
-                _move(old / name, dest / name)
-            elif not (staged / name).exists():
-                (dest / name).unlink()   # new, with no older one to put back
-        raise
-
-
 def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> None:
     """Windows whisper provisioning: fetch the prebuilt CPU binaries, no compiler.
 
@@ -958,9 +920,9 @@ def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> No
     server_path = dest / "whisper-server.exe"
 
     def _run():
-        # Re-download if any binary is missing (e.g. an older install that
-        # only had whisper-cli, before whisper-server or parakeet-cli).
-        if all((dest / name).exists() for name in WHISPER_WINDOWS_BINARIES):
+        # Re-download if either binary is missing (e.g. an older install that
+        # only had whisper-cli, before whisper-server was provisioned).
+        if binary_path.exists() and server_path.exists():
             log(f"whisper-cli + whisper-server already present at {dest}")
             done(True, str(binary_path))
             return
@@ -968,29 +930,15 @@ def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> No
             import requests
             dest.mkdir(parents=True, exist_ok=True)
             log(f"Downloading prebuilt whisper.cpp ({WHISPER_WINDOWS_BUILD}) for Windows…")
-            # Unpacked beside the installed files first, so an offline machine, a
-            # sign-in page or a full disk leaves those as they are.
-            try:
-                # An old program still running keeps its file there: no error.
-                with tempfile.TemporaryDirectory(
-                        dir=dest, prefix=".new-", ignore_cleanup_errors=True) as staged:
-                    resp = requests.get(WHISPER_WINDOWS_URL, timeout=180)
-                    resp.raise_for_status()
-                    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
-                        for member in zf.namelist():
-                            name = os.path.basename(member)
-                            # The programs plus every DLL they load.
-                            if name in WHISPER_WINDOWS_BINARIES or name.endswith(".dll"):
-                                with zf.open(member) as src, open(Path(staged) / name, "wb") as out:
-                                    shutil.copyfileobj(src, out)
-                    _swap_in(Path(staged), dest)
-            except Exception as e:
-                if not (binary_path.exists() and server_path.exists()):
-                    raise
-                # Only parakeet-cli was missing: Whisper still works.
-                log(f"Could not update whisper.cpp ({e}); keeping the installed one")
-                done(True, str(binary_path))
-                return
+            resp = requests.get(WHISPER_WINDOWS_URL, timeout=180)
+            resp.raise_for_status()
+            with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+                for member in zf.namelist():
+                    name = os.path.basename(member)
+                    # The programs plus every DLL they load.
+                    if name in WHISPER_WINDOWS_BINARIES or name.endswith(".dll"):
+                        with zf.open(member) as src, open(dest / name, "wb") as out:
+                            shutil.copyfileobj(src, out)
             if binary_path.exists():
                 extras = " + whisper-server" if server_path.exists() else ""
                 log(f"whisper-cli{extras} installed at: {dest}")
