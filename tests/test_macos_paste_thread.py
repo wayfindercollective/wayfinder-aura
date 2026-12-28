@@ -81,6 +81,7 @@ def _app(state, gen=7, text="hello world"):
         clipboard_append=lambda t: clip.append(t),
         on_error=lambda msg, g: errors.append((msg, g)),
     )
+    app._write_tk_clipboard = lambda t: (app.clipboard_clear(), app.clipboard_append(t))
     return app, errors, clip
 
 

@@ -117,9 +117,10 @@ thinks it still owns the clipboard, so its ordinary write does not claim it
 again and never reaches the desktop.
 
 Aura now reads the clipboard through the compositor's data-control protocol
-(KWin, wlroots), claims it again before each write, and never puts back a
-reading it cannot trust: on a Wayland desktop other than GNOME, its own window is
-believed only while an X11 window is in front.
+(KWin, wlroots) and claims it again before each write. Where it cannot read it,
+on a Wayland desktop other than GNOME with no X11 window in front, it takes its
+own window's reading only if another program holds the X11 clipboard: what Aura
+put there itself is often the last dictation.
 
 Checked with Aura's delivery code against real windows, another program or a
 Ctrl+C in KWrite holding the clipboard before each dictation. Windows: KWrite
@@ -128,16 +129,24 @@ Terminal on GNOME.
 
 | Desktop | Dictation arrived | Clipboard as before |
 |---|---|---|
-| KDE, KWin 6.7, before | 10 of 12 | 6 of 12 |
-| KDE, KWin 6.7 | 12 of 12 | 12 of 12 |
-| KDE, KWin 6.8 | 12 of 12 | 12 of 12 |
+| KDE, KWin 6.7 | 15 of 15 | 15 of 15 |
+| KDE, KWin 6.8 | 15 of 15 | 15 of 15 |
 | GNOME (Mutter 49) | 10 of 10 | 10 of 10 |
-| KDE with no data-control, as in the Flatpak | 12 of 12 | 3 of 12 |
+| KDE with no data-control, as in the Flatpak, before | 13 of 15 | 9 of 15 |
+| KDE with no data-control, as in the Flatpak | 15 of 15 | 6 of 15 |
 
-In the last row the other nine leave the new dictation on the clipboard, never
-older text. Before the change, the two misses were a long text with an emoji:
-the user's own copy was pasted in its place. The clipboard portal would reach
-the Flatpak too and is not used yet.
+In the Flatpak-like rows every copy made in an X11 app came back. The rest were
+made in Wayland apps and cannot be read there: the new dictation stays on the
+clipboard. Before the change an earlier dictation replaced the user's copy three
+times, and the two long texts with an emoji pasted the user's copy instead of
+the dictation (which also left that copy in place).
+
+One case is left there: after a copy in an X11 app and a later one in a Wayland
+app, the X11 window still reads the X11 copy, and that older text comes back.
+The clipboard portal would close it and is not used yet.
+
+Tk 8.6, which the Flatpak uses, can cut a long text in the middle of an emoji
+when it hands it out, so such a text is not put back.
 
 ## KDE's stuck modifiers
 
@@ -154,4 +163,3 @@ a modifier state with no key behind it. KWrite, typing through the portal.
 Asked through a security context, which is how a Flatpak connects, KWin 6.8.4
 still reports held modifiers. It does not offer the clipboard there, so the
 Flatpak's clipboard limit above stands.
-

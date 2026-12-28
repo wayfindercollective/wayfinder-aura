@@ -119,3 +119,26 @@ def own_window_sees_it() -> bool:
     from .injector import _front_app
 
     return bool(_front_app())
+
+
+def aura_holds_x11(window_id: int) -> bool:
+    """Whether the X11 CLIPBOARD belongs to the program that made *window_id*.
+    True too when that cannot be told: nothing old is put back on a guess.
+
+    Asked of the X server, not of the owner, which may never answer (Qt does not
+    reply to a target it does not know).
+    """
+    try:
+        from Xlib import display
+
+        server = display.Display()
+        try:
+            owner = server.get_selection_owner(server.intern_atom("CLIPBOARD"))
+            mask = server.display.info.resource_id_mask
+        finally:
+            server.close()
+        holder = getattr(owner, "id", owner)
+        return bool(holder) and holder & ~mask == window_id & ~mask
+    except Exception:
+        return True
+

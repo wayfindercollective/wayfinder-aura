@@ -61,8 +61,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   earlier dictation could take its place, and a long dictation with an emoji
   could paste your copy instead of what you said. KDE and other desktops that
   let an app read the clipboard now get the right one back. In the Flatpak on
-  KDE Aura cannot read it, so after a paste into a Wayland app your dictation
-  stays on the clipboard.
+  KDE Aura cannot read a copy made in a Wayland app, so after pasting into one
+  your dictation stays on the clipboard; a copy made in an X11 app comes back.
+  (If you copied in a Wayland app since, that older X11 copy can come back
+  instead, as before.)
 - **Steam Deck Game Mode: dictation into a game works more than once.** Aura left
   the Ctrl key down in the game after the first paste, and then refused every
   dictation because "a key is still held". Plain X11 desktops had it too.

@@ -30,7 +30,7 @@ class _Compositor:
     def __init__(self, manager="ext_data_control_manager_v1"):
         self.manager = manager
         self.text, self.types = "", ()     # the selection: none while types is ()
-        self.stall = self.silent = False
+        self.stall = self.silent = self.refuse = False
         self.keys, self.keys_version = None, 5   # KWin's key states, {key: state}
         self.folder = tempfile.mkdtemp(prefix="wl", dir="/tmp")   # short: macOS caps the path
         self.path = os.path.join(self.folder, "wayland-7")
@@ -105,6 +105,11 @@ class _Compositor:
                         for key, state in self.keys.items():
                             send(obj, 0, struct.pack("=II", key, state))
                     elif kind == "manager" and opcode == 1:
+                        wrong_seat = ids.get(uint(body, 4)) != "seat"
+                        if self.refuse or wrong_seat:
+                            send(1, 0, struct.pack("=II", obj, 0) + string("no such object"))
+                        if wrong_seat:
+                            continue   # a refusal alone goes on, to see it is heeded
                         device = uint(body)
                         ids[device] = "device"
                         if self.types:
@@ -180,12 +185,22 @@ class _Background:
         self.own_text = ""
         self.believes_it_owns = False
         self.serve = None
+        self.other_x11 = None              # the text of another X11 program's clipboard
+
+    def winfo_id(self):
+        return 0x200001
+
+    def x11_copy(self, text):
+        """Another X11 program copies: Tk is told, and the desktop gets it too."""
+        self.other_x11, self.believes_it_owns, self.serve = text, False, None
+        self.desktop.copy(text)
 
     def clipboard_clear(self):
         if not self.believes_it_owns:       # only then does Tk claim it
             self.believes_it_owns = True
             self.desktop.copy("")
         self.own_text = ""
+        self.other_x11 = None
         self.serve = None
 
     def clipboard_append(self, text):
@@ -194,13 +209,16 @@ class _Background:
             self.desktop.copy(self.own_text)
 
     def clipboard_get(self, type=None):
-        return self.own_text                # stale once somebody else has copied
+        if self.other_x11 is not None:
+            return self.other_x11
+        return self.own_text                # stale once a Wayland program has copied
 
     def selection_handle(self, serve, selection):
         self.handler = serve
 
     def selection_own(self, selection, command=None):
         self.believes_it_owns = False       # Tk's own clipboard window lost it
+        self.other_x11 = None
         self.serve = getattr(self, "handler", None) if command else None
         text = self.serve("0", "4000") if self.serve else ""
         self.desktop.copy(text)
@@ -216,13 +234,39 @@ class _Background:
         pass
 
 
+def _x_server(holder):
+    """python-xlib, as far as asking who holds the clipboard goes."""
+    def open_display():
+        return SimpleNamespace(
+            intern_atom=lambda name: name, close=lambda: None,
+            get_selection_owner=lambda _atom: holder() and SimpleNamespace(id=holder()),
+            display=SimpleNamespace(info=SimpleNamespace(resource_id_mask=0x1FFFFF)))
+
+    return SimpleNamespace(display=SimpleNamespace(Display=open_display))
+
+
+@pytest.mark.parametrize("holder, ours", [(0x200007, True), (0x400001, False), (0, False)],
+                         ids=["a window of Aura's", "another program", "nobody"])
+def test_the_x_server_says_who_holds_the_clipboard(monkeypatch, holder, ours):
+    monkeypatch.setitem(sys.modules, "Xlib", _x_server(lambda: holder))
+    assert wayland_clipboard.aura_holds_x11(0x200001) is ours
+
+
+def test_an_x_server_that_cannot_be_asked_counts_as_ours(monkeypatch):
+    monkeypatch.setitem(sys.modules, "Xlib", None)                   # import fails
+    assert wayland_clipboard.aura_holds_x11(0x200001) is True
+
+
 @pytest.fixture
 def aura(monkeypatch, compositor):
     """The app's clipboard methods on KDE, another program in front."""
     import wayfinder_main
 
     app = _Background(compositor)
+    monkeypatch.setitem(sys.modules, "Xlib", _x_server(
+        lambda: 0x400001 if app.other_x11 is not None else 0x200007))
     for name in ("_write_tk_clipboard", "_serve_watched_clipboard", "_set_clipboard_from_worker",
+                 "_aura_holds_x11_clipboard",
                  "_get_clipboard_from_worker", "_restore_clipboard_from_worker"):
         method = getattr(wayfinder_main.WayfinderApp, name)
         setattr(app, name, method.__get__(app))
@@ -260,6 +304,61 @@ def test_where_the_desktop_cannot_say_no_old_text_is_put_back(aura, compositor):
     aura.paste("the new dictation")
     assert aura.pasted[-1] == "the new dictation"
     assert compositor.text == "the new dictation"   # never the older one
+
+
+@unix_only
+def test_an_x11_programs_copy_comes_back_where_the_desktop_cannot_say(aura, compositor):
+    aura.paste("an older dictation")
+    compositor.manager = None                       # the Flatpak on KDE
+    aura.x11_copy("copied in an X11 program")
+    aura.paste("the new dictation")
+    assert compositor.text == "copied in an X11 program"
+
+
+@unix_only
+def test_what_the_window_holds_is_asked_for_by_kind(aura, compositor):
+    compositor.copy("", types=("image/png",))
+    aura.own_text = "stale text"
+    assert aura._get_clipboard_from_worker("TARGETS") == "image/png"
+
+
+@unix_only
+def test_a_window_that_reads_old_text_does_not_stop_the_restore(aura, compositor):
+    """The desktop says the dictation is still there, whatever Tk would read."""
+    compositor.copy("the dictation")
+    aura.own_text = "something older"
+    assert aura._restore_clipboard_from_worker("the dictation", "before")
+    assert compositor.text == "before"
+
+
+@unix_only
+def test_a_watched_write_that_was_taken_over_protects_nothing(aura, compositor):
+    compositor.manager = None
+    watch = injector.PasteWatch()
+    assert aura._set_clipboard_from_worker("same words", watch=watch)
+    aura._write_tk_clipboard("same words again")
+    aura.x11_copy("copied just now")
+    assert not aura._restore_clipboard_from_worker("same words", "old copy")
+    assert compositor.text == "copied just now"
+
+
+@unix_only
+@pytest.mark.parametrize("tk_version, restored", [(8.6, False), (9.0, True)])
+def test_a_long_text_with_emoji_is_not_handed_back_broken(aura, compositor, monkeypatch,
+                                                          tk_version, restored):
+    import wayfinder_main
+
+    monkeypatch.setattr(wayfinder_main.tk, "TkVersion", tk_version)
+    compositor.copy("the dictation")
+    assert aura._restore_clipboard_from_worker("the dictation", "party 🎉 " * 500) is restored
+    assert (compositor.text == "the dictation") is not restored
+
+
+@unix_only
+def test_a_protocol_error_is_not_an_answer(compositor):
+    compositor.refuse = True
+    compositor.copy("unreachable")
+    assert wayland_clipboard.read(timeout=1) is None
 
 
 @unix_only

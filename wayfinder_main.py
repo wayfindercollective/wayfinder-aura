@@ -907,6 +907,14 @@ def _flush_windows_clipboard_restore() -> None:
         pass
 
 
+def _long_with_emoji(text: str) -> bool:
+    """Tk hands the clipboard out in pieces of 4,000 bytes and Tk 8.6 counts an
+    emoji as two characters of 6 bytes in all, so a long text with one can be cut
+    through the middle of an emoji."""
+    return (len(text.encode("utf-8", "replace")) > 2600
+            and any(ch > "\uffff" for ch in text))
+
+
 def _copy_dictation_marked(text: str) -> bool:
     """Mac and Windows: put a dictation on the clipboard marked, like a normal
     paste, to stay out of clipboard history and off other devices. False when
@@ -26239,11 +26247,13 @@ class WayfinderApp(ctk.CTk):
             self.selection_own(selection="CLIPBOARD")
         self.clipboard_clear()
         self.clipboard_append(text)
+        # Tk does not tell a watched write that this one took over from it.
+        self._watched_clipboard = ("", None)
 
     def _serve_watched_clipboard(self, offset, size) -> str:
         """Somebody fetches the text of _set_clipboard_from_worker(watch=...)."""
         text, watch = self._watched_clipboard
-        if int(offset) == 0:
+        if int(offset) == 0 and watch is not None:
             watch.asked += 1
         return text[int(offset):int(offset) + int(size)]
 
@@ -26275,11 +26285,9 @@ class WayfinderApp(ctk.CTk):
                     if cancelled is not None and cancelled():
                         state["refused"] = True
                         return
-                    # Tk fetches in pieces of 4,000 bytes and Tk 8.6 counts an emoji
-                    # as two characters of 6 bytes in all, so a long text with one
-                    # cannot be cut where Tk asks: Tk serves it itself, unwatched.
-                    if watch is not None and len(text.encode("utf-8", "replace")) > 2600 and any(
-                            ch > "\uffff" for ch in text):
+                    # Watched text is cut by us where Tk asks, which a long one
+                    # with an emoji does not survive: Tk serves it, unwatched.
+                    if watch is not None and _long_with_emoji(text):
                         watch.lost = True
                     if watch is None or watch.lost:
                         self._write_tk_clipboard(text)
@@ -26307,6 +26315,12 @@ class WayfinderApp(ctk.CTk):
             raise InjectionCancelled("the dictation was retired: nothing injected")
         return state["ok"]
 
+    def _aura_holds_x11_clipboard(self) -> bool:
+        """Whether Aura was the last to take the X11 clipboard (Tk thread)."""
+        from wayfinder.core import wayland_clipboard
+
+        return wayland_clipboard.aura_holds_x11(self.winfo_id())
+
     def _get_clipboard_from_worker(self, kind: str = "", timeout: float = 1.0) -> "str | None":
         """The clipboard's text (None if empty, not text, or it cannot be told):
         what the portal paste puts back after Ctrl+V. *kind* asks for something
@@ -26318,14 +26332,19 @@ class WayfinderApp(ctk.CTk):
         real = wayland_clipboard.desktop_read(want_text=not kind, timeout=timeout)
         if real is not None:
             return (" ".join(real.types) or None) if kind else real.text
-        if not kind and not wayland_clipboard.own_window_sees_it():
-            return None   # maybe an old one, often the last dictation: never put it back
+        # GNOME keeps Aura's window told, and so does KWin while an X11 program is
+        # in front. Otherwise the window may read an old clipboard. Another X11
+        # program's copy is still taken (it is old only if something was copied in
+        # a Wayland program since), but never what Aura itself put there, which is
+        # often the last dictation.
+        sure = bool(kind) or wayland_clipboard.own_window_sees_it()
         done = threading.Event()
         value = [None]
 
         def _get():
             try:
-                value[0] = self.clipboard_get(**({"type": kind} if kind else {}))
+                if sure or not self._aura_holds_x11_clipboard():
+                    value[0] = self.clipboard_get(**({"type": kind} if kind else {}))
             except Exception:
                 pass
             finally:
@@ -26341,10 +26360,15 @@ class WayfinderApp(ctk.CTk):
     def _restore_clipboard_from_worker(self, pasted: str, previous: str,
                                        timeout: float = 1.0) -> bool:
         """Put ``previous`` back on the clipboard if it still holds ``pasted``.
-        Compared and written in one Tk callback, so a copy the user makes in
-        between is never overwritten. True when it restored."""
+        Where the desktop can be asked, it is asked just before the write;
+        elsewhere the comparison and the write share one Tk callback, so a copy
+        made in between stays. True when it restored."""
         from wayfinder.core import wayland_clipboard
 
+        # Tk 8.6 would hand a long text with an emoji back broken: better to leave
+        # the dictation there than to change what the user had copied.
+        if tk.TkVersion < 9 and _long_with_emoji(previous):
+            return False
         # Aura's window is not told of a copy made while another is in front.
         real = wayland_clipboard.desktop_read(timeout=timeout)
         if real is not None and real.text != pasted:
