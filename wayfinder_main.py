@@ -26691,6 +26691,9 @@ class WayfinderApp(ctk.CTk):
         game_chat = _game_chat_module()
         if not self._set_clipboard_from_worker(text):
             raise InjectionError("Could not set the clipboard for the game paste")
+        # Game Mode passes the clipboard on to the game itself. Rarely a game's first
+        # paste came up empty, so give it the moment the desktop paste has too.
+        time.sleep(0.05)
 
         def still_this_game() -> None:
             if gen is not None and gen != self.session_generation:
@@ -26812,6 +26815,9 @@ class WayfinderApp(ctk.CTk):
             reason = game_chat.unlisted_game_reason(bundle_id, app_name, category, bundle_path)
             if reason is not None:
                 linux = _IS_LINUX and not (IS_MACOS or IS_WINDOWS)
+                # On Linux the name is the window's title, which can hold what
+                # someone is writing: it stays out of the log.
+                app = "This app" if linux else app_name or "This app"
                 # Linux: only a Steam game is surely a game. Any Wine window
                 # (Notepad, a launcher) has an .exe class, so those keep the
                 # normal typing path, Auto-Enter included.
@@ -26819,10 +26825,10 @@ class WayfinderApp(ctk.CTk):
                 steam_game = (is_steam(pid, bundle_id) if callable(is_steam)
                               else str(bundle_id or "").lower().startswith("steam_app_"))
                 if linux and not steam_game:
-                    self.log(f"🎮 {app_name or 'This app'}: {reason} Aura hasn't been "
+                    self.log(f"🎮 {app}: {reason} Aura hasn't been "
                              "tested with; typing as usual. See the Games tab.")
                     return False
-                self.log(f"🎮 {app_name or 'This app'}: {reason} Aura hasn't been tested "
+                self.log(f"🎮 {app}: {reason} Aura hasn't been tested "
                          "with; pasting normally. See the Games tab.")
                 if IS_WINDOWS and not IS_MACOS:
                     return self._windows_game_paste_only(text)

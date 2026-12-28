@@ -37,6 +37,7 @@ thread with ``call_sync``, which is safe from any thread.
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import secrets
 import threading
@@ -186,8 +187,37 @@ class X11Layout:
             self._disp = None
 
 
+def layout_characters() -> set:
+    """Every character the X keyboard layout can type, the AltGr ones included."""
+    try:
+        from Xlib import display
+        disp = display.Display()
+        try:
+            low, high = disp.display.info.min_keycode, disp.display.info.max_keycode
+            keys = disp.get_keyboard_mapping(low, high - low + 1)
+        finally:
+            disp.close()
+    except Exception:
+        return set()
+    try:   # layouts also use the old names of letters: "ł" is 0x1b3
+        to_char = ctypes.CDLL("libxkbcommon.so.0").xkb_keysym_to_utf32
+    except (OSError, AttributeError):
+        def to_char(symbol):
+            return symbol if symbol < 0x100 else max(0, symbol - 0x01000000)
+    return {chr(code) for code in map(to_char, {s for key in keys for s in key})
+            if 0 < code < 0x110000}
+
+
+# Letters with no accent to strip: without these they vanished.
+_PLAIN_LETTERS = str.maketrans({
+    "ß": "ss", "ẞ": "SS", "ł": "l", "Ł": "L", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "Ae",
+    "œ": "oe", "Œ": "Oe", "ı": "i", "đ": "d", "Đ": "D", "ð": "d", "Ð": "D", "þ": "th", "Þ": "Th",
+})
+
+
 def ascii_fold(text: str) -> str:
     """Accents stripped (café -> cafe); the last resort when nothing can paste."""
+    text = text.translate(_PLAIN_LETTERS)
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
 

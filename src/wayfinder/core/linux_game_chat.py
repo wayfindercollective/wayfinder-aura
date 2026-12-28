@@ -7,8 +7,8 @@ Games tab list and verdicts). What differs on Linux:
 * The game in front is found from its X11 window. The Flatpak runs in its own
   PID namespace, so host processes can't be read; the window says enough:
   Wine/Lutris games carry their Windows exe name in WM_CLASS (``camelot.exe``,
-  ``wow.exe``), Proton games carry ``steam_app_<appid>``, and gamescope
-  (SteamOS Game Mode) tags windows with ``STEAM_GAME=<appid>``. The title is
+  ``wow.exe``), Proton games carry ``steam_app_<appid>``, and Steam tags the
+  windows of what it starts with ``STEAM_GAME=<appid>``. The title is
   only a fallback when the class can't be read.
 * Paste is the clipboard (set by the app's Tk window, which owns the X11
   CLIPBOARD that Wine reads) plus Ctrl+V; Enter and Ctrl+V are held briefly
@@ -183,9 +183,9 @@ def _window_facts(win) -> tuple[Optional[str], Optional[str], Optional[str]]:
     except Exception:
         pass
     try:
-        disp = win.display
-        name = win.get_full_property(disp.intern_atom("_NET_WM_NAME"),
-                                     disp.intern_atom("UTF8_STRING"))
+        # A window carries Xlib's inner display: it has get_atom, not intern_atom.
+        atom = win.display.get_atom
+        name = win.get_full_property(atom("_NET_WM_NAME"), atom("UTF8_STRING"))
         if name is not None and name.value:
             title = name.value.decode("utf-8", "replace") if isinstance(name.value, bytes) \
                 else str(name.value)
@@ -194,8 +194,11 @@ def _window_facts(win) -> tuple[Optional[str], Optional[str], Optional[str]]:
     except Exception:
         pass
     try:
-        steam = win.get_full_property(win.display.intern_atom("STEAM_GAME"), X.AnyPropertyType)
-        if steam is not None and len(steam.value) and int(steam.value[0]) > 0:
+        steam = win.get_full_property(win.display.get_atom("STEAM_GAME"), X.AnyPropertyType)
+        # Not a game: Steam's own windows (769), and whatever the player added to
+        # Steam, a browser or Discord too (its numbers start at 2^31).
+        if steam is not None and len(steam.value) and steam.value[0] != 769 \
+                and 0 < int(steam.value[0]) < 2**31:
             appid = str(int(steam.value[0]))
     except Exception:
         pass
@@ -210,6 +213,8 @@ def _front_window() -> tuple[Optional[int], Optional[str], Optional[str]]:
     not make the last game look frontmost. Without one (gamescope) the input
     focus is the answer, walked up to the window that carries a class.
     """
+    global _native_game_in_front
+    _native_game_in_front = False
     if not sys.platform.startswith("linux"):
         return None, None, None
     try:
@@ -245,6 +250,7 @@ def _front_window() -> tuple[Optional[int], Optional[str], Optional[str]]:
                 if appid and not (cls or "").lower().startswith("steam_app_"):
                     if not (cls or "").lower().endswith(".exe"):
                         cls = f"steam_app_{appid}"
+                        _native_game_in_front = True
                 return int(win.id), cls, title
             tree = win.query_tree()
             if not tree.parent or tree.parent.id == root.id:
@@ -264,6 +270,7 @@ def _front_window() -> tuple[Optional[int], Optional[str], Optional[str]]:
 # keep its Windows exe name as the class (so exe profiles still match); this
 # keeps it known as a Steam game for the paste-only decision.
 _STEAM_WINDOWS: dict[int, str] = {}
+_native_game_in_front = False   # a Steam game made for Linux, not run by Proton
 
 
 def _note_steam_tag(window_id: int, appid: Optional[str]) -> None:
@@ -415,8 +422,11 @@ def press_held(keys: str, hold_s: float = KEY_HOLD_S, guard=None) -> None:
     try:
         time.sleep(max(0.0, hold_s))
     finally:
+        # Never --clearmodifiers here: xdotool then lifts the Ctrl of "ctrl+v" and
+        # presses it again as "the player's". Ctrl stayed down in the game, and
+        # every later dictation was refused because a key was still held.
         try:
-            _xdotool("keyup", "--clearmodifiers", keys)
+            _xdotool("keyup", keys)
         except InjectionError:
             # A key left down autorepeats (a held Return keeps sending): once more.
             _xdotool("keyup", keys)
@@ -428,7 +438,13 @@ def press_return() -> None:
 
 def paste_clipboard(guard=None) -> None:
     """Ctrl+V into the game (the caller has already set the clipboard)."""
-    press_held("ctrl+v", guard=guard)
+    from .portal_keyboard import gamescope_x_server, layout_characters
+    # On a Russian or Greek layout no key says "v", and Game Mode lets none be
+    # added: then the V key itself, by its number, as a hand would press it. Not
+    # under Proton, which adds the letter on that key to the text.
+    by_number = (_native_game_in_front and gamescope_x_server()
+                 and "v" not in layout_characters())
+    press_held("ctrl+55" if by_number else "ctrl+v", guard=guard)
 
 
 def type_text(text: str) -> None:
@@ -462,6 +478,12 @@ def type_text(text: str) -> None:
     # key is dropped) and Shift released again after shifted runs. In pieces,
     # each asked before it starts, so a reset stops the typing (Sol mac r13).
     text = fold_typography_for_typing(text)
+    from .portal_keyboard import ascii_fold, gamescope_x_server, layout_characters
+    if gamescope_x_server():
+        # gamescope puts its own keyboard layout back at every key, so a letter
+        # the layout lacks can't be added there: "Mañana" arrived as "Maana".
+        there = layout_characters()
+        text = "".join(ch if ch in there else ascii_fold(ch) or ch for ch in text)
     warmup = _running_under_xwayland()
     def scheduled(piece):
         return build_xdotool_type_command(piece, TYPE_DELAY_MS, warmup=warmup)
