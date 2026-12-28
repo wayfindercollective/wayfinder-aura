@@ -884,7 +884,7 @@ def test_storefront_readiness_checker_rejects_unproven_checkout_payload():
         "premium_price_regular": "$60",
     }
     pages = {
-        defaults["premium_info_url"]: "Wayfinder Aura - Press a key. Speak. Your words land at your cursor.",
+        defaults["premium_info_url"]: "Wayfinder Aura $29.99 https://wayfindercollective.io/checkout/product",
         defaults["premium_url"]: "Wayfinder Loading checkout...",
     }
 
@@ -912,7 +912,7 @@ def test_storefront_readiness_checker_accepts_client_rendered_checkout_markers()
     }
     rendered_pages = {
         defaults["premium_info_url"]: (
-            "Wayfinder Aura\nPress a key. Speak. Your words land at your cursor."
+            'Wayfinder Aura\nAny headline\n$29.99\n<a href="https://wayfindercollective.io/checkout/product">'
         ),
         defaults["premium_url"]: "Wayfinder Aura\nOne-time license\nCard details\n$29.99 launch",
     }
@@ -927,6 +927,31 @@ def test_storefront_readiness_checker_accepts_client_rendered_checkout_markers()
     assert errors == []
 
 
+@pytest.mark.parametrize("page", [
+    "Wayfinder Aura $29.99 https://wayfindercollective.io/checkout/old-product",
+    "Wayfinder Aura $39.99 https://wayfindercollective.io/checkout/product",
+], ids=["another checkout", "another price"])
+def test_storefront_readiness_checker_wants_the_apps_checkout_and_price_on_the_aura_page(page):
+    checker = _load_storefront_checker()
+    defaults = {
+        "premium_url": "https://wayfindercollective.io/checkout/product",
+        "premium_info_url": "https://wayfindercollective.io/aura",
+        "premium_price": "$29.99",
+        "premium_price_regular": "$60",
+    }
+    pages = {
+        defaults["premium_info_url"]: page,
+        defaults["premium_url"]: "Wayfinder Aura One-time license Card details $29.99",
+    }
+
+    errors = checker.live_readiness_errors(
+        defaults=defaults,
+        fetcher=lambda url, _timeout: (200, pages[url]),
+    )
+
+    assert len(errors) == 1 and "premium_info_url" in errors[0] and "missing release markers" in errors[0]
+
+
 def test_storefront_readiness_checker_rejects_free_gpu_claim():
     checker = _load_storefront_checker()
     defaults = {
@@ -937,7 +962,7 @@ def test_storefront_readiness_checker_rejects_free_gpu_claim():
     }
     pages = {
         defaults["premium_info_url"]: (
-            "Wayfinder Aura - Press a key. Speak. Your words land at your cursor. "
+            "Wayfinder Aura $29.99 https://wayfindercollective.io/checkout/product "
             "GPU support on the lighter models"
         ),
         defaults["premium_url"]: (
