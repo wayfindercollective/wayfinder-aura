@@ -350,28 +350,47 @@ def test_a_graphics_card_run_that_used_its_whole_limit_falls_back(install, monke
     assert get_backend(install.config).transcribe(audio) == "on the processor"
 
 
-@pytest.mark.parametrize("slow_start", ["ate part of the limit", "ate all of it"])
+def slow_start(ate):
+    """A program start (a virus scan) that used up *ate* of its 45 s."""
+    if ate == "all":
+        return transcriber.HelperNotStarted("parakeet-cli", 45)
+    late = subprocess.TimeoutExpired("parakeet-cli", 45)
+    late.execution_budget = 20.0
+    return late
+
+
+@pytest.mark.parametrize("ate", ["part", "all"])
 def test_a_slow_program_start_goes_to_the_processor_and_blames_no_card(
-        install, monkeypatch, audio, slow_start):
+        install, monkeypatch, audio, ate):
     licence(monkeypatch, *ULTRA)
-    late = transcriber.HelperNotStarted("parakeet-cli", 45)
-    if slow_start == "ate part of the limit":
-        late = subprocess.TimeoutExpired("parakeet-cli", 45)
-        late.execution_budget = 20.0
-    runs = Runs(monkeypatch, late, done("on the processor\n"))
+    runs = Runs(monkeypatch, slow_start(ate), done("on the processor\n"))
     assert get_backend(install.config).transcribe(audio) == "on the processor"
     assert [cmd[-1] == "-ng" for cmd, _kwargs in runs.calls] == [False, True]
     assert transcriber._CPU_FALLBACK_ACTIVE == {}
 
 
-def test_a_dictation_retired_during_a_slow_start_runs_nothing_more(install, monkeypatch, audio):
+@pytest.mark.parametrize("ate", ["part", "all"])
+@pytest.mark.parametrize("deadline_in,attempts", [(600, 1), (None, 2)],
+                         ids=["the caller has a deadline", "the processor starts slowly too"])
+def test_a_slow_program_start_with_nothing_left_to_try_is_an_error(
+        install, monkeypatch, audio, ate, deadline_in, attempts):
     licence(monkeypatch, *ULTRA)
-    late = subprocess.TimeoutExpired("parakeet-cli", 45)
-    late.execution_budget = 20.0
+    runs = Runs(monkeypatch, slow_start(ate))
+    deadline = None if deadline_in is None else time.monotonic() + deadline_in
+    with pytest.raises(TranscriptionError, match="budget"):
+        get_backend(install.config).transcribe(audio, deadline=deadline)
+    assert len(runs.calls) == attempts
+    assert transcriber._CPU_FALLBACK_ACTIVE == {}
+
+
+@pytest.mark.parametrize("ate", ["part", "all"])
+def test_a_dictation_retired_during_a_slow_start_runs_nothing_more(
+        install, monkeypatch, audio, ate):
+    licence(monkeypatch, *ULTRA)
 
     def retired(_cmd):
         WhisperServerBackend.abandon_requests()
-        return late
+        return slow_start(ate)
     runs = Runs(monkeypatch, retired, done())
     with pytest.raises(transcriber.RequestAbandoned):
         get_backend(install.config).transcribe(audio)
@@ -753,9 +772,10 @@ def test_a_late_parakeet_warm_up_leaves_the_new_models_server(install, monkeypat
     install.config["whisper_server_mode"] = True
     warm_up = dict(install.config, **wm._server_load_epochs())
     switch_in_app(monkeypatch, install, site, str(turbo))
-    server = resident_server(monkeypatch, install)
+    server, epoch = resident_server(monkeypatch, install), WhisperServerBackend.load_epoch()
     transcriber.warm_up_transcription(warm_up)
     assert WhisperServerBackend._server_process is server
+    assert WhisperServerBackend.load_epoch() == epoch   # nor is one still loading cancelled
 
 
 def test_a_switch_between_whisper_models_moves_no_epoch(install, monkeypatch):
@@ -1026,32 +1046,99 @@ def test_windows_setup_offline_keeps_a_working_whisper(
     assert finished.wait(timeout=10) and result[0] is succeeds
 
 
-@pytest.mark.parametrize("disk_full", [True, False])
-def test_windows_setup_adds_parakeet_or_leaves_the_installed_whisper_whole(
-        monkeypatch, tmp_path, disk_full):
+def windows_update(monkeypatch, tmp_path):
+    """An install from before Parakeet, and run() to add parakeet-cli to it."""
     monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
     folder = tmp_path / "whisper.cpp" / "build" / "bin"
-    for name in ("whisper-cli.exe", "whisper-server.exe"):
+    names = ("whisper-cli.exe", "whisper-server.exe")
+    for name in names:
         program(folder / name)
-    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    before = {name: (folder / name).read_bytes() for name in names}
     packed = io.BytesIO()
     with zipfile.ZipFile(packed, "w") as archive:
-        archive.writestr("Release/whisper-cli.exe", b"newer")
-        archive.writestr("Release/parakeet-cli.exe", b"new")
+        for name in (*names, "parakeet-cli.exe"):
+            archive.writestr(f"Release/{name}", b"newer")
     monkeypatch.setattr("requests.get", Mock(return_value=SimpleNamespace(
         raise_for_status=lambda: None, content=packed.getvalue())))
-    if disk_full:
-        monkeypatch.setattr(setup.shutil, "copyfileobj", Mock(side_effect=OSError(28, "disk full")))
-    finished, result = threading.Event(), []
-    setup._download_whisper_binary_windows(
-        lambda _message: None, lambda *args: (result.extend(args), finished.set()))
-    assert finished.wait(timeout=10) and result[0] is True
-    deadline = time.monotonic() + 5   # the staging folder may go just after the answer
-    while any(path.is_dir() for path in folder.iterdir()) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    after = before if disk_full else {
-        **before, "whisper-cli.exe": b"newer", "parakeet-cli.exe": b"new"}
-    assert {path.name: path.read_bytes() for path in folder.iterdir()} == after
+
+    def run():
+        finished, result, messages = threading.Event(), [], []
+        setup._download_whisper_binary_windows(
+            messages.append, lambda *args: (result.extend(args), finished.set()))
+        assert finished.wait(timeout=10) and result[0] is True
+        return messages[-1], {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+    return SimpleNamespace(run=run, folder=folder, before=before,
+                           after=dict.fromkeys((*names, "parakeet-cli.exe"), b"newer"))
+
+
+def test_windows_setup_adds_parakeet(monkeypatch, tmp_path):
+    update = windows_update(monkeypatch, tmp_path)
+    message, files = update.run()
+    assert "installed at" in message and files == update.after
+    assert not [path for path in update.folder.iterdir() if path.is_dir()]
+
+
+# Moves 1 to 5: parakeet-cli goes in, then each old Whisper program steps aside
+# and its new one goes in.
+@pytest.mark.parametrize("fails", ["no folder", "disk full", 1, 2, 3, 4, 5])
+def test_a_failed_windows_update_leaves_the_installed_whisper_whole(monkeypatch, tmp_path, fails):
+    update = windows_update(monkeypatch, tmp_path)
+    full = Mock(side_effect=OSError(28, "disk full"))
+    if fails == "no folder":
+        monkeypatch.setattr(setup.tempfile, "TemporaryDirectory", full)
+    elif fails == "disk full":
+        monkeypatch.setattr(setup.shutil, "copyfileobj", full)
+    else:
+        move, moves = setup._move, []
+
+        def one_fails(source, target):
+            moves.append(target)
+            if len(moves) == fails:
+                raise OSError(5, "in use")
+            move(source, target)
+        monkeypatch.setattr(setup, "_move", one_fails)
+    message, files = update.run()
+    assert "keeping the installed one" in message and files == update.before
+
+
+def test_a_windows_update_works_while_auras_own_server_runs(monkeypatch, tmp_path):
+    """Windows refuses to overwrite or delete a running program, not to move it."""
+    update = windows_update(monkeypatch, tmp_path)
+    replace, unlink = os.replace, os.unlink
+    running = (update.folder / "whisper-server.exe").stat().st_ino
+
+    def refuse(path):
+        if os.path.exists(path) and os.stat(path).st_ino == running:
+            raise PermissionError(13, "in use")
+
+    def guarded_replace(source, target):
+        refuse(target)
+        replace(source, target)
+
+    def guarded_unlink(path, *, dir_fd=None):
+        if os.stat(path, dir_fd=dir_fd).st_ino == running:
+            raise PermissionError(13, "in use")
+        unlink(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "replace", guarded_replace)
+    monkeypatch.setattr(os, "unlink", guarded_unlink)
+    message, files = update.run()
+    assert "installed at" in message and files == update.after
+
+
+@pytest.mark.parametrize("platform,refusals,waits", [("win32", 2, 2), ("win32", 9, 3), ("linux", 9, 0)])
+def test_a_file_held_by_a_virus_scan_is_tried_again_on_windows(
+        monkeypatch, tmp_path, platform, refusals, waits):
+    replace, slept = Mock(side_effect=[PermissionError(13, "in use")] * refusals + [None]), []
+    monkeypatch.setattr(setup, "os", SimpleNamespace(replace=replace))
+    monkeypatch.setattr(setup, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(setup, "time", SimpleNamespace(sleep=slept.append))
+    if refusals > waits:
+        with pytest.raises(PermissionError):
+            setup._move(tmp_path / "a", tmp_path / "b")
+    else:
+        setup._move(tmp_path / "a", tmp_path / "b")
+    assert len(slept) == waits
 
 
 def test_the_download_is_checked_against_the_published_file():
