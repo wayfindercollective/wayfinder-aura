@@ -203,10 +203,10 @@ class TestTranscriptionBackends:
 
         assert backend.custom_vocabulary == ["Wayfinder"]
 
-    def test_dev_builtin_vocabulary_belongs_to_tone_feature(
+    def test_unlicensed_vocabulary_is_not_sent_with_a_licensed_style(
         self, sample_config, monkeypatch
     ):
-        from wayfinder.core.transcriber import DEV_VOCABULARY, get_backend
+        from wayfinder.core.transcriber import get_backend
 
         monkeypatch.setattr(
             "wayfinder.license.FeatureGate.has_feature",
@@ -219,10 +219,7 @@ class TestTranscriptionBackends:
             "custom_vocabulary": ["UnlicensedCustomTerm"],
         })
 
-        backend = get_backend(sample_config)
-
-        assert DEV_VOCABULARY[0] in backend.custom_vocabulary
-        assert "UnlicensedCustomTerm" not in backend.custom_vocabulary
+        assert get_backend(sample_config).custom_vocabulary == []
 
 
 class TestWhisperCppBackend:
@@ -2843,9 +2840,10 @@ class TestServerReuseThreadsOnMacOS:
 
 
 class TestMacServerRequestFields:
-    """macOS asks whisper-server for text only (no per-token timestamps)."""
+    """macOS and Windows ask whisper-server for text only, up to 25 seconds."""
 
-    def _body_for(self, platform, sample_audio_file, monkeypatch, use_gpu=False):
+    def _body_for(self, platform, sample_audio_file, monkeypatch, use_gpu=False, answer="hello"):
+        """The request sent; ``self.heard`` is what came of the server's *answer*."""
         import json as _json
         from unittest.mock import MagicMock, patch
         from wayfinder.core import transcriber
@@ -2855,7 +2853,7 @@ class TestMacServerRequestFields:
         WhisperServerBackend._server_disabled = False
         backend = WhisperServerBackend(use_gpu=use_gpu, timeout=5)
         resp = MagicMock()
-        resp.read.return_value = _json.dumps({"text": "hello"}).encode()
+        resp.read.return_value = _json.dumps({"text": answer}).encode()
         urlopen = MagicMock(return_value=resp)
 
         def fake_start(*a, **k):
@@ -2864,7 +2862,7 @@ class TestMacServerRequestFields:
         with patch.object(Path, "exists", return_value=True), \
              patch.object(WhisperServerBackend, "_start_server", side_effect=fake_start), \
              patch("urllib.request.urlopen", urlopen):
-            backend.transcribe(str(sample_audio_file))
+            self.heard = backend.transcribe(str(sample_audio_file))
         return urlopen.call_args[0][0].data
 
     def test_macos_disables_timestamps(self, sample_audio_file, monkeypatch):
@@ -2886,12 +2884,13 @@ class TestMacServerRequestFields:
         for platform in ("darwin", "win32"):
             assert b"split_on_word" not in self._body_for(platform, sample_audio_file, monkeypatch)
 
-    @pytest.mark.parametrize("seconds, one_window", [(30, True), (31, False)])
-    def test_macos_and_windows_keep_timestamps_past_one_30s_window(
-        self, seconds, one_window, tmp_path, monkeypatch
+    @pytest.mark.parametrize("seconds, text_only", [(25, True), (30, False), (31, False)])
+    def test_macos_and_windows_keep_timestamps_near_a_full_window_and_past_it(
+        self, seconds, text_only, tmp_path, monkeypatch
     ):
-        # Measured 2026-11-10: without timestamps whisper.cpp skipped speech after
-        # each 30 s window (192 of 375 words lost at 121 s); with them, none.
+        # Measured 2026-12-28: the first 30 s of a long dictation came back as one
+        # word in 49 of 194 recordings, with timestamps in 1. Past a window whisper.cpp
+        # skipped speech too (2026-11-10: 192 of 375 words at 121 s).
         import wave as _wave
 
         wav = tmp_path / "long.wav"
@@ -2902,8 +2901,21 @@ class TestMacServerRequestFields:
             w.writeframes(b"\x00\x00" * 16000 * seconds)
         for platform in ("darwin", "win32"):
             body = self._body_for(platform, wav, monkeypatch)
-            assert (b'name="no_timestamps"\r\n\r\ntrue' in body) is one_window
-            assert (b'name="split_on_word"\r\n\r\ntrue' in body) is not one_window
+            assert (b'name="no_timestamps"\r\n\r\ntrue' in body) is text_only
+            assert (b'name="split_on_word"\r\n\r\ntrue' in body) is not text_only
+
+    @pytest.mark.parametrize("sent, text", [
+        (" Could you please\n share the notes?\n", "Could you please share the notes?"),
+        ("明日は会議です。\n資料を送ってください。\n", "明日は会議です。資料を送ってください。"),
+        ("我们用\nAura\n写邮件。\n", "我们用Aura写邮件。"),
+        (" One.\nTwo.\n", "One.\nTwo."),
+    ])
+    def test_a_segment_break_adds_no_space_of_its_own(
+        self, sent, text, sample_audio_file, monkeypatch
+    ):
+        # whisper-server answers with one line per segment when it has timestamps.
+        self._body_for("darwin", sample_audio_file, monkeypatch, answer=sent)
+        assert self.heard == text
 
     @pytest.mark.parametrize("seconds, prompted", [(30, True), (31, False)])
     def test_no_prompt_past_one_30s_window(self, seconds, prompted, tmp_path, monkeypatch):
@@ -4818,9 +4830,11 @@ class TestChosenLanguageReachesWhisper:
 
 
 @pytest.mark.usefixtures("no_host_binaries")
-@pytest.mark.parametrize("seconds,flag", [(29, True), (31, False)])
-def test_whisper_cli_keeps_timestamps_past_one_30s_window(tmp_path, seconds, flag):
-    """Without them whisper.cpp skips speech between windows. They are never typed."""
+@pytest.mark.parametrize("seconds,flag,prompted", [
+    (25, True, True), (30, False, True), (31, False, False)])
+def test_whisper_cli_keeps_timestamps_near_a_full_window_and_past_it(
+        tmp_path, seconds, flag, prompted):
+    """Without them whisper.cpp loses speech there. They are never typed."""
     import wave as _wave
     from wayfinder.core.transcriber import WhisperCppBackend
 
@@ -4841,4 +4855,4 @@ def test_whisper_cli_keeps_timestamps_past_one_30s_window(tmp_path, seconds, fla
     assert text == "The garden was full of broken branches. It is 10:30 [sic]."
     assert ("--no-timestamps" in asked.read_text().split()) is flag
     # A prompt makes whisper.cpp drop windows of a longer recording.
-    assert ("natural speech" in asked.read_text()) is flag
+    assert ("natural speech" in asked.read_text()) is prompted

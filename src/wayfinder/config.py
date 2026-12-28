@@ -1225,6 +1225,11 @@ def load_config() -> dict:
             _old_prompt = "Hello, this is a dictation with proper punctuation and grammar."
             if config.get("prompt") == _old_prompt:
                 config["prompt"] = DEFAULT_CONFIG["prompt"]
+            # Coding saved its prompt with a list of terms that made Whisper drop
+            # whole messages; the sentence in front of it stays.
+            _dev_prompt = "Developer dictation for coding and git."
+            if str(config.get("prompt") or "").startswith(_dev_prompt + " Terms:"):
+                config["prompt"] = _dev_prompt
 
             # The first run saves every default, prices and store links included,
             # so an installed copy kept showing the old price and could open a

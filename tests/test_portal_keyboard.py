@@ -639,6 +639,7 @@ def portal_ready(monkeypatch):
     monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE", None)
     monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_READ", None)
     monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_RESTORE", None)
+    monkeypatch.setattr(injector, "_front_app", lambda: "Navigator")
     monkeypatch.setattr("sys.platform", "linux")
     return kb
 
@@ -1708,6 +1709,7 @@ class TestARetiredDictationAtTheTypeLock:
             monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE",
                                 lambda text: clipboard.update(now=text) or True)
         monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_RESTORE", None)
+        monkeypatch.setattr(injector, "_front_app", lambda: "Navigator")
         monkeypatch.setattr("sys.platform", "linux")
         return kb, sent
 

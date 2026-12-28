@@ -550,8 +550,9 @@ TONE_PROMPTS = {
     "minimal": "Dictation with natural speech.",
     "professional": "This is an email, dictated with a greeting, full sentences and a sign-off.",
     "casual": "This is a casual text message with natural, relaxed language and everyday expressions.",
-    # Coding includes vocabulary hints to help recognize git/coding terms
-    "dev": "Developer dictation for coding and git. Terms: main, dev, branch, pull, push, commit, merge, rebase, checkout, stash, diff, log, fetch, clone, fork, repo, PR, issue, Cursor, VS Code, npm, pip, yarn, pnpm, API, JSON, TypeScript, Python, JavaScript, React, function, class, variable, const, let, import, export, async, await, promise, callback, component, props, state, hook, useState, useEffect.",
+    # No word lists here: they made Whisper drop or loop whole messages
+    # (docs/EVAL-2026-12-28-prompts.md).
+    "dev": "Developer dictation for coding and git.",
 }
 
 # Plain-text style names for logs/labels. Per-style line icons live in
@@ -26226,8 +26227,18 @@ class WayfinderApp(ctk.CTk):
 
         game_chat.paste_clipboard(guard=still_this_game)
 
-    def _set_clipboard_from_worker(self, text: str, timeout: float = 2.0) -> bool:
+    def _serve_watched_clipboard(self, offset, size) -> str:
+        """Somebody fetches the text of _set_clipboard_from_worker(watch=...)."""
+        text, watch = self._watched_clipboard
+        if int(offset) == 0:
+            watch.asked += 1
+        return text[int(offset):int(offset) + int(size)]
+
+    def _set_clipboard_from_worker(self, text: str, timeout: float = 2.0, watch=None) -> bool:
         """Set the clipboard on the Tk thread and wait (Linux game paste).
+
+        *watch* (an injector.PasteWatch) is told who fetches the text: Tk's own
+        clipboard cannot say, so this window then serves it itself.
 
         The Flatpak ships no clipboard CLI; Tk owns the X11 CLIPBOARD selection
         and serves it to the game (Wine bridges it to the Windows clipboard).
@@ -26251,8 +26262,21 @@ class WayfinderApp(ctk.CTk):
                     if cancelled is not None and cancelled():
                         state["refused"] = True
                         return
-                    self.clipboard_clear()
-                    self.clipboard_append(text)
+                    # Tk fetches in pieces of 4,000 bytes and Tk 8.6 counts an emoji
+                    # as two characters of 6 bytes in all, so a long text with one
+                    # cannot be cut where Tk asks: Tk serves it itself, unwatched.
+                    if watch is not None and len(text.encode("utf-8", "replace")) > 2600 and any(
+                            ch > "\uffff" for ch in text):
+                        watch.lost = True
+                    if watch is None or watch.lost:
+                        self.clipboard_clear()
+                        self.clipboard_append(text)
+                    else:
+                        self._watched_clipboard = (text, watch)
+                        self.selection_handle(self._serve_watched_clipboard,
+                                              selection="CLIPBOARD")
+                        self.selection_own(selection="CLIPBOARD",
+                                           command=lambda: setattr(watch, "lost", True))
                     self.update_idletasks()
                     state["ok"] = True
             except Exception:
@@ -26303,7 +26327,9 @@ class WayfinderApp(ctk.CTk):
 
         def _restore():
             try:
-                if self.clipboard_get() == pasted:
+                # Reading its own watched text back, Tk garbles a long one with accents.
+                held, watch = getattr(self, "_watched_clipboard", (None, None))
+                if (held == pasted and not watch.lost) or self.clipboard_get() == pasted:
                     self.clipboard_clear()
                     self.clipboard_append(previous)
                     self.update_idletasks()
@@ -26536,7 +26562,7 @@ class WayfinderApp(ctk.CTk):
             from wayfinder.ui.welcome import microphone_error_guidance
             return microphone_error_guidance(message)
         # Written for the user already: where the text is, or what was lost.
-        if has("on the dictate tab", "couldn't be transcribed", "disk is full"):
+        if has("on the dictate tab", "takes no paste", "couldn't be transcribed", "disk is full"):
             return re.sub(r"^(Injection|Transcription|Processing): ", "", message.strip())
         if has("no speech"):
             return "No speech detected — try again, a bit closer to the mic."

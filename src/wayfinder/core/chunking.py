@@ -52,6 +52,38 @@ def chunk_text_looks_truncated(text: str, seconds: float | None) -> bool:
     return len((text or "").split()) < MIN_WORDS_PER_SECOND * seconds
 
 
+# Nobody says more words than this per second: the fastest of 160 LibriSpeech
+# clips from 40 speakers (2026-12-28) had 5.2. Text above it is a loop ("I'm not
+# gonna, I'm not gonna, ..."). Short texts are left alone: their rate says little.
+MAX_WORDS_PER_SECOND = 6.0
+_MIN_FLOOD_WORDS = 20
+
+
+def text_outruns_its_audio(text: str, seconds: float | None) -> bool:
+    """Whether *text* has more words than anyone can say in *seconds*."""
+    words = len((text or "").split())
+    return bool(seconds) and words >= _MIN_FLOOD_WORDS and words > MAX_WORDS_PER_SECOND * seconds
+
+
+def text_is_mostly_one_phrase(text: str) -> bool:
+    """Whether at least half of *text* is one phrase, five or more times in a row.
+
+    Whisper stops a loop at 220 tokens, so on a longer recording a loop is no
+    faster than speech and :func:`text_outruns_its_audio` misses it.
+    """
+    words = _loop_words(text or "")
+    for period in range(1, min(LOOP_PHRASE_MAX_WORDS, len(words) // LOOP_MIN_RUN) + 1):
+        run = longest = 0
+        for i in range(period, len(words)):
+            run = run + 1 if words[i] == words[i - period] else 0
+            longest = max(longest, run)
+        longest += period
+        if (longest >= max(_MIN_FLOOD_WORDS, LOOP_MIN_RUN * period)
+                and 2 * longest >= len(words)):
+            return True
+    return False
+
+
 def prefer_fuller_chunk_text(prompted: str, unprompted: str) -> str:
     """Keep the unprompted retry only when it is clearly the fuller rendering.
 

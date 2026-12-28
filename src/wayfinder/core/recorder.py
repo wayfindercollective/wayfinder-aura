@@ -296,6 +296,29 @@ def get_wav_duration_seconds(audio_path: str | Path) -> float | None:
         return None
 
 
+def wav_speech_seconds(audio_path: str | Path) -> float | None:
+    """How many seconds of a 16-bit PCM WAV are loud enough to be speech.
+
+    Counted are the 20 ms pieces within 26 dB of the loudest sound: talking, not
+    the pauses in between. A knock is over in 0.2 s and sets no measure. ``None``
+    if unreadable.
+    """
+    try:
+        with wave.open(str(audio_path), "rb") as wav_file:
+            if wav_file.getsampwidth() != 2:
+                return None
+            sample_rate = wav_file.getframerate() * wav_file.getnchannels()
+            frames = wav_file.readframes(wav_file.getnframes())
+        levels = _frame_rms(np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0,
+                            sample_rate)
+    except (OSError, EOFError, wave.Error, ValueError):
+        return None
+    loudest = float(np.sort(levels)[-min(10, levels.size)]) if levels.size else 0.0
+    if loudest < SILENCE_PEAK_THRESHOLD:
+        return 0.0
+    return 0.02 * int(np.count_nonzero(levels > 0.05 * loudest))
+
+
 def analyze_wav_speech_activity(audio_path: str | Path) -> SpeechActivity | None:
     """:func:`analyze_speech_activity` for a 16-bit PCM WAV, or ``None`` if unreadable.
 

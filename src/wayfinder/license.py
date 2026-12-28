@@ -41,18 +41,11 @@ from typing import Optional
 # === Online activation (Convex licensing service) ===
 # Ed25519 public key (hex) used to verify activation tokens OFFLINE. The matching private key
 # lives ONLY in the licensing Convex deployment's environment — nothing secret ships in the app,
-# and tokens cannot be forged. Overridable via env for testing.
-LICENSE_PUBLIC_KEY_HEX = os.environ.get(
-    "WAYFINDER_LICENSE_PUBKEY",
-    "e45d352f85af09afd208ca55458964aae2c018f4a538e17a11fd47211190c60a",
-)
+# and tokens cannot be forged. The three settings here are constants: tests replace them in memory.
+LICENSE_PUBLIC_KEY_HEX = "e45d352f85af09afd208ca55458964aae2c018f4a538e17a11fd47211190c60a"
 # Activation endpoint — production Convex deployment (shiny-goshawk-432).
 # Matching private key lives only in Convex env (LICENSE_SIGNING_PRIVATE_KEY).
-# Override via WAYFINDER_LICENSE_API_URL for local testing against dev if needed.
-LICENSE_API_URL = os.environ.get(
-    "WAYFINDER_LICENSE_API_URL",
-    "https://shiny-goshawk-432.convex.site/activate",
-)
+LICENSE_API_URL = "https://shiny-goshawk-432.convex.site/activate"
 LICENSE_HTTP_TIMEOUT = 10  # seconds for the activation request
 
 
@@ -67,10 +60,7 @@ def _sibling_endpoint(activate_url: str, name: str) -> str:
 
 # Frees this computer's activation slot ("Remove license"). Same deployment as
 # activation, so the two can never point at different license databases.
-LICENSE_DEACTIVATE_URL = os.environ.get(
-    "WAYFINDER_LICENSE_DEACTIVATE_URL",
-    _sibling_endpoint(LICENSE_API_URL, "deactivate"),
-)
+LICENSE_DEACTIVATE_URL = _sibling_endpoint(LICENSE_API_URL, "deactivate")
 
 SUPPORT_EMAIL = "support@wayfindercoaching.net"
 

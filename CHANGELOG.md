@@ -30,6 +30,25 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The Text and Coding styles no longer lose your message.** Aura sent the
+  speech engine a long word list with these two styles. Now and then the engine
+  then stopped after one word of a whole message, or repeated one phrase to the
+  end, and Text often came without punctuation. The lists are no longer sent;
+  they still correct a near miss afterwards. In every style, a recording of up
+  to 30 seconds is now heard a second time if only a word or two came back for a
+  whole message, or one phrase over and over.
+- **Long dictations no longer lose their first 30 seconds.** With the Base speech
+  model on Mac and Windows, the first 30 seconds of a long dictation could come
+  back as a single word, "The" for instance: in testing, one recording in four.
+  Aura now asks the engine for timestamps from 25 seconds on, and then nearly all
+  of them come back whole.
+- **Japanese and Chinese: no stray space between two sentences.** Linux put one in
+  wherever the speech engine began a new line. Raw Transcript no longer
+  gets double spaces from it either.
+- **Linux on Wayland: a terminal no longer swallows your text without a word.**
+  Aura can't see there which window is in front. If the window takes no paste,
+  Aura now says so and leaves the text on the clipboard, on one line, for you to
+  paste with Ctrl+Shift+V.
 - **Steam Deck Game Mode: dictation into a game works more than once.** Aura left
   the Ctrl key down in the game after the first paste, and then refused every
   dictation because "a key is still held". Plain X11 desktops had it too.
@@ -174,8 +193,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   long dictation goes to Whisper in one piece. Whisper hears it 30 seconds
   at a time and could skip whatever it had not finished in each stretch: in
   testing, 14 of 196 words at one minute and about half the words at two
-  minutes. Aura now keeps Whisper's timestamps for anything over 30 seconds,
-  which lost no words in the same test.
+  minutes. Aura now keeps Whisper's timestamps for these, which lost no words in
+  the same test.
 - **Linux: Whisper's line breaks no longer put spaces inside words.** A
   dictation could arrive with a space inside a word, like "dict ation" or
   "ins pected". On Linux, Whisper's server breaks its text into short lines,

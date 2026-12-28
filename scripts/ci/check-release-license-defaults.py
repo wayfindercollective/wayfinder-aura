@@ -67,18 +67,10 @@ def _same_endpoint(url: str, reference: str) -> bool:
     )
 
 
-def _env_get_default(node: ast.AST) -> str | None:
-    if not isinstance(node, ast.Call) or len(node.args) < 2:
-        return None
-    if not isinstance(node.func, ast.Attribute) or node.func.attr != "get":
-        return None
-    if not isinstance(node.func.value, ast.Attribute) or node.func.value.attr != "environ":
-        return None
-    if not isinstance(node.func.value.value, ast.Name) or node.func.value.value.id != "os":
-        return None
-    default = node.args[1]
-    if isinstance(default, ast.Constant) and isinstance(default.value, str):
-        return default.value
+def _constant(node: ast.AST) -> str | None:
+    """The setting's text; None for anything that is not a plain constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
     return None
 
 
@@ -91,7 +83,7 @@ def license_default_literals(license_file: Path) -> dict[str, str]:
         for target in node.targets:
             if not isinstance(target, ast.Name) or target.id not in REQUIRED_DEFAULTS:
                 continue
-            default = _env_get_default(node.value)
+            default = _constant(node.value)
             if default is not None:
                 defaults[target.id] = default
     return defaults

@@ -94,6 +94,8 @@ confirm it on Linux; **Fix sketch** is the macOS fix, for reference.
 - **Evidence:** requests send only file/response_format/prompt, so the server
   computes per-token timestamps. `no_timestamps=true`: 3-14% faster, same WER
   (base.en, M3 Ultra). Shared request code; Linux would gain the same.
+- **Only up to 25 s** (2026-12-28): at 30 s Base lost whole recordings without
+  timestamps (docs/EVAL-2026-12-28-prompts.md).
 
 ### 1.10 Cleanup model quality
 - **Evidence (server path, all 5 tones):** Gemma 3 1B (the recommended

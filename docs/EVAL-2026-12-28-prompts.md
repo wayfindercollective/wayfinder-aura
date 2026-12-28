@@ -1,0 +1,108 @@
+# Speech prompt evaluation, 2026-12-28
+
+v1.3.2-beta.17 on a KDE desktop turned a 15 second message into "and" with the
+Coding style and into "I'm not gonna," with Text. Why, how often, and what fixes it?
+
+Run on the Mac Studio (M3 Ultra) against the bundled whisper-server with the
+app's own request (greedy, no temperature fallback). 160 recordings of real
+people from LibriSpeech dev-clean (40 speakers, 4 to 29 s), plus 60 synthetic
+clips with 33 coding terms. "Lost" is a result with under 60% or over 150% of the
+words spoken.
+
+## Result
+
+Base (EN), the free model, on Linux's request form:
+
+| Prompt | Word errors | Lost, of 160 | No end mark, of 160 | Coding terms, of 33 |
+|---|---|---|---|---|
+| none | 4.7% | 0 | 1 | 20 |
+| Normal sentence | 4.6% | 0 | 1 | 21 |
+| Email sentence | 4.6% | 0 | 1 | 22 |
+| Text, as shipped (sentence + word list) | 8.3% | 1 | 29 | 19 |
+| Text, sentence only | 4.6% | 0 | 1 | 22 |
+| **Coding, as shipped** (sentence + word list) | **16.2%** | **13** | **37** | 20 |
+| **Coding, sentence only** | **4.6%** | **0** | **1** | **24** |
+
+- **The word lists do the damage, not the sentences**, and they did not even
+  help with the coding terms they list.
+- Large v3 Turbo Q5 on 60 of the recordings: the Text list 9.8% (one endless
+  loop, 36 without an end mark) against 2.4% for its sentence; the Coding list
+  2.3%, but 21 without an end mark, against 2.3% and 0. Coding terms: 25 with
+  and without the list.
+- The Mac and Windows request form, Base, 80 recordings: Coding list 5.9% and 2
+  lost, Text list 5.0%; the sentences 3.9% and 4.0%, none lost.
+- The user's own vocabulary is safe: 8 terms 4.5% to 5.0%, 40 terms 4.9%, none
+  lost. So are the chat words of a game (4.9% to 5.2%, none lost, and the game's
+  names come out better).
+
+## What changed
+
+1. The built-in Text and Coding lists are no longer sent to the speech model.
+   They still correct a near miss in the text afterwards.
+2. A safety net for every style. If a recording heard with a prompt has less than
+   one word for every two seconds of speech in it, more than 6 words a second, or
+   one phrase over and over for at least half of the text, it is heard once more
+   without a prompt, and the second result is kept if it is clearly fuller, or no
+   loop. Of the 3,580 results with a prompt in these tests it picks exactly the 22
+   broken ones. 21 of them were also run without a prompt with the same settings:
+   all 21 came back whole. The fastest real speech in the set is 5.2 words a second.
+   Pauses in a quiet room don't count as speech, and a recording
+   in which nothing was heard is left alone: in silence Whisper invents a sentence.
+   "One phrase" fits 5 of the 7,243 texts stored from these tests, each a real loop.
+
+## The first 30 seconds of a long dictation
+
+A Windows user reported a 40 second dictation that kept only its last 12 seconds:
+the first piece, exactly 30 seconds, came back as "The". On Mac and Windows, and
+wherever the engine runs from the command line, Aura asked for text without
+timestamps up to 30 seconds, because that is up to a fifth faster.
+
+194 recordings of 30 seconds, cut from the same LibriSpeech readings (half read
+straight through, half with pauses of 1 to 2 seconds), Base (EN), the Normal
+prompt. "Lost" is a result with under 60% of the words:
+
+| Length | Lost without timestamps | Lost with timestamps |
+|---|---|---|
+| 10, 15, 20 and 25 s (776 recordings) | 17 | 10 |
+| 29 and 29.7 s (388) | 8 | 1 |
+| **30 s** (194) | **49** | **1** |
+
+- Without a prompt it still happens at 30 seconds (21 of 194), so the prompt is
+  not the cause here.
+- The engine Aura ships for Windows (whisper.cpp b4938, on the CPU) does the same:
+  10 of 14 of these recordings came back with 1 to 15 words, with timestamps all
+  14 whole.
+- Large v3 Turbo Q5 lost none of 25 either way.
+- Through the app's own code: 10 of 49 lost before, none after; with the engine run
+  from the command line 7 of 25 before, none after.
+
+Now only recordings up to 25 seconds go without timestamps. Short dictations stay
+as fast as they were; a full 30 seconds takes 0.6 instead of 0.4 seconds on the
+Mac Studio.
+
+## Terminals
+
+The same test found that an email dictated into Konsole vanished. On Wayland
+Aura cannot see which window is in front, so it pastes with Ctrl+V, which a
+terminal ignores. Aura now watches whether the window fetches the text.
+
+Checked with Aura's delivery code against real Wayland windows, three emails into
+each, with and without a clipboard manager running:
+
+| Desktop | Fetched it | Ignored it |
+|---|---|---|
+| KDE (KWin 6.7) | KWrite, Firefox, Chromium | Konsole |
+| GNOME (Shell 49) | Text Editor, Firefox, Chromium | GNOME Terminal |
+
+- A window that takes the paste asks for the text within 60 ms of Ctrl+V. The two
+  terminals never asked (12 of 12), and Aura showed the message instead.
+- Firefox on GNOME did not take the very first paste after it opened, in both
+  runs. Aura noticed without the clipboard manager and missed it with one, most
+  likely because the manager read the text late, which looks the same.
+- The user's own Ctrl+Shift+V then puts the email on one line, unharmed (12 of
+  12). Without the space and Backspace Aura presses first, the shell takes the
+  next paste literally ("^[[200~").
+- 17,400 characters with accents and Japanese arrive unchanged through Tk 8.6, the
+  version Aura ships, and the user's clipboard comes back. Tk 8.6 cannot cut a text
+  of more than 2,600 bytes inside an emoji, so Aura leaves such a text to Tk and does
+  not watch it.
