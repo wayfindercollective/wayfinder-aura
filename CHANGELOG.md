@@ -7,6 +7,14 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Your last five dictations stay on the Dictate tab.** The last one
+  is shown as before. The four before it are closed cards with only the time and
+  the number of words, each with Expand and Copy, so a dictation that did not
+  land is not lost when you make another. The list is kept in memory only and is
+  gone when you quit Aura.
+
 ### Changed
 
 - **Professional, Casual and Dev are now Email, Text and Coding, and they do

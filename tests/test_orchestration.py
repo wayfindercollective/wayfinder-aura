@@ -3512,3 +3512,11 @@ def test_the_activity_log_is_owner_only_from_its_first_byte(tmp_path, monkeypatc
         os.umask(before)
     assert path.read_text(encoding="utf-8") == "more private words\n"
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_last_five_dictations_stay_on_the_dictate_tab(app):
+    for n in range(7):
+        WApp._show_on_dictate_tab(app, f"dictation {n}")
+    assert app.last_transcription == "dictation 6"
+    assert [text for _clock, text in app.recent_dictations] == [
+        f"dictation {n}" for n in (6, 5, 4, 3, 2)]
