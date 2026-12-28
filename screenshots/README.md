@@ -2,17 +2,17 @@
 
 Screenshots for AppStream/Flathub and release listings.
 
-**Last recapture:** 2026-07-09 via `scripts/capture_store_screenshots.py` (isolated free-tier profile, 1920×1080 brand composite).
+**Last recapture:** 2026-12-27, Aura 1.3.1 (the public AppImage) with an isolated profile on a virtual X11 screen, 1920×1080 on brand `#0D1117`. The script below was not used: it needs a KDE Wayland session.
 
 ## Current published captures (1920×1080)
 
 | File | Content |
 |------|---------|
-| `main-window.png` | Dictate mid-recording (rose waveform, Listening, demo transcript, Free pill) |
-| `settings.png` | Settings → Audio essentials (free-tier profile, no Turbo) |
-| `overlay.png` | Live recording feedback / status chrome |
-| `style.png` | Style tab with Professional selected |
-| `welcome.png` | First-run welcome card (mic step) |
+| `main-window.png` | Dictate mid-recording (rose waveform, Listening, demo transcript, Free) |
+| `settings.png` | Settings: hotkey, microphone, speech model, cleanup (free tier) |
+| `overlay.png` | The recording indicator over a sample chat window, mid-dictation |
+| `style.png` | Style tab with Professional selected (Ultra, Qwen3 4B cleanup model installed) |
+| `welcome.png` | First-run welcome card (microphone test) |
 
 ## Recapture
 
