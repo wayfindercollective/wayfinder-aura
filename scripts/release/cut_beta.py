@@ -3,8 +3,8 @@
 
 Run by .github/workflows/beta.yml (nightly, or by hand). It:
 
-1. skips when main is the commit the newest beta was cut from (unless --force),
-   or when main's required checks have not all passed;
+1. skips when nothing but documents changed on main since the newest beta was
+   cut (unless --force), or when main's required checks have not all passed;
 2. commits "release: X.Y.Z-beta.N" on top of main (version stamped in every
    file, a development <release> in the metainfo) and tags it vX.Y.Z-beta.N.
    The commit is reachable only through the tag: main is never written;
@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -159,6 +160,18 @@ def prune(repo: str, keep: int, keep_days: int, dry_run: bool) -> None:
             gh("release", "delete", tag, "--repo", repo, "--cleanup-tag", "--yes")
 
 
+# None of these changes the app. v1.3.2-beta.13 was a README change: every Beta
+# user downloaded the same app again.
+_DOCUMENT_RE = re.compile(r"^(?:docs|screenshots)/|\.md$")
+
+
+def app_unchanged(tag: str, head: str) -> bool:
+    """Whether main (``head``) is what this beta was cut from, documents aside."""
+    base = git("rev-parse", f"{tag}^{{commit}}^")
+    return base == head or all(map(
+        _DOCUMENT_RE.search, git("diff", "--name-only", "--no-renames", base, head).splitlines()))
+
+
 def resume_unfinished(repo: str, tag: str, dry_run: bool, head: str | None = None) -> bool:
     """Finish the newest beta when its release is missing, a draft, or lacks
     a Linux download (the Mac DMG comes from the Mac release watcher).
@@ -179,7 +192,7 @@ def resume_unfinished(repo: str, tag: str, dry_run: bool, head: str | None = Non
     if any(r["status"] != "completed" for r in runs):
         note(f"{tag}: its release build is still running.")
         return True
-    if head and git("rev-parse", f"{tag}^{{commit}}^") != head:
+    if head and not app_unchanged(tag, head):
         note(f"{tag} is missing {', '.join(missing)}, and main has moved since it was cut: "
              "the next beta replaces it.")
         return False
@@ -212,8 +225,8 @@ def main() -> int:
     betas = beta_tags(tags)
     if betas and not args.force:
         last = betas[-1]
-        if git("rev-parse", f"{last}^{{commit}}^") == head:
-            note(f"main ({head[:9]}) is unchanged since {last}: no new beta.")
+        if app_unchanged(last, head):
+            note(f"main ({head[:9]}) is unchanged since {last}, documents aside: no new beta.")
             return 0
 
     failing = checks_passed(check_verdicts(args.repo, head))

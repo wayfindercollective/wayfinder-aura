@@ -252,6 +252,43 @@ class TestCutBeta:
         # Rebuilding the tag would hang again, so the next beta replaces it.
         assert self._resume(monkeypatch, None, [self.FAILED], beta_base="b" * 40) == (False, False)
 
+    @pytest.mark.parametrize("changes, unchanged", [
+        ({}, True),
+        ({"README.md": "x", "docs/CI.md": "x", "screenshots/style.png": "x"}, True),
+        ({"README.md": "x", "wayfinder_main.py": "x"}, False),
+        ({"src/docs/app.py": "x"}, False),
+        ({"app.py": None, "docs/app.py": "code\n"}, False),   # moved out of the app
+    ])
+    def test_documents_alone_bring_no_new_beta(self, monkeypatch, tmp_path, changes, unchanged):
+        def git(*args):
+            return subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *args],
+                cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+        git("init", "-q", "-b", "main")
+        (tmp_path / "app.py").write_text("code\n")
+        git("add", "-A"), git("commit", "-qm", "app")
+        git("checkout", "-q", "--detach"), git("commit", "-q", "--allow-empty", "-m", "stamp")
+        git("tag", "v1.2.0-beta.1"), git("checkout", "-q", "main")
+        for name, text in changes.items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text) if text else path.unlink()
+        git("add", "-A"), git("commit", "-q", "--allow-empty", "-m", "next")
+        monkeypatch.setattr(cut_beta, "ROOT", tmp_path)
+        assert cut_beta.app_unchanged("v1.2.0-beta.1", git("rev-parse", "HEAD")) is unchanged
+
+    def test_the_nightly_run_stops_there(self, monkeypatch):
+        said = []
+        monkeypatch.setattr(sys, "argv", ["cut_beta.py", "--dry-run"])
+        monkeypatch.setattr(cut_beta, "git", lambda *a: "v1.2.0-beta.1")
+        monkeypatch.setattr(cut_beta, "automated_betas", lambda: [])
+        monkeypatch.setattr(cut_beta, "note", said.append)
+        monkeypatch.setattr(cut_beta, "check_verdicts", lambda *_a: {"Quality": "in_progress"})
+        for unchanged, expected in ((True, "no new beta"), (False, "has not passed its checks")):
+            monkeypatch.setattr(cut_beta, "app_unchanged", lambda *_a, unchanged=unchanged: unchanged)
+            assert cut_beta.main() == 0
+            assert expected in said.pop() and not said
+
     def test_a_running_build_is_waited_on_even_after_main_moves(self, monkeypatch):
         running = {"status": "in_progress", "conclusion": None}
         assert self._resume(monkeypatch, None, [running], beta_base="b" * 40) == (True, False)
