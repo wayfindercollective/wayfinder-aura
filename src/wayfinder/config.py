@@ -733,6 +733,8 @@ def _usable_model_candidates() -> list:
               "base.en", "base", "tiny.en", "tiny"]
 
     def _rank(p: Path) -> int:
+        if "parakeet" in p.name:
+            return len(_order) + 1  # never picked over a Whisper model
         for i, k in enumerate(_order):
             if p.name == f"ggml-{k}.bin":
                 return i

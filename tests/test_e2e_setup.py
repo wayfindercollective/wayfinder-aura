@@ -1584,8 +1584,8 @@ class TestStaleYdotoolSocket:
 @patch("requests.get")
 def test_windows_whisper_provision_downloads_prebuilt(mock_get, tmp_path, monkeypatch):
     """On Windows, build_whisper_cpp downloads the prebuilt binaries (no toolchain):
-    it extracts whisper-cli.exe, whisper-server.exe + DLLs (and skips the other
-    bundled tools) to ~/whisper.cpp/build/bin/ and reports success."""
+    it extracts whisper-cli.exe, whisper-server.exe, parakeet-cli.exe + DLLs (and
+    skips the other bundled tools) to ~/whisper.cpp/build/bin/ and reports success."""
     import io as _io
     import threading as _threading
     import zipfile as _zipfile
@@ -1594,6 +1594,7 @@ def test_windows_whisper_provision_downloads_prebuilt(mock_get, tmp_path, monkey
     with _zipfile.ZipFile(buf, "w") as zf:
         zf.writestr("Release/whisper-cli.exe", b"MZ fake")
         zf.writestr("Release/whisper-server.exe", b"MZ fake server")  # instant mode
+        zf.writestr("Release/parakeet-cli.exe", b"MZ fake parakeet")
         zf.writestr("Release/ggml.dll", b"dll")
         zf.writestr("Release/bench.exe", b"skip me")  # non-whisper exe must be skipped
     mock_get.return_value = MagicMock(content=buf.getvalue(), raise_for_status=lambda: None)
@@ -1609,6 +1610,7 @@ def test_windows_whisper_provision_downloads_prebuilt(mock_get, tmp_path, monkey
     binp = tmp_path / "whisper.cpp" / "build" / "bin"
     assert (binp / "whisper-cli.exe").exists()
     assert (binp / "whisper-server.exe").exists()  # resident-server (instant) mode binary
+    assert (binp / "parakeet-cli.exe").exists()    # runs the Parakeet model
     assert (binp / "ggml.dll").exists()            # DLLs are kept (both binaries need them)
     assert not (binp / "bench.exe").exists()       # other tools are not
 

@@ -897,8 +897,9 @@ WHISPER_WINDOWS_URL = (
 # Binaries pulled from the Windows prebuilt zip: whisper-cli (per-call) plus
 # whisper-server (the resident HTTP service that keeps the model loaded for
 # instant transcription — whisper_server_mode is on by default). Both share the
-# same DLLs. Other bundled tools (bench, command, parakeet, …) are skipped.
-WHISPER_WINDOWS_BINARIES = ("whisper-cli.exe", "whisper-server.exe")
+# same DLLs. parakeet-cli runs the Parakeet model (core/parakeet.py). Other
+# bundled tools (bench, command, …) are skipped.
+WHISPER_WINDOWS_BINARIES = ("whisper-cli.exe", "whisper-server.exe", "parakeet-cli.exe")
 
 
 def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> None:
@@ -934,7 +935,7 @@ def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> No
             with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
                 for member in zf.namelist():
                     name = os.path.basename(member)
-                    # whisper-cli/whisper-server plus every DLL they load.
+                    # The programs plus every DLL they load.
                     if name in WHISPER_WINDOWS_BINARIES or name.endswith(".dll"):
                         with zf.open(member) as src, open(dest / name, "wb") as out:
                             shutil.copyfileobj(src, out)

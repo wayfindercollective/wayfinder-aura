@@ -6,6 +6,7 @@
 export const OBJECT_FEATURE_RULES: Array<{ prefix: string; feature: string }> = [
   { prefix: "whisper/ggml-medium", feature: "large_models" },
   { prefix: "whisper/ggml-large", feature: "large_models" },
+  { prefix: "whisper/ggml-parakeet", feature: "large_models" },
   { prefix: "llm/Qwen_Qwen3-4B", feature: "large_cleanup_models" },
   { prefix: "llm/Phi-3", feature: "large_cleanup_models" },
 ];
@@ -14,6 +15,7 @@ export const OBJECT_FEATURE_RULES: Array<{ prefix: string; feature: string }> = 
 export const ULTRA_ONLY_PREFIXES = [
   "whisper/ggml-large",
   "whisper/ggml-medium",
+  "whisper/ggml-parakeet",
   "llm/Qwen_Qwen3-4B",
   "llm/Phi-3",
 ];

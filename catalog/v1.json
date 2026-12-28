@@ -148,6 +148,19 @@
       "speed_rating": 2,
       "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-medium.en.bin"
     },
+    "parakeet-tdt-0.6b-v3-q8_0": {
+      "accuracy_rating": 4,
+      "cdn_object": "whisper/ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
+      "filename": "ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
+      "name": "Parakeet v3",
+      "requires_feature": "large_models",
+      "sha256": "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
+      "size": "669 MB",
+      "size_bytes": 668757119,
+      "speed": "Fast without a strong graphics card",
+      "speed_rating": 4,
+      "url": "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
+    },
     "small": {
       "accuracy_rating": 3,
       "cdn_object": "whisper/ggml-small.bin",

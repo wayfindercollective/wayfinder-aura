@@ -17,6 +17,7 @@ describe("looksUltraOnly / PUBLIC_OBJECTS safety", () => {
     assert.equal(looksUltraOnly("whisper/ggml-large-v3-turbo-q5_0.bin"), true);
     assert.equal(looksUltraOnly("llm/Phi-3-mini-4k-instruct-q4.gguf"), true);
     assert.equal(looksUltraOnly("llm/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf"), true);
+    assert.equal(looksUltraOnly("whisper/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"), true);
     assert.equal(looksUltraOnly("whisper/ggml-tiny.en.bin"), false);
   });
 
@@ -35,6 +36,10 @@ describe("requiredFeatureForObject", () => {
     );
     assert.equal(
       requiredFeatureForObject("whisper/ggml-medium.bin"),
+      "large_models",
+    );
+    assert.equal(
+      requiredFeatureForObject("whisper/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"),
       "large_models",
     );
   });

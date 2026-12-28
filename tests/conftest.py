@@ -397,6 +397,7 @@ def x11_env(monkeypatch: pytest.MonkeyPatch):
 # config._repair_config_path, transcriber/postprocessor get_backend).
 _DISCOVERABLE_BINARIES = frozenset({
     "whisper-cli", "whisper-cli-cpu", "whisper-server", "whisper-server-cpu",
+    "parakeet-cli", "parakeet-cli-cpu",
     "llama", "llama-cli", "llama-simple", "llama-server",
 })
 

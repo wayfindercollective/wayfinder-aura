@@ -32,10 +32,10 @@ VERSION = re.search(
 # dependency analysis) into their own folder: their ggml*.dll names collide with
 # llama_cpp's, and each exe loads the DLLs beside it.
 def _whisper_files(folder):
-    """The exes and DLLs whisper-cli/whisper-server load. The release zip also
-    carries SDL2 (the stream example), llama and parakeet: neither exe imports
-    them and ggml only loads ggml-*.dll backends, so they stay out."""
-    unused = {"sdl2.dll", "llama.dll", "parakeet.dll"}
+    """The exes and DLLs whisper-cli/server and parakeet-cli load. The release
+    zip also carries SDL2 (the stream example) and llama: none of these exes
+    imports them and ggml only loads ggml-*.dll backends, so they stay out."""
+    unused = {"sdl2.dll", "llama.dll"}
     return sorted(
         path for path in (PROJECT_ROOT / "build" / folder).glob("*")
         if path.suffix in (".exe", ".dll") and path.name.lower() not in unused

@@ -155,6 +155,7 @@ whisper/ggml-medium.en.bin
 whisper/ggml-large-v3-turbo-q5_0.bin
 whisper/ggml-large-v3-turbo.bin
 whisper/ggml-large-v3.bin
+whisper/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
 llm/google_gemma-3-1b-it-Q4_K_M.gguf
 llm/Qwen3.5-2B-Q4_K_M.gguf
 llm/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf
