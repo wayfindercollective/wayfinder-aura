@@ -110,6 +110,15 @@ def test_only_the_loud_part_of_a_recording_counts_as_speech(tmp_path, speech):
     assert heard == pytest.approx(speech, abs=0.05)
 
 
+def test_two_channels_do_not_count_twice(tmp_path):
+    record(tmp_path / "a.wav", 10, 4)
+    with wave.open(str(tmp_path / "a.wav")) as one, wave.open(str(tmp_path / "b.wav"), "wb") as two:
+        two.setparams(one.getparams()._replace(nchannels=2))
+        mono = array.array("h", one.readframes(one.getnframes()))
+        two.writeframes(array.array("h", [s for s in mono for _ in (0, 1)]).tobytes())
+    assert wav_speech_seconds(tmp_path / "b.wav") == pytest.approx(4, abs=0.05)
+
+
 def test_speech_in_an_unreadable_file_is_unknown(tmp_path):
     (tmp_path / "a.wav").write_bytes(b"no sound")
     assert wav_speech_seconds(tmp_path / "a.wav") is None

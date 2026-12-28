@@ -296,6 +296,27 @@ def get_wav_duration_seconds(audio_path: str | Path) -> float | None:
         return None
 
 
+def wav_speech_seconds(audio_path: str | Path) -> float | None:
+    """How many seconds of a 16-bit PCM WAV are loud enough to be speech.
+
+    Counted are the 20 ms pieces within 26 dB of the loudest one: talking, not the
+    pauses in between. ``None`` if unreadable.
+    """
+    try:
+        with wave.open(str(audio_path), "rb") as wav_file:
+            if wav_file.getsampwidth() != 2:
+                return None
+            sample_rate = wav_file.getframerate() * wav_file.getnchannels()
+            frames = wav_file.readframes(wav_file.getnframes())
+        levels = _frame_rms(np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0,
+                            sample_rate)
+    except (OSError, EOFError, wave.Error, ValueError):
+        return None
+    if not levels.size or levels.max() < SILENCE_PEAK_THRESHOLD:
+        return 0.0
+    return 0.02 * int(np.count_nonzero(levels > 0.05 * levels.max()))
+
+
 def analyze_wav_speech_activity(audio_path: str | Path) -> SpeechActivity | None:
     """:func:`analyze_speech_activity` for a 16-bit PCM WAV, or ``None`` if unreadable.
 
@@ -314,27 +335,6 @@ def analyze_wav_speech_activity(audio_path: str | Path) -> SpeechActivity | None
         return analyze_speech_activity(samples, sample_rate)
     except (OSError, EOFError, wave.Error, ValueError):
         return None
-
-
-def wav_speech_seconds(audio_path: str | Path) -> float | None:
-    """How many seconds of a 16-bit PCM WAV are loud enough to be speech.
-
-    Counted are the 20 ms pieces within 26 dB of the loudest one: talking, not the
-    pauses in between. ``None`` if unreadable.
-    """
-    try:
-        with wave.open(str(audio_path), "rb") as wav_file:
-            if wav_file.getsampwidth() != 2:
-                return None
-            sample_rate = wav_file.getframerate()
-            frames = wav_file.readframes(wav_file.getnframes())
-        levels = _frame_rms(np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0,
-                            sample_rate)
-    except (OSError, EOFError, wave.Error, ValueError):
-        return None
-    if not levels.size or levels.max() < SILENCE_PEAK_THRESHOLD:
-        return 0.0
-    return 0.02 * int(np.count_nonzero(levels > 0.05 * levels.max()))
 
 
 def is_output_device(device_name: str) -> bool:
