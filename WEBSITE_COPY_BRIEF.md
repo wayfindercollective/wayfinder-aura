@@ -26,7 +26,7 @@ _Source of truth for public product copy. Keep in sync with `README.md` Free vs 
 
 ### 3. Writes like you, only cleaner
 - Normal cleanup on by default: strips um/uh instantly, no model. Ultra adds local cleanup models that tidy punctuation and match a tone
-- Output styles (Ultra): Normal, Email, Text, Coding, Personal
+- Output styles (Ultra): Normal, Email, Text, Coding
 - Cycle styles with Ctrl+Alt+Enter
 
 ### 4. Made for Linux
@@ -50,7 +50,7 @@ Public product name for the paid tier: **Ultra** only.
 | Faster-Whisper backend | — | ✅ |
 | Cloud transcription (your keys) | — | ✅ |
 | Long dictations processed in chunks while you talk | — | ✅ |
-| Tone presets & voice profiles | — | ✅ |
+| Writing styles | — | ✅ |
 | Custom vocabulary | — | ✅ |
 | Accuracy controls & audio preprocessing | ✅ | ✅ |
 

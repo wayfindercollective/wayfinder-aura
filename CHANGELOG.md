@@ -16,9 +16,17 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   would type them. When you correct yourself ("Thursday, no wait, Friday"), only
   the corrected version is typed. Your saved style carries over. An email is
   pasted, so its line breaks never press Enter; a terminal or a game gets it on
-  one line. Personal and Strong work as before.
+  one line.
 - **Email, Text and Coding also run on Qwen 3.5 2B.** They needed the larger
   Qwen3 4B before, and quietly did nothing without it.
+
+### Removed
+
+- **The Personal style and the Strong switch are gone.** If you used Personal, you
+  are now on Normal. Aura no longer learns from your dictations. What Personal
+  saved stays on your computer until you press Delete, on the Style tab or under
+  Vocabulary in the advanced settings. Your own vocabulary is not touched, and
+  Caricature works as before.
 
 ### Fixed
 

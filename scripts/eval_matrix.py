@@ -19,8 +19,7 @@ app's native build (build/macos-native/bin). The app's own model folders,
 config and licence are never read or written.
 
 EVAL-ONLY LICENCE SIMULATION: this process replaces get_feature_gate() with a
-stub that grants every Ultra feature (except voice_profiles, so the user's real
-voice history is never read) so every tone/model combination can be graded
+stub that grants every Ultra feature so every tone/model combination can be graded
 before a licence is activated on the test machine. It lives only in this
 developer script, which the app never imports or ships.
 
@@ -56,7 +55,7 @@ class _EvalUltraGate:
     tier = "ultra"
 
     def has_feature(self, feature_id: str) -> bool:
-        return feature_id != "voice_profiles"
+        return True
 
 
 def _install_eval_gate() -> None:
@@ -70,8 +69,8 @@ def _install_eval_gate() -> None:
 MODELS_DIR = Path.home() / "Library/Caches/wayfinder-aura-eval/models"
 BIN_DIR = ROOT / "build/macos-native/bin"
 WHISPER_PORT = 8391  # the running app owns 8178
-TONES = ["minimal", "professional", "casual", "dev", "personal"]
-INTENSITIES = ["standard", "strong"]
+TONES = ["minimal", "professional", "casual", "dev"]
+INTENSITIES = ["standard"]
 FAILURE_MARKERS = (
     "[Post-processing] ✗", "⚠ No output from llama", "⚠ Model hallucinated",
     "Resident model load failed", "⚠ generation hit the token cap",
@@ -245,8 +244,7 @@ def cleanup_config(model: Path, tone: str, intensity: str, gpu: bool) -> dict:
         "llama_cpp_chat_template": "auto",
         "use_gpu": gpu,
         "output_tone": tone,
-        "strong_mode": intensity == "strong",
-        "caricature_mode": False,
+        "caricature_mode": intensity == "caricature",
         "custom_vocabulary": [],
     })
     return cfg

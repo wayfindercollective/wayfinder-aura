@@ -103,7 +103,7 @@ MAX_PIECE_CHARS = 1500
 
 
 def mode_for(tone: Optional[str], intensity: str = "standard") -> Optional[str]:
-    """The writing mode a style runs, or None. Strong and the parody keep their own prompts."""
+    """The writing mode a style runs, or None. The parody keeps its own prompts."""
     return MODE_FOR_TONE.get(tone or "") if intensity == "standard" else None
 
 

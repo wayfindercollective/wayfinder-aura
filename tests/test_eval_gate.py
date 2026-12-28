@@ -57,9 +57,7 @@ class TestMetricApplicability:
     @pytest.mark.parametrize("tone,intensity,applies", [
         ("minimal", "standard", True),
         ("dev", "standard", True),
-        ("personal", "standard", True),
         ("professional", "standard", False),   # legitimately replaces slang
-        ("casual", "strong", False),           # transformative
         ("casual", "caricature", False),       # transformative
     ])
     def test_retention_applicability(self, tone, intensity, applies):
@@ -229,16 +227,15 @@ class TestBaselineGate:
 class TestMatrixShape:
     def test_default_cells_are_enumerated_not_a_cross_product(self):
         """A cross product would give caricature for every tone; rule 5 asks for
-        five tones at standard+strong, plus the reported caricature case."""
-        assert len(E.DEFAULT_CELLS) == 11
+        four tones at standard, plus the reported caricature case."""
+        assert len(E.DEFAULT_CELLS) == 5
         assert sum(1 for _, i in E.DEFAULT_CELLS if i == "caricature") == 1
         assert ("casual", "caricature") in E.DEFAULT_CELLS
 
-    def test_all_five_rule5_tones_are_present(self):
-        assert set(E.ALL_TONES) == {"minimal", "professional", "casual", "dev", "personal"}
+    def test_all_four_rule5_tones_are_present(self):
+        assert set(E.ALL_TONES) == {"minimal", "professional", "casual", "dev"}
         for tone in E.ALL_TONES:
             assert (tone, "standard") in E.DEFAULT_CELLS
-            assert (tone, "strong") in E.DEFAULT_CELLS
 
 
 class TestServerPathGate:
@@ -389,21 +386,20 @@ class TestSubstitutionMetricApplicability:
         for gate in ("prof_caps", "prof_slang_removal", "len_ratio", "sentence_delta"):
             assert gate in p, f"{gate} must stay gated for professional"
 
-    @pytest.mark.parametrize("tone", ["minimal", "casual", "dev", "personal"])
+    @pytest.mark.parametrize("tone", ["minimal", "casual", "dev"])
     def test_preserving_tones_keep_the_substitution_gates(self, tone):
         """The exemption must not leak: these tones promise the speaker's words."""
         p = self._passes(tone)
         assert "order_lcs" in p and "new_words" in p and "retention" in p
 
-    @pytest.mark.parametrize("intensity", ["strong", "caricature"])
-    def test_transformative_intensities_omit_them_everywhere(self, intensity):
-        p = self._passes("minimal", intensity)
+    def test_caricature_omits_them_everywhere(self):
+        p = self._passes("minimal", "caricature")
         assert "order_lcs" not in p and "new_words" not in p
 
     def test_substitution_applies_matches_retention_applies(self):
         """They encode the same rule; a future edit to one should move both."""
-        for tone in ("minimal", "casual", "dev", "personal", "professional"):
-            for intensity in ("standard", "strong", "caricature"):
+        for tone in ("minimal", "casual", "dev", "professional"):
+            for intensity in ("standard", "caricature"):
                 assert (M.substitution_applies(tone, intensity)
                         == M.retention_applies(tone, intensity))
 
@@ -505,16 +501,14 @@ class TestNegationPreserved:
         assert M.negation_delta("i do not know", "I don't know.") == 0
         assert M.negation_delta("i do not know", "I don’t know.") == 0
 
-    @pytest.mark.parametrize("intensity", ["strong", "caricature"])
-    def test_not_gated_for_transformative_intensities(self, intensity):
-        """MEASURED: strong legitimately drops whole clauses (6 matrix rows) and
-        caricature adds parody negations (15 rows)."""
+    def test_not_gated_for_caricature(self):
+        """MEASURED: caricature adds parody negations (15 matrix rows)."""
         p = M.compute_all(self.SAMPLE, "casual", self.IN,
-                          "nah dont even bother with that fr", intensity)["passes"]
+                          "nah dont even bother with that fr", "caricature")["passes"]
         assert "negation_preserved" not in p
 
     def test_gated_for_every_tone_at_standard(self):
-        for tone in ("minimal", "casual", "dev", "personal", "professional"):
+        for tone in ("minimal", "casual", "dev", "professional"):
             p = M.compute_all(self.SAMPLE, tone, self.IN, "Please send it.",
                               "standard")["passes"]
             assert "negation_preserved" in p, tone
@@ -532,13 +526,11 @@ class TestNonSlangGateApplicability:
                           "way better than we thought.", "standard")["passes"]
         assert "nonslang_preservation" in p
 
-    @pytest.mark.parametrize("intensity", ["strong", "caricature"])
-    def test_not_applied_to_transformative_intensities(self, intensity):
-        """MEASURED: applying it to strong failed 17 of 18 legitimate rewrites,
-        and the baseline predates the metric so the gate could not see them."""
+    def test_not_applied_to_caricature(self):
+        """A parody is meant to rewrite."""
         p = M.compute_all(self.SAMPLE, "professional", self.IN,
                           "Quarterly results exceeded expectations.",
-                          intensity)["passes"]
+                          "caricature")["passes"]
         assert "nonslang_preservation" not in p
 
 

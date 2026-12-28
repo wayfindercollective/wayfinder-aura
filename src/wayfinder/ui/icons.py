@@ -80,7 +80,6 @@ STYLE_ICONS = {
     "professional": "mail",
     "casual": "message-circle",
     "dev": "terminal",
-    "personal": "sparkles",
 }
 
 

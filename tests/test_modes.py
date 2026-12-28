@@ -311,12 +311,11 @@ def _backend(name, tone, **kw):
 
 @pytest.mark.parametrize("tone, mode", [
     ("professional", "email"), ("dev", "coding"), ("casual", "text"),
-    ("minimal", None), ("personal", None)])
+    ("minimal", None)])
 def test_the_measured_models_run_the_modes(tone, mode):
     assert _backend(QWEN4, tone).mode == _backend(QWEN2, tone).mode == mode
     assert _backend(GEMMA, tone).mode is None
     assert _backend("something-else.gguf", tone).mode is None
-    assert _backend(QWEN4, tone, strong_mode=True).mode is None
     assert _backend(QWEN4, tone, caricature_mode=True).mode is None
     assert _backend(QWEN4, tone, chat_template="off").mode is None
 
@@ -369,8 +368,8 @@ def test_a_failed_model_still_types_the_words(cleaned, config):
 def test_only_email_keeps_line_breaks(ultra, config):
     assert P.keeps_line_breaks(config())
     assert P.keeps_line_breaks(config(name=QWEN2))
-    for cfg in (config("casual"), config("dev"), config("minimal"), config("personal"),
-                config(name=GEMMA), config(strong_mode=True), config(caricature_mode=True),
+    for cfg in (config("casual"), config("dev"), config("minimal"), config("unknown"),
+                config(name=GEMMA), config(caricature_mode=True),
                 config(raw_transcription=True), config(post_processing_enabled=False)):
         assert not P.keeps_line_breaks(cfg)
     ultra.on = False   # Free
@@ -598,9 +597,9 @@ def test_only_text_is_read_from_the_clipboard(monkeypatch):
 def test_scripts_can_use_the_new_names_and_the_old_ids():
     import wayfinder_main as wm
 
-    def asked(name):
+    def asked(name, current="unknown"):
         chosen = []
-        app = SimpleNamespace(config={"output_tone": "personal"}, _set_output_style=chosen.append,
+        app = SimpleNamespace(config={"output_tone": current}, _set_output_style=chosen.append,
                               feature_gate=SimpleNamespace(has_feature=lambda _n: True),
                               _style_available_map=dict)
         wm.WayfinderApp.on_style_toggle(app, name)

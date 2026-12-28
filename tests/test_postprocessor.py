@@ -136,9 +136,9 @@ class TestGetModelQuirks:
         quirks = get_model_quirks("qwen2.5:1.5b")
         assert quirks["issues"] == []
 
-    def test_phi3_mini_best_for_strong(self):
+    def test_phi3_mini_best_for_caricature(self):
         quirks = get_model_quirks("phi3:mini")
-        assert "strong" in quirks.get("best_for", [])
+        assert quirks.get("best_for") == ["caricature"]
 
     def test_smollm2_360m_has_hallucination_threshold(self):
         quirks = get_model_quirks("smollm2:360m")
@@ -154,23 +154,14 @@ class TestGetModelQuirks:
 class TestGetToneGuidance:
     """Tests for get_tone_guidance()."""
 
-    @pytest.mark.parametrize("tone", ["minimal", "professional", "casual", "dev", "personal"])
+    @pytest.mark.parametrize("tone", ["minimal", "professional", "casual", "dev"])
     def test_returns_string_for_each_tone_standard(self, tone):
         result = get_tone_guidance(tone, "standard")
-        assert isinstance(result, str)
-
-    @pytest.mark.parametrize("tone", ["minimal", "professional", "casual", "dev", "personal"])
-    def test_returns_string_for_each_tone_strong(self, tone):
-        result = get_tone_guidance(tone, "strong")
         assert isinstance(result, str)
 
     def test_professional_standard_mentions_capitalization(self):
         result = get_tone_guidance("professional", "standard")
         assert "capitalization" in result.lower()
-
-    def test_casual_strong_mentions_text_message(self):
-        result = get_tone_guidance("casual", "strong")
-        assert "text message" in result.lower() or "slang" in result.lower()
 
     def test_unknown_tone_falls_back_to_professional(self):
         result = get_tone_guidance("nonexistent_tone", "standard")
@@ -190,25 +181,15 @@ class TestGetFormattingRules:
         "tone,intensity",
         [
             ("minimal", "standard"),
-            ("minimal", "strong"),
             ("professional", "standard"),
-            ("professional", "strong"),
             ("casual", "standard"),
-            ("casual", "strong"),
             ("dev", "standard"),
-            ("dev", "strong"),
-            ("personal", "standard"),
-            ("personal", "strong"),
         ],
     )
     def test_returns_string_for_each_combo(self, tone, intensity):
         result = get_formatting_rules(tone, intensity)
         assert isinstance(result, str)
         assert len(result) > 0
-
-    def test_casual_strong_mentions_no_periods(self):
-        result = get_formatting_rules("casual", "strong")
-        assert "period" in result.lower() or "lowercase" in result.lower()
 
     def test_unknown_tone_falls_back_to_professional(self):
         result = get_formatting_rules("nonexistent_tone", "standard")
@@ -225,19 +206,14 @@ class TestGetFillerRules:
     """Tests for get_filler_rules()."""
 
     def test_minimal_always_returns_minimal_rules(self):
-        """Minimal tone ignores intensity and always uses its own rule."""
-        result_std = get_filler_rules("minimal", "standard")
-        result_strong = get_filler_rules("minimal", "strong")
-        assert result_std == FILLER_RULES["minimal"]["standard"]
-        assert result_strong == FILLER_RULES["minimal"]["standard"]
+        """Minimal keeps its own rule; only Caricature transforms it."""
+        for intensity in ("light", "standard"):
+            assert get_filler_rules("minimal", intensity) == FILLER_RULES["minimal"]["standard"]
+        assert get_filler_rules("minimal", "caricature") == FILLER_RULES["minimal"]["caricature"]
 
     def test_standard_intensity_returns_standard_rules(self):
         result = get_filler_rules("professional", "standard")
         assert result == FILLER_RULES["professional"]["standard"]
-
-    def test_strong_intensity_returns_strong_rules(self):
-        result = get_filler_rules("casual", "strong")
-        assert result == FILLER_RULES["casual"]["strong"]
 
     def test_minimal_rules_mention_only_filler_sounds(self):
         rules = get_filler_rules("minimal")
@@ -251,14 +227,6 @@ class TestGetFillerRules:
         assert "actually" in rules.lower()
         # Should only remove filler sounds, not discourse markers
         assert "um" in rules.lower()
-
-    def test_dev_strong_keeps_discourse_markers(self):
-        """Dev strong removes true filler but keeps technical discourse markers."""
-        rules = get_filler_rules("dev", "strong")
-        assert "keep" in rules.lower()
-        assert "basically" in rules.lower()
-        assert "actually" in rules.lower()
-
 
 # =============================================================================
 # fast_filler_removal
@@ -510,18 +478,16 @@ class TestCheckSettingsCompatibility:
     def test_minimal_style_without_caricature_returns_ok(self, full_config):
         full_config["output_tone"] = "minimal"
         full_config["caricature_mode"] = False
-        full_config["strong_mode"] = False
         result = check_settings_compatibility(full_config)
         assert result["severity"] == "ok"
 
-    def test_strong_mode_with_tiny_model_returns_incompatible(self):
+    def test_caricature_with_tiny_model_returns_incompatible(self):
         config = {
             "post_processing_enabled": True,
             "post_processing_backend": "llama_cpp",
             "llama_cpp_model_path": "/tmp/models/smollm2-360m.gguf",
             "output_tone": "professional",
-            "strong_mode": True,
-            "caricature_mode": False,
+            "caricature_mode": True,
         }
         result = check_settings_compatibility(config)
         assert result["severity"] == "incompatible"
@@ -532,8 +498,7 @@ class TestCheckSettingsCompatibility:
             "post_processing_backend": "openai",
             "openai_model": "gpt-4o-mini",
             "output_tone": "professional",
-            "strong_mode": True,
-            "caricature_mode": False,
+            "caricature_mode": True,
         }
         result = check_settings_compatibility(config)
         assert result["severity"] == "ok"
@@ -544,7 +509,6 @@ class TestCheckSettingsCompatibility:
             "post_processing_backend": "llama_cpp",
             "llama_cpp_model_path": "/tmp/models/qwen2.5-1.5b.gguf",
             "output_tone": "casual",
-            "strong_mode": False,
             "caricature_mode": True,
         }
         result = check_settings_compatibility(config)
@@ -613,7 +577,6 @@ class TestGetBackend:
             "llama_cpp_n_gpu_layers": -1,
             "use_gpu": True,
             "output_tone": "casual",
-            "strong_mode": True,
             "caricature_mode": True,
         }
 
@@ -705,10 +668,10 @@ class TestGetBackend:
 
 
 class TestCliIntensityWiring:
-    """The CLI backend used to hardcode intensity='standard', so the Strong toggle
-    and caricature easter egg were silently ignored. They now thread through, but
-    with the same model-tier cap build_prompt() applies (small models can't honor
-    strong without leaking the guide text / over-rewriting)."""
+    """The CLI backend used to hardcode intensity='standard', so the
+    caricature easter egg was silently ignored. It now threads through, but with
+    the same model-tier cap build_prompt() applies (small models can't honor it
+    without leaking the guide text / over-rewriting)."""
 
     SMALL = "/x/google_gemma-3-1b-it-Q4_K_M.gguf"
     LARGE = "/x/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
@@ -717,17 +680,9 @@ class TestCliIntensityWiring:
         b = LlamaCppCliBackend(model_path=self.SMALL)
         assert b.intensity == "standard"
 
-    def test_strong_caps_to_standard_on_small_model(self):
-        b = LlamaCppCliBackend(model_path=self.SMALL, strong_mode=True)
-        assert b.intensity == "standard"
-
     def test_caricature_caps_to_standard_on_small_model(self):
         b = LlamaCppCliBackend(model_path=self.SMALL, caricature_mode=True)
         assert b.intensity == "standard"
-
-    def test_strong_honored_on_large_model(self):
-        b = LlamaCppCliBackend(model_path=self.LARGE, strong_mode=True)
-        assert b.intensity == "strong"
 
     def test_caricature_honored_on_large_model(self):
         b = LlamaCppCliBackend(model_path=self.LARGE, caricature_mode=True)
@@ -757,7 +712,7 @@ class TestCustomVocabularyAcrossStyles:
     """Pinned vocabulary must survive both ASR and cleanup regardless of style."""
 
     @pytest.mark.parametrize(
-        "tone", ["minimal", "professional", "casual", "dev", "personal"]
+        "tone", ["minimal", "professional", "casual", "dev"]
     )
     def test_full_prompt_protects_vocabulary_in_every_style(self, tone):
         prompt, _ = build_prompt(
@@ -775,7 +730,7 @@ class TestCustomVocabularyAcrossStyles:
         assert "no output style may rephrase" in prompt
 
     @pytest.mark.parametrize(
-        "tone", ["minimal", "professional", "casual", "dev", "personal"]
+        "tone", ["minimal", "professional", "casual", "dev"]
     )
     def test_cli_prompt_protects_vocabulary_in_every_style(self, tone):
         backend = LlamaCppCliBackend(
@@ -905,7 +860,7 @@ class TestProcessWithConfig:
         assert cleanup_model_needed(config) is False
 
     @pytest.mark.parametrize(
-        "tone", ["minimal", "professional", "casual", "dev", "personal"]
+        "tone", ["minimal", "professional", "casual", "dev"]
     )
     def test_licensed_vocabulary_reaches_cleanup_prompt_in_every_style(
         self, monkeypatch, tone
@@ -944,7 +899,7 @@ class TestProcessWithConfig:
             process=MagicMock(return_value="Please update the project today."),
         )
         config = {
-            "output_tone": "personal",
+            "output_tone": "casual",
             "post_processing_enabled": True,
             "post_processing_backend": "llama_cpp",
             "llama_cpp_model_path": "/tmp/model.gguf",
@@ -968,14 +923,14 @@ class TestProcessWithConfig:
 class TestGetToneOptions:
     """Tests for get_tone_options()."""
 
-    def test_returns_five_options(self):
+    def test_returns_four_options(self):
         options = get_tone_options()
-        assert len(options) == 5
+        assert len(options) == 4
 
     def test_option_ids(self):
         options = get_tone_options()
         ids = [o["id"] for o in options]
-        assert ids == ["minimal", "professional", "casual", "dev", "personal"]
+        assert ids == ["minimal", "professional", "casual", "dev"]
 
     def test_each_option_has_required_keys(self):
         for option in get_tone_options():
@@ -1391,13 +1346,13 @@ class TestGgufStemTierDetection:
 
 
 # =============================================================================
-# Strong / caricature intensity routing
+# Caricature intensity routing
 # =============================================================================
 
 
 class TestIntensityRouting:
-    """Strong and caricature must actually change the prompt on capable models,
-    stay capped on small ones, and caricature must reach the minimal tone."""
+    """Caricature must actually change the prompt on capable models, stay capped
+    on small ones, and reach the minimal tone."""
 
     CAPABLE = "/x/Phi-3-mini-4k-instruct-q4.gguf"
     SMALL = "/x/google_gemma-3-1b-it-Q4_K_M.gguf"
@@ -1441,24 +1396,12 @@ class TestIntensityRouting:
                                caricature_mode=True)
         assert b.intensity == "standard"
 
-    def test_cli_backend_caps_strong_on_small_model(self):
-        b = LlamaCppCliBackend(model_path=self.SMALL, output_tone="professional",
-                               strong_mode=True)
-        assert b.intensity == "standard"
-
     def test_cli_caricature_prompt_is_a_rewrite_prompt(self):
         b = LlamaCppCliBackend(model_path=self.CAPABLE, output_tone="casual",
                                caricature_mode=True)
         p = b.build_cli_prompt("some text", "casual", "caricature")
         assert "PARODY" in p
         assert "90 percent" not in p  # the don't-rewrite guard must not neuter it
-
-    def test_cli_strong_prompt_allows_restructuring(self):
-        b = LlamaCppCliBackend(model_path=self.CAPABLE, output_tone="professional",
-                               strong_mode=True)
-        p = b.build_cli_prompt("some text", "professional", "strong")
-        assert "restructure" in p
-        assert "90 percent" not in p
 
     def test_cli_standard_prompt_keeps_dont_rewrite_guard(self):
         b = LlamaCppCliBackend(model_path=self.SMALL, output_tone="professional")
@@ -1478,7 +1421,7 @@ class TestIntensityRouting:
 
 
 class TestExtractorIntensity:
-    """Strong/caricature output is legitimately longer and multi-part — the
+    """Caricature output is legitimately longer and multi-part — the
     extractor must not truncate it at the first paragraph like standard mode."""
 
     CAPABLE = "/x/Phi-3-mini-4k-instruct-q4.gguf"
@@ -1491,14 +1434,6 @@ class TestExtractorIntensity:
         stdout = prompt + "PARA ONE with SYNERGY.\n\nPARA TWO is MISSION-CRITICAL ☕."
         out = b._extract_cli_output(stdout, prompt)
         assert "PARA TWO" in out
-
-    def test_strong_output_keeps_later_paragraphs(self):
-        b = LlamaCppCliBackend(model_path=self.CAPABLE, output_tone="professional",
-                               strong_mode=True)
-        prompt = b.build_cli_prompt("input", "professional", "strong")
-        stdout = prompt + "First point.\n\nSecond paragraph of the answer."
-        out = b._extract_cli_output(stdout, prompt)
-        assert "Second paragraph" in out
 
     def test_standard_output_still_truncates_trailing_junk(self):
         b = LlamaCppCliBackend(model_path="/x/google_gemma-3-1b-it-Q4_K_M.gguf",

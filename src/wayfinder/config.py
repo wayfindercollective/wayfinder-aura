@@ -253,6 +253,9 @@ else:
     _default_overlay_anchor = "bottom-center"
 
 
+# Every output style, in the order the hotkey cycles them.
+OUTPUT_STYLES = ("minimal", "professional", "casual", "dev")
+
 # Default configuration values
 DEFAULT_CONFIG: dict[str, Any] = {
     # Whisper settings
@@ -269,7 +272,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "hotkey_key": _default_hotkey_key,  # Space; Right Option (macOS) / Right Alt (Windows)
     "hotkey_modifiers": _default_hotkey_modifiers,
 
-    # Style toggle hotkey (cycles Normal → Email → Text → Coding → Personal).
+    # Style toggle hotkey (cycles Normal → Email → Text → Coding).
     # Enter (not a letter): KEY_CODES/display maps carry no letter keys, and
     # Non-macOS Ctrl+Alt+letter chords collide with IDE bindings (e.g. Ctrl+Alt+S).
     "style_toggle_key": _default_style_toggle_key,
@@ -387,10 +390,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "normal_llm_cleanup": False,  # Normal style via the cleanup model (default: instant filler removal)
     "suppress_nst": False,  # Suppress non-speech tokens (can drop words if True)
     
-    # Voice profile learning (auto-enabled when output_tone is "personal")
-    "voice_learning_history_limit": 100,  # Max transcriptions to keep in learning history
-    "voice_learning_regen_interval": 20,  # Regenerate profile summary every N transcriptions
-    
     # Chunked recording settings. Auto keeps short dictations as one Whisper
     # request, then begins background chunks only after 30 seconds. This is the
     # first-run Ultra default (core/ultra_defaults.py sets it again on the first
@@ -500,10 +499,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "audio_ducking_enabled": True,  # Enable automatic volume reduction during recording
     "audio_ducking_percent": 30,  # Reduction while recording (0=no change, 100=silence)
     
-    # Style settings (5 presets that cycle via hotkey)
+    # Style settings (4 presets that cycle via hotkey)
     # Minimal cleanup remains Free; the Style workspace/presets are Ultra.
-    "output_tone": "minimal",  # minimal (Normal) | professional (Email) | casual (Text) | dev (Coding) | personal
-    "strong_mode": False,  # When True, allows sentence restructuring. When False, preserves user's words.
+    "output_tone": "minimal",  # minimal (Normal) | professional (Email) | casual (Text) | dev (Coding)
     "caricature_mode": False,  # 🎭 Secret easter egg! Unlocked by typing "lol" on Style tab.
     
     # Text cleanup. On for new installs: with the Normal style it only removes
@@ -799,7 +797,6 @@ def enforce_license_config(config: dict, gate) -> list[str]:
     if not _has("tone_system"):
         _set("output_tone", "minimal")
         _set("prompt", "Dictation with natural speech.")
-        _set("strong_mode", False)
         _set("caricature_mode", False)
 
     # A previously installed 3B+ cleanup model must not remain executable after
@@ -1145,6 +1142,24 @@ def _note_missing_model(key: str, saved: object, repaired: object, config: dict)
 STORE_KEYS = ("premium_url", "premium_info_url", "premium_price", "premium_price_regular")
 
 
+def _retire_removed_styles(user_config: dict) -> bool:
+    """Drop what the Strong switch and the Personal style saved, in place.
+
+    A saved style that no longer exists (or was never one) becomes Normal, with
+    Normal's prompt. Returns whether anything changed.
+    """
+    changed = False
+    for key in ("strong_mode", "voice_learning_history_limit", "voice_learning_regen_interval"):
+        if key in user_config:
+            del user_config[key]
+            changed = True
+    if user_config.get("output_tone", "minimal") not in OUTPUT_STYLES:
+        user_config["output_tone"] = "minimal"
+        user_config["prompt"] = DEFAULT_CONFIG["prompt"]
+        changed = True
+    return changed
+
+
 def load_config() -> dict:
     """
     Load configuration from file, merging with defaults.
@@ -1166,10 +1181,21 @@ def load_config() -> dict:
                 pass
             with open(CONFIG_FILE, "r") as f:
                 user_config = json.load(f)
+            _styles_moved = isinstance(user_config, dict) and _retire_removed_styles(user_config)
             # Merge with defaults (user config overrides defaults)
             config = DEFAULT_CONFIG.copy()
             config.update(user_config)
             _save_migrations = False
+            if _styles_moved:
+                if sys.platform in ("darwin", "win32"):
+                    _save_migrations = True
+                else:
+                    # Linux saves only what the user had, so unsaved defaults
+                    # stay unsaved (the hotkey migration below relies on it).
+                    try:
+                        save_config(user_config)
+                    except OSError as e:
+                        print(f"WARNING: could not save the updated style: {e}")
 
             # Duck Amount was historically limited to 50 in the UI. Keep every
             # valid saved choice while accepting the expanded 0-100 public range;
@@ -1354,7 +1380,12 @@ def load_config() -> dict:
                 _save_migrations = True
 
             if _save_migrations:
-                save_config(config)
+                try:
+                    save_config(config)
+                except OSError as e:
+                    # A full disk or a locked file is not a damaged config: keep
+                    # these settings, and the next start migrates again.
+                    print(f"WARNING: could not save the updated settings: {e}")
             return config
         except (json.JSONDecodeError, IOError) as e:
             # Don't silently wipe a corrupt config — preserve it for recovery.

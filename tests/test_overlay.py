@@ -76,7 +76,7 @@ class TestIPCCommandFormat:
         cmd = {"cmd": "style", "value": "professional"}
         parsed = json.loads(json.dumps(cmd))
         assert parsed["cmd"] == "style"
-        assert parsed["value"] in ("minimal", "professional", "casual", "dev", "personal")
+        assert parsed["value"] in ("minimal", "professional", "casual", "dev")
 
     def test_quality_command_format(self):
         """'quality' command carries 'high' or 'performance' (live overlay-quality toggle)."""
@@ -419,9 +419,9 @@ class TestLoadKwinScriptStartFailures:
 class TestStylePalettes:
     """Tests for the STYLE_PALETTES dict and STYLE_CYCLE list."""
 
-    def test_all_five_styles_exist(self, overlay_module):
+    def test_all_four_styles_exist(self, overlay_module):
         palettes = overlay_module.STYLE_PALETTES
-        expected_styles = ["minimal", "professional", "casual", "dev", "personal"]
+        expected_styles = ["minimal", "professional", "casual", "dev"]
         for style in expected_styles:
             assert style in palettes, f"Missing style palette: {style}"
 
@@ -440,7 +440,7 @@ class TestStylePalettes:
     def test_style_cycle_order(self, overlay_module):
         """STYLE_CYCLE should contain all styles in the expected toggle order."""
         assert overlay_module.STYLE_CYCLE == [
-            "minimal", "professional", "casual", "dev", "personal"
+            "minimal", "professional", "casual", "dev"
         ]
 
     def test_style_cycle_matches_palettes(self, overlay_module):
@@ -1167,5 +1167,20 @@ def test_style_switch_while_ready_updates_pill_width():
         ov.set_style_indicator("minimal", animate=False)
         assert ov._current_width > pro_width
         assert ov._current_width == ov._calculate_target_width("", "minimal")
+    finally:
+        ov.deleteLater()
+
+
+def test_a_style_the_overlay_does_not_know_shows_normal():
+    pytest.importorskip("PyQt6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    overlay_mod = pytest.importorskip("wayfinder.ui.overlay")
+    ov = overlay_mod.GlassmorphicOverlay()
+    try:
+        ov.set_style_indicator("dev", animate=False)
+        ov.set_style_indicator("personal", animate=False)
+        assert ov._current_style == "minimal"
     finally:
         ov.deleteLater()

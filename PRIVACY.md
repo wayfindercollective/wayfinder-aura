@@ -41,9 +41,7 @@ used if you explicitly enable them and supply your **own API key**:
 - When you enable a cloud backend, the audio or transcript for that dictation
   is sent to the provider you chose, using your key, subject to that provider's
   own privacy policy.
-- Your custom vocabulary goes with it, so names are spelled right. With the
-  Personal style, so do up to 20 words and short phrases Aura learned from
-  your earlier dictations, including ones made in Local mode.
+- Your custom vocabulary goes with it, so names are spelled right.
 
 If you never turn these on, no audio or text is ever sent to a cloud
 transcription or cleanup service.
@@ -71,9 +69,12 @@ structured app logs under the cache directory, and config backups matching
 not encrypted; anyone with access to your logged-in account can read them, so
 treat them like any other local credential file.
 
-`voice_profile.json` keeps your last 100 dictations made with the Personal
-style, in full, so Aura can learn your words. **Clear** in the Personal panel
-removes them.
+Older versions had a Personal style that kept your last 100 dictations made with
+it, in full, in `voice_profile.json` (a damaged copy is named
+`voice_profile.json.corrupt`). Aura no longer has that style, no longer learns
+from your dictations, and never sends those files anywhere. It also does not
+delete them without asking: while they are there, the Style tab and Vocabulary (in
+advanced settings) show a **Delete** button that removes them.
 
 ## License activation
 

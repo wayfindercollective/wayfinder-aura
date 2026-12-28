@@ -170,7 +170,7 @@ src/wayfinder/
 │   ├── transcriber.py  # Speech-to-text (whisper.cpp, Faster-Whisper, Groq, OpenAI)
 │   ├── injector.py     # Platform-dispatched text injection
 │   ├── postprocessor.py # LLM text cleanup (llama.cpp, Anthropic, OpenAI)
-│   └── voice_profile.py # Personal voice pattern learning
+│   └── voice_profile.py # Finds and deletes what the removed Personal style saved
 │
 ├── ui/                 # User interface
 │   ├── __init__.py
@@ -288,8 +288,7 @@ on Linux, `~/Library/Application Support/wayfinder-aura` on macOS, and
 |-----|------|---------|-------------|
 | `post_processing_enabled` | bool | `true` | Enable LLM cleanup |
 | `post_processing_backend` | string | `llama_cpp` | `llama_cpp`, `anthropic`, `openai` |
-| `output_tone` | string | `minimal` | `minimal`, `professional`, `casual`, `dev`, `personal` |
-| `strong_mode` | bool | `false` | Allow sentence restructuring |
+| `output_tone` | string | `minimal` | `minimal`, `professional`, `casual`, `dev` |
 | `llama_cpp_model_path` | string | (see config.py) | Path to GGUF model |
 
 ### UI Settings
@@ -342,7 +341,7 @@ on Linux, `~/Library/Application Support/wayfinder-aura` on macOS, and
 - `OpenAIBackend` - GPT API
 
 **Key Functions**:
-- `process_with_config(text, config, voice_profile)` - Main post-processing entry point
+- `process_with_config(text, config)` - Main post-processing entry point
 - `get_available_backends()` - List available LLM backends
 - `check_settings_compatibility(config)` - Validate settings
 

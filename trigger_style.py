@@ -3,7 +3,7 @@
 Simple script to cycle Wayfinder Aura output style.
 Can be bound to a KDE Global Shortcut.
 
-Cycles through: Professional → AI Prompt → Casual → Personal
+Cycles through: Normal → Email → Text → Coding
 
 Tries the $XDG_RUNTIME_DIR socket first (where the Flatpak binds it — that dir is shared
 host<->sandbox) and falls back to /tmp (from-source build), so one shortcut works for

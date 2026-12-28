@@ -570,14 +570,10 @@ STYLE_PALETTES = {
         letter="Code",
         color="#E5AC2A",    # app accent_yellow (gold)
     ),
-    "personal": StyleColors(
-        letter="You",       # Your personal voice — wears the brand color
-        color="#4682DC",    # app accent (brand blue — matches tray/icon)
-    ),
 }
 
 # Style cycle order for toggle (matches hotkey cycle)
-STYLE_CYCLE = ["minimal", "professional", "casual", "dev", "personal"]
+STYLE_CYCLE = ["minimal", "professional", "casual", "dev"]
 
 
 # === Squircle Path Generator (Kappa-based Bezier) ===
@@ -2257,11 +2253,11 @@ class GlassmorphicOverlay(QWidget):
         Update the style badge indicator.
         
         Args:
-            style: One of "minimal", "professional", "casual", "dev", "personal"
+            style: One of "minimal", "professional", "casual", "dev"
             animate: Whether to animate the color transition
         """
         if style not in STYLE_PALETTES:
-            style = "professional"
+            style = "minimal"
         
         if style == self._current_style:
             return

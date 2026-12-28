@@ -135,6 +135,14 @@ def test_get_icon_missing_name_raises_keyerror():
         icons.get_icon("definitely-not-an-icon", 16, "#FFFFFF")
 
 
+def test_the_ultra_benefits_name_real_icons():
+    """They reach get_icon through a list, which the source scan below cannot see."""
+    import wayfinder_main as wm
+
+    missing = [name for name, _title, _text in wm.WayfinderApp.ULTRA_BENEFITS if name not in REGISTRY]
+    assert not missing
+
+
 # ---------------------------------------------------------------------------
 # manifest: every icon name referenced in the app exists on disk
 # ---------------------------------------------------------------------------

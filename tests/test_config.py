@@ -55,7 +55,7 @@ class TestConfigLoading:
         assert Path(DEFAULT_CONFIG["model_path"]).name == "ggml-base.en.bin"
         assert DEFAULT_CONFIG["use_gpu"] is False
         assert DEFAULT_CONFIG["output_tone"] == "minimal"
-        assert DEFAULT_CONFIG["strong_mode"] is False
+        assert "strong_mode" not in DEFAULT_CONFIG
         assert DEFAULT_CONFIG["caricature_mode"] is False
         assert DEFAULT_CONFIG["chunked_mode"] == "auto"
         assert DEFAULT_CONFIG["chunk_auto_threshold"] == 30
@@ -481,7 +481,6 @@ class TestLicenseConfigEnforcement:
             "game_mode_use_gpu": True,
             "output_tone": "casual",
             "prompt": "styled",
-            "strong_mode": True,
             "caricature_mode": True,
             "chunked_mode": "on",
             "transcription_backend": "groq_whisper",
@@ -500,7 +499,6 @@ class TestLicenseConfigEnforcement:
         assert cfg["game_mode_use_gpu"] is False
         assert cfg["output_tone"] == "minimal"
         assert cfg["prompt"] == "Dictation with natural speech."
-        assert cfg["strong_mode"] is False
         assert cfg["caricature_mode"] is False
         assert cfg["chunked_mode"] == "off"
         assert cfg["transcription_backend"] == "whisper_cpp"

@@ -526,12 +526,12 @@ RETIRED_OLLAMA_TAGS = frozenset(
 # be a conscious edit rather than a silent pass.
 OLLAMA_ONLY_RECOMMENDATION_ALLOWLIST: frozenset[str] = frozenset()
 
-# The five tones `get_model_recommendation_for_style` branches on. `personal`
-# is also the `else` fallback, so this list covers every branch.
-POST_PROCESSING_STYLES = ("minimal", "professional", "casual", "dev", "personal")
+# The four tones, plus an unknown one for the `else` fallback of
+# `get_model_recommendation_for_style`, so this list covers every branch.
+POST_PROCESSING_STYLES = ("minimal", "professional", "casual", "dev", "unknown")
 
 # Every branch of `get_upgrade_suggestion_for_intensity`; "light" is its `else`.
-POST_PROCESSING_INTENSITIES = ("caricature", "strong", "standard", "light")
+POST_PROCESSING_INTENSITIES = ("caricature", "standard", "light")
 
 
 def _recommended_model_id(app_catalogs: dict) -> str:
@@ -650,17 +650,13 @@ class TestRecommendationsMatchTheLineup:
 
         live_tags = set(OLLAMA_TAG_FOR_MODEL_ID.values()) | OLLAMA_ONLY_RECOMMENDATION_ALLOWLIST
         for style in POST_PROCESSING_STYLES:
-            for strong_mode in (False, True):
-                result = get_model_recommendation_for_style(style, strong_mode=strong_mode)
-                recommended = result["recommended"]
-                assert recommended, (
-                    f"style={style!r} strong={strong_mode} recommends nothing"
+            recommended = get_model_recommendation_for_style(style)["recommended"]
+            assert recommended, f"style={style!r} recommends nothing"
+            for tag in recommended:
+                assert tag in live_tags, (
+                    f"style={style!r} recommends {tag!r}, "
+                    "which maps to no shipped catalog model"
                 )
-                for tag in recommended:
-                    assert tag in live_tags, (
-                        f"style={style!r} strong={strong_mode} recommends {tag!r}, "
-                        "which maps to no shipped catalog model"
-                    )
 
     def test_style_also_works_never_names_a_retired_model(self):
         """`also_works` is still a recommendation — it may not list a retired model.
@@ -677,13 +673,10 @@ class TestRecommendationsMatchTheLineup:
         from wayfinder.core.postprocessor import get_model_recommendation_for_style
 
         for style in POST_PROCESSING_STYLES:
-            for strong_mode in (False, True):
-                result = get_model_recommendation_for_style(style, strong_mode=strong_mode)
-                for tag in result["also_works"]:
-                    assert tag not in RETIRED_OLLAMA_TAGS, (
-                        f"style={style!r} strong={strong_mode} still offers retired "
-                        f"{tag!r} under `also_works`"
-                    )
+            for tag in get_model_recommendation_for_style(style)["also_works"]:
+                assert tag not in RETIRED_OLLAMA_TAGS, (
+                    f"style={style!r} still offers retired {tag!r} under `also_works`"
+                )
 
     # ---- sync point 5: coverage, not just correctness ----------------------
     #

@@ -76,7 +76,7 @@ def test_reconciled_keys_present_in_defaults():
     # Spot-check a representative superset spanning both former dicts.
     for key in (
         "whisper_binary", "model_path", "hotkey_key", "style_toggle_key",
-        "output_tone", "strong_mode", "post_processing_enabled",
+        "output_tone", "caricature_mode", "post_processing_enabled",
         "groq_api_key", "openai_api_key", "anthropic_api_key",
         "benchmark_results", "api_benchmark_results", "setup_completed",
     ):

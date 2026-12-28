@@ -60,7 +60,7 @@ does not regress the Linux app.
 | 🎙️ **Hotkey dictation** | Right Option on macOS (tap, or hold to talk), Right Alt on Windows, Ctrl+Alt+Space on Linux (configurable); text lands at your cursor |
 | 🔒 **100% local pipeline** | whisper.cpp transcription plus optional llama.cpp cleanup, both on-device |
 | ⚡ **GPU acceleration (Ultra)** | Vulkan on AMD/Intel/NVIDIA with per-machine CPU fallback |
-| 🎨 **Writing styles (Ultra)** | Normal, Email, Text, Coding, Personal — cycle with Ctrl+Alt+Enter |
+| 🎨 **Writing styles (Ultra)** | Normal, Email, Text, Coding — cycle with Ctrl+Alt+Enter |
 | 🎮 **Game-aware** | Single-key hotkeys pause while a GameMode game is registered (Lutris/Steam; AppImage and source installs); Gamer mode keeps Ctrl/Alt shortcuts working |
 | 🖥️ **Glassmorphic overlay** | Always-visible recording status, designed for Wayland |
 | 🎧 **Smart mic handling** | Picker shows exactly the mics your OS sees; selections survive device renumbering |
@@ -84,7 +84,7 @@ watermarked demo. Ultra adds speed, model choice, long-form tools, and styles.
 | Faster-Whisper backend (CTranslate2) | — | ✅ |
 | Cloud transcription (Groq / OpenAI, your keys) | — | ✅ |
 | Long dictations processed in chunks while you talk | — | ✅ |
-| Tone presets & voice profiles | — | ✅ |
+| Writing styles | — | ✅ |
 | Custom vocabulary | — | ✅ |
 | Audio preprocessing | ✅ | ✅ |
 
@@ -225,7 +225,7 @@ python main.py
 3. Your transcript is typed at the cursor. The default Normal style removes
    um/uh and doubled small words instantly, with no model.
 4. With Ultra, press **Ctrl+Alt+Enter** to cycle output styles (Normal →
-   Email → Text → Coding → Personal).
+   Email → Text → Coding).
 
 First run walks you through model download, microphone selection, and — where
 your system allows it — sets up the background typing service with one click,
@@ -258,10 +258,9 @@ runs Email, Text and Coding:
 - **Coding** — for talking to an AI coding assistant: file names, paths, flags and
   identifiers written as you would type them ("dash dash force" becomes
   `--force`).
-- **Personal** — learns your speech patterns over time.
 
-Each style has standard and strong intensities. (There may also be a secret
-third one. Try typing something on the Style tab.)
+The **Caricature** switch turns whichever style you picked into a parody of
+itself. It needs Qwen3 4B or a cloud model.
 
 ## Steam Deck
 

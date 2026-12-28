@@ -2853,12 +2853,10 @@ def get_backend(config: dict) -> TranscriptionBackend:
 
     if not _has_feature("tone_system") and (
         config.get("output_tone", "minimal") != "minimal"
-        or config.get("strong_mode", False)
         or config.get("caricature_mode", False)
     ):
         config = dict(config)
         config["output_tone"] = "minimal"
-        config["strong_mode"] = False
         config["caricature_mode"] = False
         config["prompt"] = "Dictation with natural speech."
 
@@ -2934,7 +2932,7 @@ def get_backend(config: dict) -> TranscriptionBackend:
 
     # Prompt enrichment is entitlement-aware at the backend factory boundary.
     # That keeps direct get_backend() callers and hand-edited configs from using
-    # paid custom vocabulary / voice-profile data while still allowing the
+    # paid custom vocabulary while still allowing the
     # built-in Dev and Casual dictionaries as part of the licensed tone system.
     _effective_prompt = str(config.get("prompt", "") or "")
     _user_vocabulary: list[str] = []
@@ -2953,27 +2951,6 @@ def get_backend(config: dict) -> TranscriptionBackend:
         _builtin_vocabulary = _gamer_vocabulary
     # User terms last and first in the budget: Whisper keeps the prompt's tail.
     _effective_custom_vocabulary = vocabulary_prompt_terms(_user_vocabulary, _builtin_vocabulary)
-
-    if (
-        _effective_tone == "personal"
-        and _has_feature("tone_system")
-        and _has_feature("voice_profiles")
-    ):
-        try:
-            from .voice_profile import get_voice_profile
-
-            voice_profile = get_voice_profile(
-                history_limit=config.get("voice_learning_history_limit", 100),
-                regen_interval=config.get("voice_learning_regen_interval", 20),
-            )
-            profile_context = voice_profile.get_prompt_context()
-            if profile_context:
-                _effective_prompt = f"{profile_context} {_effective_prompt}".strip()
-                print(
-                    f"[Personal Style] Using voice profile ({len(profile_context)} chars)"
-                )
-        except Exception as exc:
-            print(f"[Personal Style] ⚠ Could not load voice profile: {exc}")
 
     # accuracy_mode presets now only feed Faster-Whisper (not measured there);
     # whisper.cpp uses whisper_decoding() - greedy - below.

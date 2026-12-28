@@ -334,12 +334,13 @@ class TestFeatureGate:
         from wayfinder.license import PREMIUM_FEATURES
 
         expected = ["faster_whisper", "large_models", "cloud_backends",
-                    "chunked_recording", "voice_profiles", "tone_system",
+                    "chunked_recording", "tone_system",
                     "custom_vocabulary", "gpu_acceleration", "large_cleanup_models"]
         for feat in expected:
             assert feat in PREMIUM_FEATURES, f"Missing premium feature: {feat}"
         # Paper tigers removed — free by honesty, not marketed as Ultra-only.
-        for removed in ("high_beam_search", "typing_speeds", "advanced_preprocessing"):
+        for removed in ("high_beam_search", "typing_speeds", "advanced_preprocessing",
+                        "voice_profiles"):   # the Personal style, removed
             assert removed not in PREMIUM_FEATURES
 
     def test_gpu_is_premium(self, temp_config_dir: Path):
@@ -711,7 +712,7 @@ class TestDeferredRefresh:
         assert gate.is_premium is False and gate.has_feature("gpu_acceleration") is False
         assert gate.refresh_pending is kept
 
-        ultra = {"use_gpu": True, "output_tone": "dev", "strong_mode": True, "chunked_mode": "auto",
+        ultra = {"use_gpu": True, "output_tone": "dev", "caricature_mode": True, "chunked_mode": "auto",
                  "model_path": "/m/ggml-large-v3-turbo-q5_0.bin"}
         config = {**copy.deepcopy(DEFAULT_CONFIG), **ultra}
         queued = []

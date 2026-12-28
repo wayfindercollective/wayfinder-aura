@@ -44,17 +44,17 @@ def _hexes(block: str) -> set[str]:
 # =============================================================================
 
 # minimal→text_secondary, professional→state_ready, casual→state_typing,
-# dev→accent_yellow, personal→accent.
+# dev→accent_yellow.
 STYLE_TOKEN_KEYS = ["text_secondary", "state_ready", "state_typing",
-                    "accent_yellow", "accent"]
+                    "accent_yellow"]
 
 
-def test_style_palette_hexes_are_exactly_the_five_tokens():
+def test_style_palette_hexes_are_exactly_the_four_tokens():
     src = OVERLAY.read_text()
     found = _hexes(_block(src, "STYLE_PALETTES = {"))
     expected = {COLORS[k].upper() for k in STYLE_TOKEN_KEYS}
-    # The documented five brand hues, and nothing else.
-    assert expected == {"#8B8B8F", "#5B8FD4", "#5DD4A8", "#E5AC2A", "#4682DC"}
+    # The documented four brand hues, and nothing else.
+    assert expected == {"#8B8B8F", "#5B8FD4", "#5DD4A8", "#E5AC2A"}
     assert found == expected, (
         f"overlay STYLE_PALETTES hues {found} != app tokens {expected}"
     )
@@ -69,7 +69,6 @@ def test_style_palette_per_key_mapping():
         "professional": COLORS["state_ready"],
         "casual": COLORS["state_typing"],
         "dev": COLORS["accent_yellow"],
-        "personal": COLORS["accent"],
     }
     for name, token in mapping.items():
         # e.g.  "minimal": StyleColors( ... color="#8B8B8F" ... )

@@ -43,10 +43,6 @@ _EXPORT_MODULES = {
     "get_template_names": "postprocessor",
     "check_settings_compatibility": "postprocessor",
     "get_upgrade_suggestion_for_intensity": "postprocessor",
-    # Voice Profile
-    "VoiceProfile": "voice_profile",
-    "get_voice_profile": "voice_profile",
-    "reset_voice_profile": "voice_profile",
     # Setup
     "get_dependencies": "setup",
     "get_recommended_model": "setup",

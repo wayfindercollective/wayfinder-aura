@@ -194,6 +194,7 @@ from wayfinder.config import (
     CONFIG_DIR,
     CONFIG_FILE,
     DEFAULT_CONFIG,
+    OUTPUT_STYLES,
     FLATPAK_APP_ID,
     IS_APPIMAGE,
     IS_FLATPAK,
@@ -542,7 +543,7 @@ STATE_LABELS = {
 # === Output Style: single source for cycle order, Whisper prompts, and display labels ===
 # Used by BOTH the in-app Style tab click and the style-toggle hotkey so the two paths
 # can never drift (the in-app click and hotkey previously diverged — that drift was the bug).
-STYLE_CYCLE = ["minimal", "professional", "casual", "dev", "personal"]
+STYLE_CYCLE = list(OUTPUT_STYLES)
 
 TONE_PROMPTS = {
     "minimal": "Dictation with natural speech.",
@@ -550,7 +551,6 @@ TONE_PROMPTS = {
     "casual": "This is a casual text message with natural, relaxed language and everyday expressions.",
     # Coding includes vocabulary hints to help recognize git/coding terms
     "dev": "Developer dictation for coding and git. Terms: main, dev, branch, pull, push, commit, merge, rebase, checkout, stash, diff, log, fetch, clone, fork, repo, PR, issue, Cursor, VS Code, npm, pip, yarn, pnpm, API, JSON, TypeScript, Python, JavaScript, React, function, class, variable, const, let, import, export, async, await, promise, callback, component, props, state, hook, useState, useEffect.",
-    "personal": "Natural dictation in the user's personal speaking style.",
 }
 
 # Plain-text style names for logs/labels. Per-style line icons live in
@@ -561,12 +561,13 @@ STYLE_LABELS = {
     "professional": "Email",
     "casual": "Text",
     "dev": "Coding",
-    "personal": "Personal",
 }
 
 # Names scripts can send to the control socket ("style:email"). The ids that
-# older scripts and configs hold keep working.
-STYLE_ALIASES = {"normal": "minimal", "email": "professional", "text": "casual", "coding": "dev"}
+# older scripts and configs hold keep working, and so does the removed Personal
+# style's name: it gives Normal.
+STYLE_ALIASES = {"normal": "minimal", "email": "professional", "text": "casual", "coding": "dev",
+                 "personal": "minimal"}
 
 
 # === Cleanup residency ===
@@ -2077,7 +2078,7 @@ LLM_GGUF_MODELS = {
         "filename": "Qwen3.5-2B-Q4_K_M.gguf",
         "sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
         "cdn_object": "llm/Qwen3.5-2B-Q4_K_M.gguf",
-        "description": "Runs Email, Coding and Text well (22 of 24 test dictations; Qwen3 4B got all 24). No Personal or Strong.",
+        "description": "Runs Email, Coding and Text well (22 of 24 test dictations; Qwen3 4B got all 24).",
         "speed": "Very Fast",
         "accuracy": "Fair",
     },
@@ -2107,7 +2108,7 @@ LLM_GGUF_MODELS = {
         "url": "https://huggingface.co/bartowski/Qwen_Qwen3-4B-Instruct-2507-GGUF/resolve/ae44f08e1392f39c0e474af10c3ff8355c8b6688/Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
         "filename": "Qwen_Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
         "sha256": "2fde00ce69dd4899c70d020845e2638353015bba0fdf161b3eb965f2bca4464e",
-        "description": "Best for styles: the most reliable in every style we tested and the only one here for Strong. About 0.3 s per dictation on an M3 Ultra; slower on smaller Macs.",
+        "description": "Best for styles: the most reliable in every style we tested, and the one here for Caricature. About 0.3 s per dictation on an M3 Ultra; slower on smaller Macs.",
         "speed": "Fast",
         "accuracy": "Excellent",
         # Pilot Ultra CDN object (R2). Auth required — see docs/MODELS-CDN-SETUP.md
@@ -4532,7 +4533,7 @@ class OverlayController:
         self._current_state = "hidden"
         self._lock = threading.Lock()
         self._mode = mode  # "persistent" or "standard"
-        self._initial_style = initial_style  # "professional", "dev", "casual", or "personal"
+        self._initial_style = initial_style  # "minimal", "professional", "casual" or "dev"
         self._config_ref = config  # Reference to app config for refresh
         self._log_callback = log_callback  # route rare failures to the app/UI log (diagnostics)
         # When True, a failed state write asked for a restart that was deferred
@@ -8181,7 +8182,7 @@ class WayfinderApp(ctk.CTk):
             self.tab_colors[tab_id] = COLORS["accent"]
 
         if self.config.get("raw_transcription", False):
-            # Style/Strong/Caricature do not run in Raw mode. Keep the button
+            # Style/Caricature do not run in Raw mode. Keep the button
             # allocated so the saved style workspace can return immediately.
             self.tab_buttons["style"].pack_forget()
 
@@ -11202,8 +11203,8 @@ class WayfinderApp(ctk.CTk):
                 "Off: no LLM rewrite; basic artifact cleanup and Normal-style "
                 "um/uh removal can still run.\n"
                 "Raw Transcript above bypasses all Aura text cleanup.\n"
-                "Email, Coding, Text and Personal (Ultra) use a local cleanup "
-                "model; Qwen3 4B does all of them best."
+                "Email, Coding and Text (Ultra) use a local cleanup model; "
+                "Qwen3 4B does all of them best."
             ),
         )
         
@@ -11415,7 +11416,7 @@ class WayfinderApp(ctk.CTk):
         self.create_toggle_row(
             postproc_parent, "Enable Text Cleanup",
             self.postproc_enabled_var, self.toggle_post_processing,
-            tooltip="Use cloud LLM (GPT-4o-mini or Claude) to clean up transcriptions.\nRequired for Caricature mode, Strong mode, and advanced style options.",
+            tooltip="Use cloud LLM (GPT-4o-mini or Claude) to clean up transcriptions.\nNeeded for Email, Text, Coding and Caricature.",
         )
         
         # Post-processing backend options (only show if enabled)
@@ -11771,7 +11772,7 @@ class WayfinderApp(ctk.CTk):
         self._show_inline_panel(self.mode_settings_container, title, build_panel)
 
     def _create_style_tab(self) -> None:
-        """Create the Style tab with 5 preset options and Strong mode toggle."""
+        """Create the Style tab: the four styles and the Caricature toggle."""
         surface = _tab_surface_kwargs()
         if getattr(self, "_workspace", None) is not None and basic_mode_enabled(self.config):
             surface.update(fg_color=COLORS["bg_card"], bg_color=COLORS["bg_card"])
@@ -11818,15 +11819,13 @@ class WayfinderApp(ctk.CTk):
         # Style selection cards
         tone_container = ctk.CTkFrame(tone_tile, fg_color="transparent")
         tone_container.pack(fill="x", padx=SPACING["tile_pad"], pady=(0, SPACING["tile_pad_y"]))
-        self.tone_container = tone_container   # kept so Voice Profile can be shown/hidden without a full rebuild
-        self.voice_profile_frame = None        # set by _build_voice_profile_section when Personal is active
 
         self.tone_buttons = {}
         self.tone_checkmarks = {}  # Store checkmark label references
         self.tone_title_labels = {}  # Store title label references
         current_tone = self.config.get("output_tone", "minimal")
         
-        # 5 style presets - each with distinct purpose. Per-style line icons come
+        # 4 style presets - each with distinct purpose. Per-style line icons come
         # from STYLE_ICONS (wayfinder.ui.icons); the emoji that used to prefix the
         # titles were retired with the icon system.
         tones = [
@@ -11834,14 +11833,13 @@ class WayfinderApp(ctk.CTk):
             ("professional", STYLE_LABELS["professional"], "Lays out your greeting, paragraphs, lists and sign-off"),
             ("casual", STYLE_LABELS["casual"], "Short and casual, the way you text"),
             ("dev", STYLE_LABELS["dev"], "File names, commands and code terms, written as you would type them"),
-            ("personal", "Personal", "Clean + your learned speech patterns"),
         ]
 
         _availability = self._style_availability()
         self._style_tab_signature = self._style_availability_signature()
         for i, (tone_id, label, desc) in enumerate(tones):
             is_selected = tone_id == current_tone
-            _ok, _why = _availability.get(tone_id, {}).get("standard", (True, None))
+            _ok, _why = _availability.get(tone_id, (True, None))
             if not _ok:
                 desc = _why  # say exactly why it's greyed out
             
@@ -11915,75 +11913,14 @@ class WayfinderApp(ctk.CTk):
         self.compatibility_banner = CompatibilityBanner(self.compatibility_banner_frame)
         self._update_compatibility_banner()
         
-        # === Voice Profile Section (only shown when Personal style is selected) ===
-        if current_tone == "personal":
-            self._build_voice_profile_section(tone_container)
+        self._build_learned_words_notice(tone_container)
         
-        # === Mode Toggles (Strong + Caricature) - inline for easy access ===
+        # === Caricature toggle - inline for easy access ===
         modes_frame = ctk.CTkFrame(tone_tile, fg_color="transparent")
         modes_frame.pack(fill="x", padx=SPACING["tile_pad"], pady=(8, SPACING["tile_pad_y"]))
         
-        # Horizontal container for both toggles
-        toggles_row = ctk.CTkFrame(modes_frame, fg_color="transparent")
-        toggles_row.pack(fill="x")
-        
-        # Strong mode toggle (left side)
-        strong_container = ctk.CTkFrame(toggles_row, fg_color=COLORS["bg_input"], corner_radius=RADIUS["sm"])
-        strong_container.pack(side="left", fill="x", expand=True, padx=(0, 6))
-        
-        strong_inner = ctk.CTkFrame(strong_container, fg_color="transparent")
-        strong_inner.pack(fill="x", padx=12, pady=10)
-        
-        self.strong_mode_var = ctk.BooleanVar(value=self.config.get("strong_mode", False))
-        
-        strong_label = ctk.CTkLabel(
-            strong_inner,
-            text="Strong",
-            font=(self.font_body[0], self.font_sizes["body"]),
-            text_color=COLORS["text_primary"],
-        )
-        strong_label.pack(side="left")
-        
-        strong_toggle = ctk.CTkSwitch(
-            strong_inner,
-            text="",
-            variable=self.strong_mode_var,
-            command=self._on_strong_mode_toggled,
-            width=40,
-            height=22,
-            switch_width=36,
-            switch_height=18,
-            corner_radius=9,  # pill: height/2, intentional off-token
-            fg_color=COLORS["bg_elevated"],
-            progress_color=COLORS["accent"],
-            button_color=COLORS["text_bright"],
-            button_hover_color=COLORS["text_bright"],
-        )
-        strong_toggle.pack(side="right")
-        # Greyed out with the reason when this model can't do Strong for the
-        # selected style (cleanup would fall back to Standard anyway).
-        try:
-            _strong_ok, _strong_why = self._style_availability().get(
-                self.config.get("output_tone", "minimal"), {}).get("strong", (True, None))
-        except Exception:
-            _strong_ok, _strong_why = True, None
-        if not _strong_ok:
-            strong_toggle.configure(state="disabled")
-            strong_label.configure(text_color=COLORS["text_muted"])
-            ctk.CTkLabel(
-                strong_container, text=_strong_why, justify="left", anchor="w",
-                font=(self.font_body[0], self.font_sizes["caption"]),
-                text_color=COLORS["accent_yellow"], wraplength=220,
-            ).pack(fill="x", padx=12, pady=(0, 8))
-        
-        # Add tooltip for strong mode
-        ToolTip(strong_container, "Restructures sentences for clarity. Off = keeps your sentences and "
-                                  "only tidies them in the style (slang like \"gonna\" can still change).\n"
-                                  "Needs Qwen3 4B or a cloud model (Ultra).")
-        
-        # Caricature mode toggle (right side) - always visible now!
-        caricature_container = ctk.CTkFrame(toggles_row, fg_color=COLORS["bg_input"], corner_radius=RADIUS["sm"])
-        caricature_container.pack(side="left", fill="x", expand=True, padx=(6, 0))
+        caricature_container = ctk.CTkFrame(modes_frame, fg_color=COLORS["bg_input"], corner_radius=RADIUS["sm"])
+        caricature_container.pack(fill="x")
         
         caricature_inner = ctk.CTkFrame(caricature_container, fg_color="transparent")
         caricature_inner.pack(fill="x", padx=12, pady=10)
@@ -12019,10 +11956,10 @@ class WayfinderApp(ctk.CTk):
         # Add tooltip for caricature mode
         ToolTip(caricature_container, "Maximum parody mode! Exaggerates your style hilariously.\nWorks best with Cloud AI (Ultra) or a 🎭-marked local model like Qwen3 4B.")
 
-        # Note: intensity modes are model-limited — cloud (Ultra) gives the best results
+        # Caricature is model-limited: cloud (Ultra) gives the best results
         ctk.CTkLabel(
             modes_frame,
-            text="Strong and Caricature need Qwen3 4B or a cloud model (Ultra).",
+            text="Caricature needs Qwen3 4B or a cloud model (Ultra).",
             font=(self.font_body[0], self.font_sizes["small"]),
             text_color=COLORS["text_muted"],
         ).pack(anchor="w", pady=(6, 0))
@@ -12447,17 +12384,14 @@ class WayfinderApp(ctk.CTk):
             return {}
 
     def _style_availability_signature(self):
-        table = self._style_availability()
-        return (self.config.get("output_tone"), bool(self.config.get("strong_mode")),
-                tuple(sorted((t, i, v[0]) for t, d in table.items() for i, v in d.items())))
+        return (self.config.get("output_tone"), tuple(sorted(self._style_available_map().items())))
 
     def _style_available_map(self) -> dict:
-        """{tone: available at Standard} for the cycle hotkey and Style tab."""
-        return {tone: bool(v.get("standard", (True, None))[0])
-                for tone, v in self._style_availability().items()}
+        """{tone: available} for the cycle hotkey and Style tab."""
+        return {tone: bool(ok) for tone, (ok, _why) in self._style_availability().items()}
 
-    def _style_unavailable_reason(self, tone_id: str, intensity: str = "standard"):
-        return self._style_availability().get(tone_id, {}).get(intensity, (True, None))[1]
+    def _style_unavailable_reason(self, tone_id: str):
+        return self._style_availability().get(tone_id, (True, None))[1]
 
     def _on_tone_selected(self, tone_id: str) -> None:
         """Handle tone selection from Style tab."""
@@ -12484,38 +12418,6 @@ class WayfinderApp(ctk.CTk):
         # Everything else (config + Whisper prompt + save + log + smooth UI/overlay sync)
         # is owned by the shared core so the click and hotkey paths stay identical.
         self._set_output_style(tone_id)
-    
-    def _on_intensity_changed(self, tone_id: str, intensity_id: str) -> None:
-        """Handle intensity change for a specific tone."""
-        if not self.feature_gate.has_feature("tone_system"):
-            self._show_premium_prompt("tone_system")
-            return
-        intensity_key = f"{tone_id}_intensity"
-        current_intensity = self.config.get(intensity_key, "standard")
-        
-        if intensity_id == current_intensity:
-            return
-        
-        # Update config
-        self.config[intensity_key] = intensity_id
-        save_config(self.config)
-        
-        # Update button styles for this tone's intensity buttons
-        if tone_id in self.intensity_buttons:
-            for int_id, btn in self.intensity_buttons[tone_id].items():
-                is_selected = int_id == intensity_id
-                btn.configure(
-                    fg_color=COLORS["accent_dim"] if is_selected else COLORS["bg_elevated"],
-                    hover_color=COLORS["accent_dim"] if is_selected else COLORS["bg_hover"],
-                    text_color=COLORS["text_bright"] if is_selected else COLORS["text_secondary"],
-                )
-        
-        # Log the change
-        intensity_labels = {"light": "Light", "standard": "Standard", "strong": "Strong"}
-        self.log(f"✎ {STYLE_LABELS.get(tone_id, tone_id)} intensity: {intensity_labels.get(intensity_id, intensity_id)}")
-        
-        # Update compatibility check
-        self._update_compatibility_banner()
     
     def _update_style_selection(self, new_tone: str) -> None:
         """
@@ -12560,48 +12462,12 @@ class WayfinderApp(ctk.CTk):
                 except Exception:
                     pass
 
-    def _update_voice_profile_visibility(self, tone_id: str) -> None:
-        """Show the Voice Profile section only for the Personal style by adding/removing
-        just that one sub-frame — no full-tab rebuild (this is what avoids the black flash).
-        The section sits at the end of tone_container (after the compatibility banner); the
-        Strong/Caricature toggles live on the parent tone_tile, so ordering is preserved."""
-        if not hasattr(self, "tone_container"):
-            return  # Style tab not built yet (e.g. never opened)
-
-        # Treat a destroyed-but-not-None frame as absent so we never re-show a dead widget.
-        frame = getattr(self, "voice_profile_frame", None)
-        if frame is not None:
-            try:
-                if not frame.winfo_exists():
-                    frame = None
-                    self.voice_profile_frame = None
-            except Exception:
-                frame = None
-                self.voice_profile_frame = None
-
-        if tone_id == "personal":
-            if frame is None:
-                try:
-                    self._build_voice_profile_section(self.tone_container)
-                except Exception:
-                    pass
-        elif frame is not None:
-            try:
-                frame.destroy()
-            except Exception:
-                pass
-            self.voice_profile_frame = None
-
     def _apply_style_to_ui(self, tone_id: str) -> None:
         """Apply a style change to every UI surface, smoothly (no full-tab rebuild).
         Shared by the in-app Style tab click and the style-toggle hotkey so the two paths
         can't drift. UI-only — callers own the config writes via _set_output_style."""
         try:
             self._update_style_selection(tone_id)           # cards + checkmarks + titles
-        except Exception:
-            pass
-        try:
-            self._update_voice_profile_visibility(tone_id)  # show/hide the Personal sub-section
         except Exception:
             pass
         try:
@@ -12629,7 +12495,7 @@ class WayfinderApp(ctk.CTk):
         self.log(f"✎ Style: {STYLE_LABELS.get(tone_id, tone_id)}")
         self._apply_style_to_ui(tone_id)
         self._sync_cleanup_residency()
-        # Strong's availability depends on the style: refresh if it changed.
+        # Redraw the cards so a greyed-out style keeps its look.
         if getattr(self, "active_tab", None) == "style" and "style" in getattr(self, "tab_frames", {}):
             if self._style_availability_signature() != getattr(self, "_style_tab_signature", None):
                 try:
@@ -12657,36 +12523,6 @@ class WayfinderApp(ctk.CTk):
             else:
                 self.tab_frames["style"].pack(fill="both", expand=True)
     
-    def _on_strong_mode_toggled(self) -> None:
-        """Handle strong mode toggle."""
-        enabled = self.strong_mode_var.get()
-        if enabled and not self.feature_gate.has_feature("tone_system"):
-            self.strong_mode_var.set(False)
-            self.config["strong_mode"] = False
-            self._show_premium_prompt("tone_system")
-            return
-        self.config["strong_mode"] = enabled
-        save_config(self.config)
-
-        status = "enabled" if enabled else "disabled"
-        self.log(f"💪 Strong mode {status}")
-
-        # Strong is model-limited (3B+) — warn instead of silently downgrading.
-        if enabled:
-            try:
-                compat = check_settings_compatibility(self.config)
-                if compat.get("effective_intensity") != compat.get("requested_intensity"):
-                    self.log(
-                        "💪 …but the current LLM model is too small for strong mode. "
-                        "Pick a 🎭-marked model like Qwen3 4B in Settings → Models & Processing — "
-                        "or use Cloud AI (Ultra) for the best results."
-                    )
-            except Exception:
-                pass
-
-        # Update compatibility check
-        self._update_compatibility_banner()
-
     def _create_overlay_enabled_toggle_row(self, parent) -> None:
         """Master switch for the floating status pill. On = show overlay (default)."""
         row = ctk.CTkFrame(parent, fg_color="transparent")
@@ -14848,370 +14684,6 @@ class WayfinderApp(ctk.CTk):
         # Update compatibility check
         self._update_compatibility_banner()
     
-    def _build_voice_profile_section(self, parent):
-        """Build voice profile section for the Style tab when Personal is selected."""
-        # Gate voice profiles behind premium
-        if not self.feature_gate.has_feature("voice_profiles"):
-            locked_frame = ctk.CTkFrame(parent, fg_color=COLORS["bg_elevated"], corner_radius=RADIUS["sm"])
-            locked_frame.pack(fill="x", pady=(8, 0))
-            self.voice_profile_frame = locked_frame  # tracked so it can be removed without a full tab rebuild
-            ctk.CTkLabel(
-                locked_frame, text="Voice Profiles require Wayfinder Aura Ultra",
-                font=(self.font_body[0], self.font_sizes["small"]), text_color=COLORS["text_muted"],
-            ).pack(padx=12, pady=8)
-            ctk.CTkButton(
-                locked_frame, text="Upgrade", font=(self.font_body[0], self.font_sizes["small"]),
-                fg_color=COLORS["accent"], hover_color=COLORS["accent_dim"],
-                text_color="#FFFFFF", height=28, corner_radius=RADIUS["xs"],
-                command=lambda: self._show_premium_prompt("voice_profiles"),
-            ).pack(padx=12, pady=(0, 8))
-            return
-
-        profile_frame = ctk.CTkFrame(parent, fg_color=COLORS["bg_elevated"], corner_radius=RADIUS["sm"])
-        profile_frame.pack(fill="x", pady=(8, 0))
-        self.voice_profile_frame = profile_frame  # tracked so it can be removed without a full tab rebuild
-
-        try:
-            from wayfinder.core.voice_profile import get_voice_profile
-            voice_profile = get_voice_profile(
-                history_limit=self.config.get("voice_learning_history_limit", 100),
-                regen_interval=self.config.get("voice_learning_regen_interval", 20),
-            )
-            stats = voice_profile.get_stats()
-        except Exception as e:
-            print(f"[Voice Profile] Error loading stats: {e}")
-            stats = {"history_count": 0, "vocabulary_count": 0, "has_summary": False}
-        
-        history_count = stats.get("history_count", 0)
-        vocab_count = stats.get("vocabulary_count", 0)
-        has_summary = stats.get("has_summary", False)
-        
-        # Info row
-        info_row = ctk.CTkFrame(profile_frame, fg_color="transparent")
-        info_row.pack(fill="x", padx=12, pady=(10, 5))
-        
-        if history_count == 0:
-            ctk.CTkLabel(
-                info_row,
-                text="🎤 Start speaking to build your personal voice profile!",
-                font=(self.font_body[0], self.font_sizes["small"]),
-                text_color=COLORS["text_muted"],
-            ).pack(side="left")
-        else:
-            status_parts = [f"📚 Learning from {history_count} transcriptions"]
-            if vocab_count > 0:
-                status_parts.append(f"📝 {vocab_count} terms")
-            if has_summary:
-                status_parts.append("✨ Profile ready")
-            
-            ctk.CTkLabel(
-                info_row,
-                text=" • ".join(status_parts),
-                font=(self.font_body[0], self.font_sizes["small"]),
-                text_color=COLORS["accent"] if has_summary else COLORS["text_muted"],
-            ).pack(side="left")
-        
-        # Action buttons
-        btn_row = ctk.CTkFrame(profile_frame, fg_color="transparent")
-        btn_row.pack(fill="x", padx=12, pady=(0, 10))
-        
-        ctk.CTkButton(
-            btn_row,
-            text="View Profile",
-            font=(self.font_body[0], self.font_sizes["small"]),
-            height=28,
-            width=90,
-            corner_radius=RADIUS["xs"],
-            fg_color=COLORS["bg_hover"],
-            hover_color=COLORS["bg_card"],
-            text_color=COLORS["text_primary"],
-            command=lambda: self.open_voice_profile_dialog(parent),
-        ).pack(side="left", padx=(0, 8))
-
-        if history_count > 0:
-            clear_btn = ctk.CTkButton(
-                btn_row,
-                text="Clear",
-                font=(self.font_body[0], self.font_sizes["small"]),
-                height=28,
-                width=60,
-                corner_radius=RADIUS["xs"],
-                fg_color=COLORS["bg_hover"],
-                hover_color=COLORS["danger_bg_hover"],
-                text_color=COLORS["text_muted"],
-            )
-            clear_btn.configure(command=lambda: self.clear_voice_profile(clear_btn))
-            clear_btn.pack(side="left")
-    
-    def _build_voice_profile_status(self, parent):
-        """Build voice profile status display with action buttons."""
-        try:
-            from wayfinder.core.voice_profile import get_voice_profile
-            voice_profile = get_voice_profile(
-                history_limit=self.config.get("voice_learning_history_limit", 100),
-                regen_interval=self.config.get("voice_learning_regen_interval", 20),
-            )
-            stats = voice_profile.get_stats()
-        except Exception as e:
-            print(f"[Voice Profile] Error loading stats: {e}")
-            stats = {"history_count": 0, "vocabulary_count": 0, "has_summary": False}
-        
-        # Status container
-        status_frame = ctk.CTkFrame(parent, fg_color=COLORS["bg_input"], corner_radius=RADIUS["sm"])
-        status_frame.pack(fill="x", padx=SPACING["tile_pad"]-4, pady=(8, 0))
-        
-        # Stats row
-        stats_row = ctk.CTkFrame(status_frame, fg_color="transparent")
-        stats_row.pack(fill="x", padx=12, pady=(10, 5))
-        
-        # Learning count
-        history_count = stats.get("history_count", 0)
-        vocab_count = stats.get("vocabulary_count", 0)
-        has_summary = stats.get("has_summary", False)
-        
-        status_text = f"📚 {history_count} transcriptions"
-        if vocab_count > 0:
-            status_text += f" • 📝 {vocab_count} terms learned"
-        if has_summary:
-            status_text += " • ✨ Profile active"
-        
-        ctk.CTkLabel(
-            stats_row,
-            text=status_text,
-            font=(self.font_body[0], self.font_sizes["small"]),
-            text_color=COLORS["text_muted"],
-        ).pack(side="left")
-        
-        # Action buttons row
-        btn_row = ctk.CTkFrame(status_frame, fg_color="transparent")
-        btn_row.pack(fill="x", padx=12, pady=(5, 10))
-        
-        # View Profile button
-        ctk.CTkButton(
-            btn_row,
-            text="View Profile",
-            font=(self.font_body[0], self.font_sizes["small"]),
-            height=28,
-            width=90,
-            corner_radius=RADIUS["xs"],
-            fg_color=COLORS["bg_hover"],
-            hover_color=COLORS["bg_elevated"],
-            text_color=COLORS["text_primary"],
-            command=lambda: self.open_voice_profile_dialog(parent),
-        ).pack(side="left", padx=(0, 8))
-
-        # Clear Data button
-        clear_data_btn = ctk.CTkButton(
-            btn_row,
-            text="Clear Data",
-            font=(self.font_body[0], self.font_sizes["small"]),
-            height=28,
-            width=80,
-            corner_radius=RADIUS["xs"],
-            fg_color=COLORS["bg_hover"],
-            hover_color=COLORS["danger_bg_hover"],  # Reddish hover
-            text_color=COLORS["text_muted"],
-        )
-        clear_data_btn.configure(command=lambda: self.clear_voice_profile(clear_data_btn))
-        clear_data_btn.pack(side="left")
-    
-    def open_voice_profile_dialog(self, container=None):
-        """Show an inline panel to view and edit the voice profile."""
-        if not self.feature_gate.has_feature("voice_profiles"):
-            self._show_premium_prompt("voice_profiles")
-            return
-        if container is None:
-            container = getattr(self, "tone_container", None)
-        if container is None:
-            self.log("⚠ Cannot open voice profile — settings not ready")
-            return
-
-        def build_panel(content, close_panel):
-            ctk.CTkLabel(
-                content,
-                text="Your personal voice profile, learned from transcriptions.",
-                font=(self.font_body[0], self.font_sizes["small"]),
-                text_color=COLORS["text_secondary"],
-            ).pack(anchor="w", padx=8, pady=(0, 16))
-
-            # Load profile data
-            try:
-                from wayfinder.core.voice_profile import (
-                    get_voice_profile,
-                    merge_vocab_view,
-                    diff_vocab_edit,
-                )
-                voice_profile = get_voice_profile()
-                stats = voice_profile.get_stats()
-            except Exception as e:
-                ctk.CTkLabel(
-                    content,
-                    text=f"Error loading profile: {e}",
-                    font=(self.font_body[0], self.font_sizes["body"]),
-                    text_color=COLORS["error"],
-                ).pack(anchor="w", padx=8)
-                return
-
-            # Stats section
-            stats_frame = ctk.CTkFrame(content, fg_color=COLORS["bg_input"], corner_radius=RADIUS["md"])
-            stats_frame.pack(fill="x", padx=8, pady=(0, 15))
-
-            history_count = stats.get("history_count", 0)
-            vocab_count = stats.get("vocabulary_count", 0)
-            total_words = stats.get("total_words", 0)
-
-            ctk.CTkLabel(
-                stats_frame,
-                text=f"📊 Statistics: {history_count} transcriptions • {total_words:,} words • {vocab_count} unique terms",
-                font=(self.font_body[0], self.font_sizes["body"]),
-                text_color=COLORS["text_primary"],
-            ).pack(padx=15, pady=12)
-
-            # Profile Summary section
-            ctk.CTkLabel(
-                content,
-                text="Profile Summary",
-                font=(self.font_body[0], self.font_sizes["body"], "bold"),
-                text_color=COLORS["text_primary"],
-            ).pack(anchor="w", padx=8, pady=(10, 5))
-
-            summary = stats.get("summary", "")
-            summary_text = ctk.CTkTextbox(
-                content,
-                font=(self.font_body[0], self.font_sizes["body"]),
-                fg_color=COLORS["bg_card"],
-                text_color=COLORS["text_primary"],
-                corner_radius=RADIUS["md"],
-                height=100,
-                wrap="word",
-            )
-            summary_text.pack(fill="x", padx=8, pady=(0, 5))
-            if summary:
-                summary_text.insert("1.0", summary)
-            else:
-                summary_text.insert("1.0", "(No profile summary yet — keep talking to build one!)")
-                summary_text.configure(text_color=COLORS["text_muted"])
-
-            # Vocabulary section — editable. Pinned terms bias whisper; deleting a
-            # learned word permanently ignores it (fixes bad auto-learns like "don").
-            ctk.CTkLabel(
-                content,
-                text="Vocabulary",
-                font=(self.font_body[0], self.font_sizes["body"], "bold"),
-                text_color=COLORS["text_primary"],
-            ).pack(anchor="w", padx=8, pady=(15, 2))
-
-            ctk.CTkLabel(
-                content,
-                text='one term per line — exact names and spellings are protected in every style',
-                font=(self.font_body[0], self.font_sizes["caption"]),
-                text_color=COLORS["text_muted"],
-                wraplength=490,
-                justify="left",
-            ).pack(anchor="w", padx=8, pady=(0, 5))
-
-            # Snapshot the learned/ignored lists the editor is seeded from — the
-            # save diff must run against THESE, not a live re-read: a dictation
-            # while the panel is open must not get its new words auto-ignored,
-            # and prior ignores must survive saves (see diff_vocab_edit).
-            learned_at_seed = stats.get("vocabulary", [])
-            ignored_at_seed = voice_profile.get_ignored_words()
-            vocab_view = merge_vocab_view(
-                self.config.get("custom_vocabulary", []),
-                learned_at_seed,
-                ignored_at_seed,
-            )
-            vocab_text = ctk.CTkTextbox(
-                content,
-                font=(self.font_body[0], self.font_sizes["body"]),
-                fg_color=COLORS["bg_input"],
-                text_color=COLORS["text_primary"],
-                corner_radius=RADIUS["sm"],
-                height=120,
-                wrap="none",
-            )
-            vocab_text.pack(fill="x", padx=8, pady=(0, 15))
-            if vocab_view:
-                vocab_text.insert("1.0", "\n".join(vocab_view))
-
-            # Buttons
-            btn_frame = ctk.CTkFrame(content, fg_color="transparent")
-            btn_frame.pack(fill="x", padx=8, pady=(10, 0))
-
-            def save_summary():
-                new_summary = summary_text.get("1.0", "end").strip()
-                try:
-                    voice_profile.set_summary(new_summary)
-                    # Persist the edited vocabulary: split the editor lines into
-                    # pinned (custom) terms fed to whisper and deleted learned
-                    # words to permanently ignore. Guarded so a vocab failure can
-                    # never crash the panel or lose the summary save above.
-                    try:
-                        lines = vocab_text.get("1.0", "end").splitlines()
-                        custom, ignored = diff_vocab_edit(
-                            lines, learned_at_seed, ignored_at_seed
-                        )
-                        self.config["custom_vocabulary"] = custom
-                        save_config(self.config)
-                        voice_profile.set_ignored_words(ignored)
-                        self.log(f"✓ Vocabulary saved — {len(custom)} pinned term(s)")
-                    except Exception as ve:
-                        self.log(f"⚠ Could not save vocabulary: {ve}")
-                    self.log("✓ Voice profile summary saved")
-                    close_panel()
-                except Exception as e:
-                    self.log(f"⚠ Error saving profile: {e}")
-
-            def regenerate_profile():
-                if not self.config.get("post_processing_enabled", False):
-                    self.log("⚠ Enable Post-Processing to regenerate profile")
-                    return
-
-                llm_callback = self._get_llm_callback_for_voice_learning()
-                if voice_profile.regenerate_profile(llm_callback):
-                    self.log("🔄 Regenerating voice profile...")
-                    close_panel()
-                else:
-                    self.log("⚠ Profile regeneration already in progress or not enough data")
-
-            ctk.CTkButton(
-                btn_frame,
-                text="Save Changes",
-                font=(self.font_body[0], self.font_sizes["body"], "bold"),
-                height=40,
-                corner_radius=RADIUS["md"],
-                fg_color=COLORS["accent"],
-                hover_color=COLORS["accent_hover"],
-                text_color="#000000",
-                command=save_summary,
-            ).pack(side="left", padx=(0, 10))
-
-            ctk.CTkButton(
-                btn_frame,
-                text="Regenerate Profile",
-                font=(self.font_body[0], self.font_sizes["body"]),
-                height=40,
-                corner_radius=RADIUS["md"],
-                fg_color=COLORS["bg_hover"],
-                hover_color=COLORS["bg_elevated"],
-                text_color=COLORS["text_primary"],
-                command=regenerate_profile,
-            ).pack(side="left", padx=(0, 10))
-
-            ctk.CTkButton(
-                btn_frame,
-                text="Close",
-                font=(self.font_body[0], self.font_sizes["body"]),
-                height=40,
-                corner_radius=RADIUS["md"],
-                fg_color=COLORS["bg_hover"],
-                hover_color=COLORS["bg_elevated"],
-                text_color=COLORS["text_secondary"],
-                command=close_panel,
-            ).pack(side="left")
-
-        self._show_inline_panel(container, "Voice Profile", build_panel)
-
     def _arm_danger_button(self, btn, armed_text, on_confirm, revert_ms=4000):
         """Two-step danger confirmation on the button itself (no popup).
 
@@ -15234,11 +14706,13 @@ class WayfinderApp(ctk.CTk):
         btn._danger_armed = True
 
         def confirm():
-            btn._danger_armed = False  # so a pending revert no-ops
+            # Back to the plain button first: if on_confirm fails and the button
+            # stays, the next single press must not be destructive.
+            revert()
             on_confirm()
 
         def revert():
-            # Skip if already confirmed (flag cleared) or the widget is gone.
+            # Skip if already reverted (flag cleared) or the widget is gone.
             if not getattr(btn, "_danger_armed", False):
                 return
             btn._danger_armed = False
@@ -15266,24 +14740,48 @@ class WayfinderApp(ctk.CTk):
 
         self.after(revert_ms, revert)
 
-    def clear_voice_profile(self, btn=None):
-        """Clear all voice profile data (two-step confirm on the trigger button)."""
-        def do_clear():
-            try:
-                from wayfinder.core.voice_profile import get_voice_profile
-                voice_profile = get_voice_profile()
-                voice_profile.clear()
-                self.log("🗑️ Voice profile data cleared")
-                # Rebuild settings to update status
-                current_mode = self.config.get("processing_mode", "local")
-                self._build_mode_settings(current_mode)
-            except Exception as e:
-                self.log(f"⚠ Error clearing profile: {e}")
+    def _build_learned_words_notice(self, parent) -> None:
+        """One line with a Delete button while the removed Personal style's saved
+        dictations are still on disk. Shown on the Style tab and, because that tab
+        is locked for Free and hidden in Raw, in Vocabulary too."""
+        from wayfinder.core.voice_profile import learned_files
 
-        if btn is not None:
-            self._arm_danger_button(btn, "Really clear?", do_clear)
-        else:
-            do_clear()
+        try:
+            if not learned_files():
+                return
+        except Exception:
+            return
+        row = ctk.CTkFrame(parent, fg_color="transparent")
+        row.pack(fill="x", pady=(8, 4))
+        button = ctk.CTkButton(
+            row, text="Delete", width=110, height=28, corner_radius=RADIUS["sm"],
+            font=(self.font_body[0], self.font_sizes["small"]),
+            fg_color=COLORS["bg_elevated"], hover_color=COLORS["bg_hover"],
+            text_color=COLORS["text_primary"],
+        )
+        button.configure(command=lambda: self._arm_danger_button(
+            button, "Really delete?", self._delete_learned_words))
+        button.pack(side="right", padx=(8, 0))
+        ctk.CTkLabel(
+            row, text="Aura no longer uses what Personal learned from your dictations.",
+            font=(self.font_body[0], self.font_sizes["small"]),
+            text_color=COLORS["text_muted"], anchor="w", justify="left", wraplength=300,
+        ).pack(side="left", fill="x", expand=True)
+        self._learned_words_rows = [*getattr(self, "_learned_words_rows", []), row]
+
+    def _delete_learned_words(self) -> None:
+        from wayfinder.core.voice_profile import delete_learned_files
+
+        if not delete_learned_files():
+            self.log("⚠ Could not delete what Personal learned. Try again.")
+            return
+        self.log("Deleted what Personal learned from your dictations.")
+        for row in getattr(self, "_learned_words_rows", []):
+            try:
+                row.destroy()
+            except Exception:
+                pass  # its tab was rebuilt meanwhile
+        self._learned_words_rows = []
 
     def on_postproc_backend_changed(self, value: str):
         """Handle post-processing backend change."""
@@ -15353,9 +14851,8 @@ class WayfinderApp(ctk.CTk):
         model_options = []
         model_data = {}  # model_display -> {id, info, path, installed}
         
-        # Mark models that can honor Strong/Caricature intensity (3B+ tier) —
-        # smaller models silently fall back to standard, so the mark is how the
-        # user knows which models those modes are limited to.
+        # Mark models that can do Caricature (3B+ tier): smaller models silently
+        # run the plain style, so the mark is how the user knows which ones can.
         from wayfinder.core.postprocessor import detect_model_tier, MODEL_TIERS
 
         for model_id, model_info in LLM_GGUF_MODELS.items():
@@ -15365,8 +14862,7 @@ class WayfinderApp(ctk.CTk):
             is_selected = str(model_file) == current_model_path and is_unlocked
 
             tier = detect_model_tier(Path(model_info["filename"]).stem)
-            supports_intense = MODEL_TIERS[tier]["max_intensity"] == "strong"
-            intense_icon = " 🎭" if supports_intense else ""
+            intense_icon = " 🎭" if MODEL_TIERS[tier]["max_intensity"] == "caricature" else ""
             status_icon = "✓ " if is_installed else ""
             lock_suffix = "  ·  Ultra" if not is_unlocked else ""
             display_name = (
@@ -15437,7 +14933,7 @@ class WayfinderApp(ctk.CTk):
             text_color=COLORS["text_muted"],
         )
         info_icon.pack(side="left", padx=(6, 0))
-        llamacpp_tooltip = f"GGUF models run locally via llama.cpp.\nModels are downloaded to {_get_llm_models_dir()}/\nFree cleanup runs on CPU; the GPU Acceleration toggle requires Ultra.\n🎭 = supports Strong & Caricature intensity (3B+). Smaller models fall back to standard."
+        llamacpp_tooltip = f"GGUF models run locally via llama.cpp.\nModels are downloaded to {_get_llm_models_dir()}/\nFree cleanup runs on CPU; the GPU Acceleration toggle requires Ultra.\n🎭 = can do Caricature (3B+). Smaller models run the plain style instead."
         ToolTip(label_widget, llamacpp_tooltip)
         ToolTip(info_icon, llamacpp_tooltip)
         
@@ -20004,6 +19500,8 @@ class WayfinderApp(ctk.CTk):
             )
             lbl.pack(fill="x", pady=(top, 4))
             return lbl
+
+        self._build_learned_words_notice(body)
 
         intro = _label("Words and names steer speech recognition. With Raw Transcript "
                        "off, Aura can also respell close misses and apply saved "
@@ -25233,7 +24731,7 @@ class WayfinderApp(ctk.CTk):
     
     def on_style_toggle(self, target_style=None):
         """
-        Cycle through or set output styles (5 presets).
+        Cycle through or set output styles (OUTPUT_STYLES).
         
         Args:
             target_style: If None, cycle to next style. Otherwise set to specified style.
@@ -25320,7 +24818,6 @@ class WayfinderApp(ctk.CTk):
             # Hidden style and Heard → Write as controls must not continue to
             # steer the recognizer prompt while Raw is selected.
             config["output_tone"] = "minimal"
-            config["strong_mode"] = False
             config["caricature_mode"] = False
             config["prompt"] = TONE_PROMPTS["minimal"]
             config["vocabulary_replacements"] = []
@@ -26474,15 +25971,6 @@ class WayfinderApp(ctk.CTk):
             self.on_error("No speech detected", gen)
             return
 
-        # Add to voice learning history when "Personal" style is active.
-        # NOT during caricature mode: the text here is post-processed, so learning
-        # from parody output would poison the voice profile (and that profile is
-        # re-injected into future transcription prompts).
-        if (not WayfinderApp._raw_session_enabled(self)
-                and self.config.get("output_tone") == "personal"
-                and not self.config.get("caricature_mode", False)):
-            self._add_to_voice_learning(text.strip())
-
         # Note: Post-processing is already applied in transcribe_with_config()
         # The text received here is already fully processed
         processed_text = (
@@ -27274,44 +26762,6 @@ class WayfinderApp(ctk.CTk):
             self.log(f"⚠ Reset overlay: {e}")
 
         self.update_state(AppState.IDLE)
-
-    def _add_to_voice_learning(self, text: str):
-        """Add transcription to voice learning history."""
-        if not self.feature_gate.has_feature("voice_profiles"):
-            return
-        try:
-            from wayfinder.core.voice_profile import get_voice_profile
-            
-            voice_profile = get_voice_profile(
-                history_limit=self.config.get("voice_learning_history_limit", 100),
-                regen_interval=self.config.get("voice_learning_regen_interval", 20),
-            )
-            
-            # Create LLM callback for profile regeneration (uses post-processing backend)
-            llm_callback = None
-            if self.config.get("post_processing_enabled", False):
-                llm_callback = self._get_llm_callback_for_voice_learning()
-            
-            voice_profile.add_transcription(text, llm_callback=llm_callback)
-            
-        except Exception as e:
-            print(f"[Voice Learning] ⚠ Error: {e}")
-    
-    def _get_llm_callback_for_voice_learning(self):
-        """Create an LLM callback for voice profile regeneration."""
-        def call_llm(prompt: str) -> str:
-            try:
-                from wayfinder.core.postprocessor import get_backend
-                backend = get_backend(self.config)
-                if backend.is_available():
-                    # Use backend's process method with our custom prompt
-                    # The prompt is already complete, just need to run it through
-                    return backend.process("", prompt)
-                return ""
-            except Exception as e:
-                print(f"[Voice Learning] LLM call failed: {e}")
-                return ""
-        return call_llm
 
 
 def _raise_existing_instance() -> bool:
