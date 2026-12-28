@@ -61,11 +61,12 @@ Cloud API keys are kept in the Keychain on a Mac and in Credential Manager on
 Windows. They stay in `config.json` only on Linux, or if that store is
 unavailable.
 
-These files are stored **in plaintext**, but all are written with file
-permissions `0600` (`os.chmod(..., 0o600)`), meaning only your user account can
-read them. The same owner-only mode is applied to `voice_profile.json`,
+These files are stored **in plaintext**. On Linux and Mac all are written with
+file permissions `0600` (`os.chmod(..., 0o600)`), meaning only your user account
+can read them. The same owner-only mode is applied to `voice_profile.json`,
 structured app logs under the cache directory, and config backups matching
-`config.json*`. They are
+`config.json*`. Windows has no such mode: there the files are protected by your
+user folder, which other standard accounts cannot open. They are
 not encrypted; anyone with access to your logged-in account can read them, so
 treat them like any other local credential file.
 
@@ -141,8 +142,9 @@ For troubleshooting, the app keeps a local activity log at
 - It **holds the first words of each dictation, and of each part of a long
   one**, so treat it as sensitive.
 - It is **local only** — it is never uploaded anywhere.
-- It is written with permissions `0600` (owner-only) and is **size-capped**
-  (truncated once it grows past ~5 MB) so it can't grow without bound.
+- On Linux and Mac it is written with permissions `0600` (owner-only); on
+  Windows your user folder protects it. It is **size-capped**: once it is
+  past ~5 MB, Aura empties it at the next start.
 
 **Clear** in History empties it. You can also delete it at any time; the app
 recreates it as needed.

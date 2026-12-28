@@ -205,6 +205,7 @@ from wayfinder.config import (
 )
 from wayfinder.state import AppState
 from wayfinder.utils.checkout_link import tagged_checkout_url
+from wayfinder.utils.fs_security import owner_only_opener
 from wayfinder.utils.platform import (
     get_portal_app_id,
     get_user_llm_models_dir,
@@ -18406,16 +18407,18 @@ class WayfinderApp(ctk.CTk):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 if path.exists() and path.stat().st_size > 5 * 1024 * 1024:
                     path.write_text("")  # cap unbounded growth across sessions
-                with open(path, "a", encoding="utf-8") as f:
+                with open(path, "a", encoding="utf-8", opener=owner_only_opener) as f:
                     f.write(f"\n===== session start {datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
                 # Owner-only: the log can echo transcribed text / config, mirror the
-                # 0600 that config.py/license.py apply. Once per session (not per line).
+                # 0600 that config.py/license.py apply. This is for a file an older
+                # version left behind; the opener covers every new one.
                 os.chmod(path, 0o600)
             except OSError:
                 pass
             self._activity_log_path = path
         try:
-            with open(path, "a", encoding="utf-8") as f:
+            # Someone may have deleted the file since: the new one is owner-only too.
+            with open(path, "a", encoding="utf-8", opener=owner_only_opener) as f:
                 f.write(log_line)
         except OSError:
             pass
@@ -18429,7 +18432,7 @@ class WayfinderApp(ctk.CTk):
             path.parent.mkdir(parents=True, exist_ok=True)
             if path.exists() and path.stat().st_size > 5 * 1024 * 1024:
                 path.write_text("")
-            with open(path, "a", encoding="utf-8") as f:
+            with open(path, "a", encoding="utf-8", opener=owner_only_opener) as f:
                 f.write(f"\n===== session start {datetime.now():%Y-%m-%d %H:%M:%S} =====\n")
             os.chmod(path, 0o600)
         except OSError:
