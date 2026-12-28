@@ -183,9 +183,9 @@ def _window_facts(win) -> tuple[Optional[str], Optional[str], Optional[str]]:
     except Exception:
         pass
     try:
-        disp = win.display
-        name = win.get_full_property(disp.intern_atom("_NET_WM_NAME"),
-                                     disp.intern_atom("UTF8_STRING"))
+        # A window carries Xlib's inner display: it has get_atom, not intern_atom.
+        atom = win.display.get_atom
+        name = win.get_full_property(atom("_NET_WM_NAME"), atom("UTF8_STRING"))
         if name is not None and name.value:
             title = name.value.decode("utf-8", "replace") if isinstance(name.value, bytes) \
                 else str(name.value)
@@ -194,7 +194,7 @@ def _window_facts(win) -> tuple[Optional[str], Optional[str], Optional[str]]:
     except Exception:
         pass
     try:
-        steam = win.get_full_property(win.display.intern_atom("STEAM_GAME"), X.AnyPropertyType)
+        steam = win.get_full_property(win.display.get_atom("STEAM_GAME"), X.AnyPropertyType)
         if steam is not None and len(steam.value) and int(steam.value[0]) > 0:
             appid = str(int(steam.value[0]))
     except Exception:
@@ -415,8 +415,11 @@ def press_held(keys: str, hold_s: float = KEY_HOLD_S, guard=None) -> None:
     try:
         time.sleep(max(0.0, hold_s))
     finally:
+        # Never --clearmodifiers here: xdotool then lifts the Ctrl of "ctrl+v" and
+        # presses it again as "the player's". Ctrl stayed down in the game, and
+        # every later dictation was refused because a key was still held.
         try:
-            _xdotool("keyup", "--clearmodifiers", keys)
+            _xdotool("keyup", keys)
         except InjectionError:
             # A key left down autorepeats (a held Return keeps sending): once more.
             _xdotool("keyup", keys)
@@ -462,6 +465,11 @@ def type_text(text: str) -> None:
     # key is dropped) and Shift released again after shifted runs. In pieces,
     # each asked before it starts, so a reset stops the typing (Sol mac r13).
     text = fold_typography_for_typing(text)
+    from .portal_keyboard import ascii_fold, gamescope_x_server
+    if gamescope_x_server():
+        # gamescope puts its own keyboard layout back at every key, so a letter
+        # the layout lacks can't be added there: "Mañana" arrived as "Maana".
+        text = ascii_fold(text)
     warmup = _running_under_xwayland()
     def scheduled(piece):
         return build_xdotool_type_command(piece, TYPE_DELAY_MS, warmup=warmup)

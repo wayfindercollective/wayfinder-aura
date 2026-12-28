@@ -188,6 +188,9 @@ class X11Layout:
 
 def ascii_fold(text: str) -> str:
     """Accents stripped (café -> cafe); the last resort when nothing can paste."""
+    for letter, plain in (("ß", "ss"), ("ł", "l"), ("Ł", "L"), ("ø", "o"), ("Ø", "O"),
+                          ("æ", "ae"), ("Æ", "Ae")):   # no accent to strip: they vanished
+        text = text.replace(letter, plain)
     return unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
 
 

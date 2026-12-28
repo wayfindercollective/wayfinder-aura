@@ -9,6 +9,15 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Steam Deck Game Mode: dictation into a game works more than once.** Aura left
+  the Ctrl key down in the game after the first paste, and then refused every
+  dictation because "a key is still held". Plain X11 desktops had it too.
+- **Steam Deck Game Mode: Linux games get the paste they need.** Counter-Strike 2,
+  Dota 2, Team Fortress 2, Terraria and other games made for Linux were not
+  recognised as games, so Aura typed letter by letter, and with the chat box
+  closed those letters are game keys.
+- **Steam Deck Game Mode: "Mañana" no longer arrives as "Maana".** In chats that take
+  no paste, accented letters now come out plain instead of going missing.
 - **Linux on X11: accented letters arrive.** On a keyboard layout without them,
   German, French or Spanish text lost some ("bis spter"), and on Ubuntu and
   Debian "Österreich" came out as "österreich".

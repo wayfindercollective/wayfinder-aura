@@ -370,7 +370,9 @@ def test_a_reused_window_id_without_the_steam_tag_is_not_a_game(monkeypatch):
 
 class _XWindow:
     def __init__(self, display, wid, wm_class=None, steam=None, title=None, parent=None):
-        self.display, self.id = display, wid
+        from types import SimpleNamespace
+        # A real window's .display is Xlib's inner one: get_atom, no intern_atom.
+        self.display, self.id = SimpleNamespace(get_atom=display.intern_atom), wid
         self._class, self._steam, self._title, self._parent = wm_class, steam, title, parent
 
     def get_wm_class(self):
@@ -454,6 +456,60 @@ def test_the_front_window_refreshes_the_steam_tag(monkeypatch, next_window):
     wid, cls, _title = gc.frontmost_app()
     assert wid == 6 and not gc.is_steam_game(wid, cls)
 
+
+
+def test_a_native_steam_game_in_game_mode_is_known_by_its_tag(monkeypatch):
+    """Counter-Strike 2's class is "cs2": only gamescope's STEAM_GAME tag says
+    it is a Steam game. Unseen, its chat got letters typed one by one."""
+    monkeypatch.setattr(gc, "_STEAM_WINDOWS", {})
+    disp = _XDisplay()
+    _fake_xlib(monkeypatch, disp)
+    disp.windows[6] = _XWindow(disp, 6, "cs2", steam="730", title="Counter-Strike 2",
+                               parent=disp.root)
+    disp.active = 6
+    assert gc.frontmost_app() == (6, "steam_app_730", "Counter-Strike 2")
+
+
+def test_the_window_lookup_uses_what_xlib_really_offers():
+    """The fake above can only be as good as this: the installed python-xlib."""
+    protocol = pytest.importorskip("Xlib.display")._BaseDisplay
+    assert hasattr(protocol, "get_atom") and not hasattr(protocol, "intern_atom")
+
+
+def test_no_key_stays_down_after_a_paste_into_a_game(monkeypatch):
+    """xdotool's --clearmodifiers lifts the held modifiers, sends the keys, then
+    presses them again: on the release of Ctrl+V that left Ctrl down in the game."""
+    down = set()
+
+    def xdotool(command, *args, **_kwargs):
+        clear, keys = "--clearmodifiers" in args, args[-1].split("+")
+        lifted = down & {"ctrl", "shift", "alt", "super"} if clear else set()
+        down.difference_update(lifted)
+        (down.update if command == "keydown" else down.difference_update)(keys)
+        down.update(lifted)
+        seen.append(sorted(down))
+
+    seen = []
+    from wayfinder.core import injector
+    monkeypatch.setattr(injector, "_require_modifier_release", lambda *_a: None)
+    monkeypatch.setattr(gc, "_portal", lambda: None)
+    monkeypatch.setattr(gc, "_xdotool", xdotool)
+    gc.press_held("ctrl+v", hold_s=0)
+    assert seen == [["ctrl", "v"], []]
+
+
+def test_letters_game_mode_cannot_type_become_plain_ones(monkeypatch):
+    """gamescope resets the keyboard layout at every key, so no letter can be
+    added to it: "Mañana" arrived in the chat box as "Maana"."""
+    from wayfinder.core import injector, portal_keyboard
+    monkeypatch.setattr(injector, "_require_modifier_release", lambda *_a: None)
+    monkeypatch.setattr(injector, "_running_under_xwayland", lambda: True)
+    monkeypatch.setattr(gc, "_portal", lambda: None)
+    typed = []
+    monkeypatch.setattr(gc, "_xdotool", lambda *a, **_k: typed.append(a))
+    monkeypatch.setattr(portal_keyboard, "gamescope_x_server", lambda: True)
+    gc.type_text("mañana, straße, łódź")
+    assert typed[0][-1] == "manana, strasse, lodz"
 
 
 def test_game_chat_xdotool_presses_nothing_for_a_retired_dictation(monkeypatch):

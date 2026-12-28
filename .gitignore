@@ -63,3 +63,4 @@ venv-ubuntu/
 AppDir/
 .build-tools/
 old-builds/
+scripts/game_test/window_proton.exe
