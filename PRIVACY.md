@@ -143,8 +143,8 @@ For troubleshooting, the app keeps a local activity log at
   one**, so treat it as sensitive.
 - It is **local only** — it is never uploaded anywhere.
 - On Linux and Mac it is written with permissions `0600` (owner-only); on
-  Windows your user folder protects it. It is **size-capped** (truncated once it
-  grows past ~5 MB) so it can't grow without bound.
+  Windows your user folder protects it. It is **size-capped**: once it is
+  past ~5 MB, Aura empties it at the next start.
 
 **Clear** in History empties it. You can also delete it at any time; the app
 recreates it as needed.

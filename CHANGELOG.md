@@ -50,7 +50,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   typing tool was installed when only that small helper was missing.
 - **Linux and Mac: the activity log stays private after you delete it.** It holds
   the first words of your dictations. Deleted while Aura was running, it came
-  back readable by other accounts on the same computer until the next start.
+  back without its owner-only permission until the next start, so on some
+  computers other accounts could read it.
 - **"Hi Sarah, um, thanks" keeps the comma after the name.** Removing the "um"
   took it along.
 - **Long dictations no longer lose whole passages.** Aura sent the speech engine
