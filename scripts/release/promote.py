@@ -159,15 +159,14 @@ def beta_behind(tag: str) -> str | None:
     return made[1] if made else None
 
 
-def new_notes(base: str, version: str) -> str:
-    """The Unreleased notes at ``base`` minus everything the stable release
-    before ``version`` already told its users: until someone merges the notes
-    pull request, main still lists those as unreleased."""
+def new_notes(base: str, version: str, listing: list[dict]) -> str:
+    """The Unreleased notes at ``base`` minus everything the newest published
+    stable release before ``version`` already told its users: until someone
+    merges the notes pull request, main still lists those as unreleased."""
     notes = versioning.unreleased_body(run("git", "show", f"{base}:{versioning.CHANGELOG}") + "\n")
-    before = versioning.latest_stable([
-        t for t in run("git", "tag", "--list", "v*").split()
-        if (parsed := versioning.parse(t)) and parsed[0] < versioning.parse(version)[0]])
-    told = run("git", "show", f"v{versioning.core_str(before)}:{versioning.CHANGELOG}") if before else ""
+    before = newest_stable([r for r in listing if (parsed := versioning.parse(r["tag_name"]))
+                            and parsed[0] < versioning.parse(version)[0]])
+    told = run("git", "show", f"{before['tag_name']}:{versioning.CHANGELOG}") if before else ""
     for block in versioning.bullet_blocks(notes):
         if block.strip() in told:
             notes = notes.replace(block, "", 1)
@@ -297,7 +296,7 @@ def main() -> int:
     branch = f"docs/release-notes-{version}"
     base = run("git", "rev-parse", f"{beta}^{{commit}}^")
     if args.auto:
-        wait = reason_to_wait(beta, new_notes(base, version), issues, cut_time(beta),
+        wait = reason_to_wait(beta, new_notes(base, version, listing), issues, cut_time(beta),
                               newest_stable(listing), now)
         if wait:
             note(f"Nothing goes to Stable today: {wait}.")
@@ -344,15 +343,15 @@ def main() -> int:
             run("git", "worktree", "add", "-q", "-B", branch, str(notes_tree), start)
             try:
                 if not reuse:
-                    released = new_notes(base, version)
+                    released = new_notes(base, version, listing)
                     stamp_release(notes_tree, version, released, today)
                     current = versioning.parse(versioning.read_version(notes_tree))[0]
                     if current < versioning.parse(version)[0]:
                         versioning.set_version(version, root=notes_tree)
                     run("git", "commit", "-qam", f"docs(release): {version} notes\n\n{notes_mark}",
                         cwd=notes_tree)
-                run("git", "push", "-q", "-u", "origin", branch, cwd=notes_tree)
-                if not args.auto:   # the workflow's token may not: ask_for_notes_pr
+                if not args.auto:   # there it goes out with the tag, and a person opens the PR
+                    run("git", "push", "-q", "-u", "origin", branch, cwd=notes_tree)
                     pr = run("gh", "pr", "create", "--repo", REPO, "--base", "main", "--head", branch,
                              "--title", f"docs(release): {version} notes",
                              "--body", f"Moves the notes shipped in {tag} (from {beta}) under "
@@ -365,7 +364,7 @@ def main() -> int:
             release_tree = Path(tmp) / "release"
             run("git", "worktree", "add", "-q", "--detach", str(release_tree), base)
             try:
-                released = new_notes(base, version)
+                released = new_notes(base, version, listing)
                 versioning.set_version(version, root=release_tree)
                 stamp_release(release_tree, version, released, today)
                 run("git", "commit", "-qam", release_message(version, beta, base),
@@ -373,7 +372,10 @@ def main() -> int:
                 run("git", "tag", "-a", tag, "-m", f"Wayfinder Aura {version} (from {beta})",
                     cwd=release_tree)
                 try:
-                    run("git", "push", "origin", f"refs/tags/{tag}")
+                    # Both or neither: a notes branch without its tag would stop
+                    # the next beta's run.
+                    run("git", "push", "origin", f"refs/tags/{tag}",
+                        *(["--atomic", f"refs/heads/{branch}"] if args.auto else []))
                 except subprocess.CalledProcessError:
                     if args.auto and run("git", "diff", "--name-only", base, "origin/main", "--",
                                          ".github/workflows"):

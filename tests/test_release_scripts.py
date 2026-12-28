@@ -634,23 +634,34 @@ class TestStableByItself:
         section = github.git("show", f"v1.3.3:{versioning.CHANGELOG}").split("## [1.3.3]")[1].split("\n## [")[0]
         assert versioning.bullet_titles(section) == ["Brand new."]
 
-    def test_a_tag_github_refuses_says_what_to_do(self, github, monkeypatch):
-        import promote
+    def test_a_tag_github_refuses_says_what_to_do(self, github):
         (github.work / ".github/workflows").mkdir(parents=True)
         (github.work / ".github/workflows/release.yml").write_text("on: push\n")
         github.git("add", "-A")
         github.git("commit", "-qm", "workflow change")
         github.git("push", "-q", "origin", "main")
-        real = promote.run
-
-        def run(*args, **kwargs):
-            if args[:3] == ("git", "push", "origin"):
-                raise subprocess.CalledProcessError(1, args)
-            return real(*args, **kwargs)
-
-        monkeypatch.setattr(promote, "run", run)
+        hook = github.work.parent / "remote.git/hooks/update"      # refuses tags, as GitHub does
+        hook.write_text('#!/bin/sh\ncase "$1" in refs/tags/*) exit 1;; esac\n')
+        hook.chmod(0o755)
         with pytest.raises(SystemExit, match="promote.py --beta v1.3.2-beta.15"):
             github.main()
+
+        # Nothing half-done is left behind: the next beta ships by itself.
+        assert not github.remote("refs/heads/docs/release-notes-1.3.2")
+        hook.unlink()
+        github.cut("v1.3.2-beta.16")
+        assert github.main() == 0 and github.remote("refs/tags/v1.3.2")
+
+    def test_notes_of_a_stable_release_nobody_got_are_still_told(self, github):
+        """v1.3.2 was tagged, never published, and held: v1.3.3 carries its notes."""
+        assert github.main() == 0
+        held = self._issue("closed", "2026-12-29T10:00:00Z", "completed")
+        github.issues[:] = [{**held, "body": "Fixed in v1.3.3-beta.1."}]
+        github.git("commit", "-q", "--allow-empty", "-m", "the fix")
+        github.cut("v1.3.3-beta.1")
+        assert github.main() == 0 and github.remote("refs/tags/v1.3.3")
+        section = github.git("show", f"v1.3.3:{versioning.CHANGELOG}").split("## [1.3.3]")[1].split("\n## [")[0]
+        assert versioning.bullet_titles(section) == ["Mac app.", "Beta channel.", "Idle CPU."]
 
     def test_the_daily_run_takes_no_shortcuts(self, monkeypatch):
         import promote
