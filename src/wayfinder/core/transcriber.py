@@ -722,7 +722,7 @@ class WhisperCppBackend(TranscriptionBackend):
             "--no-prints",  # Suppress progress output (faster)
             "--no-fallback",  # Don't retry with temperature (faster, slight accuracy tradeoff)
         ]
-        if one_window:
+        if _text_only(audio_path):
             cmd.append("--no-timestamps")
         if _flag_ok("--entropy-thold"):
             cmd += ["--entropy-thold", str(self.entropy_threshold)]
@@ -1986,7 +1986,7 @@ class WhisperServerBackend(TranscriptionBackend):
             body += f"--{boundary}\r\n".encode()
             body += b'Content-Disposition: form-data; name="temperature_inc"\r\n\r\n'
             body += b"0.0\r\n"
-            if sys.platform in ("darwin", "win32") and one_window:
+            if sys.platform in ("darwin", "win32") and _text_only(audio_path):
                 # Only the text is read. The server otherwise computes per-token
                 # timestamps: MEASURED 3-14% slower (base.en, M3 Ultra), same WER;
                 # ~5% on Windows (pinned b4938 CPU build, base.en), one line of text.
@@ -4133,21 +4133,27 @@ _UNSPACED_SCRIPT = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u
 def _rehear_what_the_prompt_broke(backend, audio_path: str, text: str, request_token) -> str:
     """*text*, or a second hearing without a prompt when *text* cannot be whole.
 
-    A prompt now and then makes Whisper stop after one word of a long recording
-    or repeat a phrase to the end. Both show in the number of words for the
-    length of the audio. Without a prompt the same clips came out right (20 of
-    20, docs/EVAL-2026-12-28-prompts.md). The second hearing is kept only when
-    it is clearly fuller, or no loop itself. Recognizer text in, recognizer text
-    out: it holds for Raw Transcript too.
+    A prompt now and then makes Whisper stop after a word or two of a long
+    recording, or repeat a phrase to the end. Without a prompt the same clips came
+    out right (21 of 21, docs/EVAL-2026-12-28-prompts.md). Too short is judged by
+    the speech in the recording, not by its length, and never when nothing was
+    heard: on a pause Whisper invents a sentence. The second hearing is kept only
+    when it is clearly fuller, or no loop itself. Recognizer text in, recognizer
+    text out: it holds for Raw Transcript too.
     """
     from .chunking import (
-        chunk_text_looks_truncated, prefer_fuller_chunk_text, text_outruns_its_audio)
+        MIN_WORDS_PER_SECOND, chunk_text_looks_truncated, prefer_fuller_chunk_text,
+        text_outruns_its_audio)
+    from .recorder import wav_speech_seconds
 
-    seconds = _wav_seconds(audio_path)
     if _UNSPACED_SCRIPT.search(text or ""):
         return text
+    seconds = _wav_seconds(audio_path)
     looped = text_outruns_its_audio(text, seconds)
-    if not looped and not chunk_text_looks_truncated(text, seconds):
+    if not looped and not (
+            _strip_non_speech_markers(text or "").strip()
+            and chunk_text_looks_truncated(text, seconds)
+            and len(text.split()) < MIN_WORDS_PER_SECOND * (wav_speech_seconds(audio_path) or 0)):
         return text
     try:
         unprompted = _transcribe_unprompted(backend, audio_path)
@@ -4159,7 +4165,9 @@ def _rehear_what_the_prompt_broke(backend, audio_path: str, text: str, request_t
         print(f"[Transcription] Second hearing failed ({type(exc).__name__}); kept the first")
         return text
     WhisperServerBackend._check_not_abandoned(request_token)
-    if looped:
+    if _is_whisper_phrase_hallucination(_strip_non_speech_markers(unprompted), noise_check=True):
+        keep = False
+    elif looped:
         keep = bool(unprompted.strip()) and not text_outruns_its_audio(unprompted, seconds)
     else:
         keep = prefer_fuller_chunk_text(text, unprompted) is unprompted
@@ -4200,13 +4208,23 @@ def _wav_seconds(audio_path: str) -> float | None:
 def _fits_one_window(audio_path: str) -> bool:
     """Whether the recording fits the 30 s Whisper hears at once.
 
-    Without timestamps, whisper.cpp moves a whole window ahead after each one and
-    skips any speech the model left out (whisper-server v1.9.1, 2026-11-10: 14 of
-    196 words lost at 60 s, 192 of 375 at 121 s; none with timestamps). So only
-    audio that fits in one window goes without them.
+    Only then a prompt goes with it (see _request_prompt).
     """
     seconds = _wav_seconds(audio_path)
     return seconds is not None and seconds <= 30
+
+
+# Without timestamps whisper.cpp is up to a fifth faster, but it can end a full
+# 30 s window after one word, and past it skips what the model left out. Base lost
+# 49 of 194 recordings of 30 s without them and 1 with them; up to 25 s neither
+# was better (docs/EVAL-2026-12-28-prompts.md).
+_TEXT_ONLY_UP_TO_S = 25
+
+
+def _text_only(audio_path: str) -> bool:
+    """Whether whisper.cpp may leave the timestamps out for this recording."""
+    seconds = _wav_seconds(audio_path)
+    return seconds is not None and seconds <= _TEXT_ONLY_UP_TO_S
 
 
 # whisper-cli starts each segment on its own line with "[00:00:00.000 --> 00:00:05.000]  ".

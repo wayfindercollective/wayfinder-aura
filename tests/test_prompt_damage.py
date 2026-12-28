@@ -3,8 +3,9 @@
 Whisper primed with a word list sometimes stops after one word of a long
 recording, or repeats a phrase to the end (docs/EVAL-2026-12-28-prompts.md).
 Aura no longer sends its built-in lists, and hears a recording again without a
-prompt when the number of words cannot fit its length.
+prompt when the number of words cannot fit what was said.
 """
+import array
 import wave
 from types import SimpleNamespace
 
@@ -13,10 +14,24 @@ import pytest
 import wayfinder.license as lic
 from wayfinder.core import transcriber as T
 from wayfinder.core.chunking import text_outruns_its_audio
+from wayfinder.core.recorder import wav_speech_seconds
 
 SAID = ("Hi Sarah. Thanks for the update. I need three things, the invoice, the signed "
         "contract, and the new address.")
 LOOP = ", ".join(["I'm not gonna"] * 44)
+
+
+def record(path, seconds, speech=None):
+    """*seconds* of sound, the first *speech* (all, by default) loud as a voice."""
+    loud = int(16000 * (seconds if speech is None else speech))
+    samples = array.array("h", [3000, -3000] * (loud // 2))
+    samples.extend([30, -30] * ((int(16000 * seconds) - len(samples)) // 2))
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(samples.tobytes())
+    return path
 
 
 @pytest.fixture
@@ -28,13 +43,8 @@ def hear(monkeypatch, tmp_path):
     model = tmp_path / "ggml-base.en.bin"
     model.write_bytes(b"\0")
 
-    def run(primed, plain, seconds=14.6, context="", **config):
-        audio = tmp_path / "a.wav"
-        with wave.open(str(audio), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(16000)
-            w.writeframes(b"\0\0" * int(16000 * seconds))
+    def run(primed, plain, seconds=14.6, speech=None, context="", **config):
+        audio = record(tmp_path / "a.wav", seconds, speech)
         prompts = []
 
         def transcribe(backend, _path, context="", deadline=None):
@@ -54,7 +64,7 @@ def hear(monkeypatch, tmp_path):
     return run
 
 
-@pytest.mark.parametrize("broken", ["and", "", LOOP], ids=["one word", "nothing", "a loop"])
+@pytest.mark.parametrize("broken", ["and", ", and", LOOP], ids=["one word", "a comma", "a loop"])
 def test_a_message_the_prompt_broke_is_heard_again(hear, broken):
     text, prompts = hear(broken, SAID)
     assert text == SAID
@@ -67,9 +77,42 @@ def test_a_message_that_fits_its_length_is_heard_once(hear, tone):
     assert text == SAID and len(prompts) == 1
 
 
-def test_a_few_words_in_a_long_pause_stay(hear):
-    """The second hearing has to be clearly fuller, not merely different."""
-    assert hear("Yes, please.", "Yes, please do.", seconds=20)[0] == "Yes, please."
+def test_a_second_hearing_has_to_be_clearly_fuller(hear):
+    text, prompts = hear("Yes, please.", "Yes, please do.", seconds=20)
+    assert text == "Yes, please." and len(prompts) == 2
+
+
+def test_a_short_message_with_pauses_is_heard_again_too(hear):
+    assert hear("and", SAID, seconds=8, speech=4.5)[0] == SAID
+
+
+def test_a_few_words_in_a_long_pause_are_heard_once(hear):
+    """In a pause Whisper invents whole sentences when nothing primes it."""
+    text, prompts = hear("Yes.", "Yes. And that is all we have for today, see you.",
+                         seconds=20, speech=1)
+    assert text == "Yes." and len(prompts) == 1
+
+
+@pytest.mark.parametrize("nothing", ["", "[BLANK_AUDIO]"])
+def test_a_recording_with_no_words_is_heard_once(hear, nothing):
+    text, prompts = hear(nothing, "Please subscribe to my channel, and see you soon.")
+    assert text == nothing and len(prompts) == 1
+
+
+def test_a_silence_phrase_never_replaces_what_was_heard(hear):
+    text, prompts = hear("and", "Thank you for watching. Thank you for watching.")
+    assert text == "and" and len(prompts) == 2
+
+
+@pytest.mark.parametrize("speech", [0, 1, 8])
+def test_only_the_loud_part_of_a_recording_counts_as_speech(tmp_path, speech):
+    heard = wav_speech_seconds(record(tmp_path / "a.wav", 10, speech))
+    assert heard == pytest.approx(speech, abs=0.05)
+
+
+def test_speech_in_an_unreadable_file_is_unknown(tmp_path):
+    (tmp_path / "a.wav").write_bytes(b"no sound")
+    assert wav_speech_seconds(tmp_path / "a.wav") is None
 
 
 @pytest.mark.parametrize("second", ["", LOOP, T.TranscriptionError("the server stopped")])

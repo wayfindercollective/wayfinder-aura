@@ -86,6 +86,16 @@ def test_a_window_that_can_be_named_is_not_watched(desk):
     assert desk.watch is None and desk.keys == ["ctrl+v"]
 
 
+def test_a_dictation_retired_while_aura_waits_gives_the_clipboard_back(desk, monkeypatch):
+    """An email with line breaks must not wait there for the next paste."""
+    def press(_combo, _hold=0.0):                # what the real keyboard does
+        injector._refuse_if_cancelled()
+    monkeypatch.setattr(injector, "_portal_press", press)
+    with pytest.raises(injector.InjectionCancelled):
+        injector.inject_text_with_line_breaks(EMAIL, FLAT, cancelled=lambda: desk.now > 1)
+    assert desk.clipboard == "theirs" and desk.keys == ["ctrl+v"]
+
+
 def test_a_clipboard_that_fails_at_the_end_points_to_the_copy_button(desk, monkeypatch):
     write = injector._PORTAL_CLIPBOARD_WRITE
     monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE",
@@ -113,7 +123,16 @@ class _Window:
     """The Tk calls the app makes, with a fetch and a take-over by others."""
 
     def __init__(self):
-        self.text = None
+        self.text = self.serve = None
+
+    def clipboard_clear(self):
+        self.text = ""
+
+    def clipboard_append(self, text):
+        self.text += text
+
+    def clipboard_get(self):
+        return self.text
 
     def after(self, _ms, fn):
         fn()
@@ -136,12 +155,32 @@ def test_the_app_counts_each_fetch_and_serves_the_whole_text():
     app, watch = _Window(), injector.PasteWatch()
     app._serve_watched_clipboard = lambda o, n: (
         wayfinder_main.WayfinderApp._serve_watched_clipboard(app, o, n))
-    text = "Grüße 😀 " * 900
+    text = "Grüße, 日本. " * 900
     assert wayfinder_main.WayfinderApp._set_clipboard_from_worker(app, text, watch=watch)
     assert watch.asked == 0 and not watch.lost
     got = ""
     while piece := app.serve(str(len(got)), "4000"):     # Tk asks in pieces, with strings
         got += piece
     assert got == text and watch.asked == 1              # one fetch, however many pieces
+    # Its own text is put away without reading it back.
+    restore = wayfinder_main.WayfinderApp._restore_clipboard_from_worker
+    assert restore(app, text, "theirs") and app.text == "theirs"
     app.lose()
     assert watch.lost
+    app.text = "copied meanwhile"
+    assert not restore(app, text, "theirs") and app.text == "copied meanwhile"
+
+
+@pytest.mark.parametrize("text, watched", [
+    ("On my way 😀", True), ("Grüße " * 900, True), ("Good news. " * 400 + "😀", False)],
+    ids=["short with emoji", "long without", "long with emoji"])
+def test_tk_serves_a_long_text_with_an_emoji_itself(text, watched):
+    """Tk 8.6 asks for it from the middle of an emoji; answered by position,
+    592 of 16,799 characters went missing. Unwatched, the old note stays."""
+    import wayfinder_main
+
+    app, watch = _Window(), injector.PasteWatch()
+    app._serve_watched_clipboard = None
+    assert wayfinder_main.WayfinderApp._set_clipboard_from_worker(app, text, watch=watch)
+    assert watch.lost is not watched
+    assert app.text == (None if watched else text)

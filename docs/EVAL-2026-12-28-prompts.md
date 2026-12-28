@@ -39,12 +39,44 @@ Base (EN), the free model, on Linux's request form:
 
 1. The built-in Text and Coding lists are no longer sent to the speech model.
    They still correct a near miss in the text afterwards.
-2. A safety net for every style. If a recording heard with a prompt has far too
-   few words for its length, or more than 6 a second, it is heard once more
-   without a prompt, and the second result is kept if it is clearly fuller, or no
-   loop. On the results above it fired on exactly the 20 broken real recordings,
-   recovered all 20, and never fired on a good one. The fastest real speech in
-   the set is 5.2 words a second.
+2. A safety net for every style. If a recording heard with a prompt has less than
+   one word for every two seconds of speech in it, or more than 6 words a second,
+   it is heard once more without a prompt, and the second result is kept if it is
+   clearly fuller, or no loop. Of the 3,580 results with a prompt in these tests it
+   picks exactly the 22 broken ones. 21 of them were also run without a prompt with
+   the same settings: all 21 came back whole. The fastest real speech in the set is
+   5.2 words a second. Pauses don't count as speech, and a recording in which nothing
+   was heard is left alone: in silence Whisper invents a sentence.
+
+## The first 30 seconds of a long dictation
+
+A Windows user reported a 40 second dictation that kept only its last 12 seconds:
+the first piece, exactly 30 seconds, came back as "The". On Mac and Windows, and
+wherever the engine runs from the command line, Aura asked for text without
+timestamps up to 30 seconds, because that is up to a fifth faster.
+
+194 recordings of 30 seconds, cut from the same LibriSpeech readings (half read
+straight through, half with pauses of 1 to 2 seconds), Base (EN), the Normal
+prompt. "Lost" is a result with under 60% of the words:
+
+| Length | Lost without timestamps | Lost with timestamps |
+|---|---|---|
+| 10, 15, 20 and 25 s (776 recordings) | 17 | 10 |
+| 29 and 29.7 s (388) | 8 | 1 |
+| **30 s** (194) | **49** | **1** |
+
+- Without a prompt it still happens at 30 seconds (21 of 194), so the prompt is
+  not the cause here.
+- The engine Aura ships for Windows (whisper.cpp b4938, on the CPU) does the same:
+  10 of 14 of these recordings came back with 1 to 15 words, with timestamps all
+  14 whole.
+- Large v3 Turbo Q5 lost none of 25 either way.
+- Through the app's own code: 10 of 49 lost before, none after; with the engine run
+  from the command line 7 of 25 before, none after.
+
+Now only recordings up to 25 seconds go without timestamps. Short dictations stay
+as fast as they were; a full 30 seconds takes 0.6 instead of 0.4 seconds on the
+Mac Studio.
 
 ## Terminals
 
@@ -68,4 +100,7 @@ each, with and without a clipboard manager running:
 - The user's own Ctrl+Shift+V then puts the email on one line, unharmed (12 of
   12). Without the space and Backspace Aura presses first, the shell takes the
   next paste literally ("^[[200~").
-- 18,600 characters with accents, emoji and Japanese arrive unchanged (KWrite).
+- 17,400 characters with accents and Japanese arrive unchanged through Tk 8.6, the
+  version Aura ships, and the user's clipboard comes back. Tk 8.6 cannot cut a text
+  of more than 2,600 bytes inside an emoji, so Aura leaves such a text to Tk and does
+  not watch it.

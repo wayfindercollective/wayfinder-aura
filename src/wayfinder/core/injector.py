@@ -1826,7 +1826,12 @@ def _app_clipboard_paste(text: str, press_ctrl_v, one_line: "str | None" = None)
         give_up = time.monotonic() + _PASTE_TAKEN_WAIT_S
         while watch.asked == asked and not watch.lost:
             if time.monotonic() >= give_up:
-                raise _paste_not_taken(one_line)
+                try:
+                    not_taken = _paste_not_taken(one_line)
+                except InjectionCancelled:   # retired while Aura waited
+                    _restore_portal_clipboard(text, previous)
+                    raise
+                raise not_taken
             time.sleep(0.01)
     if previous is not None and previous != text:
         time.sleep(_PORTAL_RESTORE_AFTER_S)

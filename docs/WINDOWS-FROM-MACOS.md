@@ -64,7 +64,7 @@ retired (2026-09-30). New Windows work uses a short `win/*` branch from `main`
 
 | Mac | Windows |
 |---|---|
-| whisper-server: text only, 0.1 s readiness poll, respawn on thread change, honest missing-model message | Same (pinned b4938 accepts `no_timestamps`: ~5% faster, one line of text) |
+| whisper-server: text only, 0.1 s readiness poll, respawn on thread change, honest missing-model message | Same (pinned b4938 accepts `no_timestamps`: ~5% faster, one line of text; only up to 25 s, EVAL-2026-12-28) |
 | Never adopt an unowned whisper-server; children die with the app | Same: job object (KILL_ON_JOB_CLOSE) for whisper-server and the pill |
 | Mic before the overlay; press during the 800 ms tail starts the next dictation | Same |
 | Only licence-loadable models count as installed | Same |

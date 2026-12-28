@@ -26259,7 +26259,13 @@ class WayfinderApp(ctk.CTk):
                     if cancelled is not None and cancelled():
                         state["refused"] = True
                         return
-                    if watch is None:
+                    # Tk fetches in pieces of 4,000 bytes and Tk 8.6 counts an emoji
+                    # as two characters of 6 bytes in all, so a long text with one
+                    # cannot be cut where Tk asks: Tk serves it itself, unwatched.
+                    if watch is not None and len(text.encode("utf-8", "replace")) > 2600 and any(
+                            ch > "\uffff" for ch in text):
+                        watch.lost = True
+                    if watch is None or watch.lost:
                         self.clipboard_clear()
                         self.clipboard_append(text)
                     else:
@@ -26318,7 +26324,9 @@ class WayfinderApp(ctk.CTk):
 
         def _restore():
             try:
-                if self.clipboard_get() == pasted:
+                # Reading its own watched text back, Tk garbles a long one with accents.
+                held, watch = getattr(self, "_watched_clipboard", (None, None))
+                if (held == pasted and not watch.lost) or self.clipboard_get() == pasted:
                     self.clipboard_clear()
                     self.clipboard_append(previous)
                     self.update_idletasks()
