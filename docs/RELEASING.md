@@ -1,13 +1,13 @@
 # Releasing Wayfinder Aura
 
 Keep merging to `main`. Users choose how new they want Aura to be; releases
-follow from that with one deliberate step for customers.
+follow from that by themselves, unless someone holds a beta back.
 
 ## Channels
 
 | Channel | Who | What they get | How often |
 |---|---|---|---|
-| **Stable** (default) | customers | a beta that held up, promoted by hand | every 2–3 weeks, when there is something worth shipping |
+| **Stable** (default) | customers | a beta that held up for 5 days | every 2 weeks at most, when there is something worth shipping |
 | **Beta** | testers, friends, anyone who opts in | `main` as of last night | at most once a day, only when `main` changed |
 
 Users pick in **Settings → Updates & Diagnostics → Update channel** (config `update_channel`). An
@@ -103,6 +103,28 @@ The bold leads become the AppStream release notes (Flatpak, software
 centres) and the list shown with each beta, so write them for users.
 
 ## Promoting a beta to Stable
+
+The **Stable** workflow (`.github/workflows/stable.yml`) does this every day
+at 18:00 UTC, so a good beta never waits for someone to remember it
+(v1.3.2-beta.14 was ready on 2026-12-17 and stayed on Beta). It takes the
+newest beta that has been complete for 5 days and promotes it, unless:
+
+- **an issue labelled `blocks-stable` stands against it.** Open one for any bug
+  Stable users must not get. It holds every beta while it is open. Closed as
+  fixed, it still holds the betas that lack the fix: write "Fixed in
+  v1.3.2-beta.15" in its text, or the betas cut before it was closed count.
+  Close it as "not planned" when it was a false alarm.
+- the last Stable release is less than 14 days old;
+- the beta changes nothing a user would notice (no notes in the CHANGELOG).
+
+The run's summary in Actions → Stable says which. When it promotes, it opens
+an issue asking for the last step, the notes pull request, which the workflow's
+token may not open. If the Release build of a stable tag failed, the next run
+starts it once more, then turns red until someone looks, as it does when any
+platform's download is missing. To pause it, disable the Stable workflow in
+Actions.
+
+To ship sooner, or by hand:
 
 When to ship: the beta is **complete** (AppImage, zsync, Flatpak, the
 Windows installer and the signed Mac DMG all attached) and has been for at least **5 days**, nobody has

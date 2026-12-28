@@ -131,10 +131,11 @@ metadata. The full process is [RELEASING.md](RELEASING.md); in short:
 1. Every night the **Beta** workflow publishes `vX.Y.Z-beta.N` (a GitHub
    prerelease) from `main`, if `main` moved and its required checks passed.
    Only users who chose Beta (Settings → Updates & Diagnostics → Update channel) are offered it.
-2. A beta that has held up for at least 5 days is promoted with
-   `scripts/release/promote.py`: it tags `vX.Y.Z` on exactly the beta's code.
-   For Linux, build and test that commit with
-   `scripts/ci/build-flatpak-on-mini-inf.sh` and sign off hands-on first.
+2. The **Stable** workflow promotes a beta that has held up for 5 days, unless
+   an issue labelled `blocks-stable` stands against it
+   (`scripts/release/promote.py`): it tags `vX.Y.Z` on exactly the beta's code.
+   The 5 days are the time for hands-on checks (for Linux: build that commit
+   with `scripts/ci/build-flatpak-on-mini-inf.sh`); label what fails.
 3. The tag workflow builds the packages and publishes the GitHub Release.
 4. Direct-install users are notified in-app. Stable installs follow stable
    releases; Beta (and beta builds that never chose) also follow betas.

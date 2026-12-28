@@ -1,0 +1,55 @@
+name: Stable
+
+# Moves a beta that has held up to Stable, so nobody has to remember to
+# (docs/RELEASING.md). Every day scripts/release/promote.py --auto takes the
+# newest beta that has had every download for 5 days and ships exactly that
+# code, unless an issue labelled "blocks-stable" stands against it, the last
+# Stable is under 14 days old, or it changes nothing a user would notice.
+# The run's summary says which.
+
+on:
+  schedule:
+    - cron: "0 18 * * *" # 18:00 UTC: midday in the US, when someone is around
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only say what would happen"
+        type: boolean
+        default: false
+
+concurrency:
+  group: aura-stable
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  promote:
+    name: Promote to Stable
+    runs-on: [self-hosted, Linux, X64, aura-linux]
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the stable tag (never main)
+      actions: write  # start the Release workflow on the new tag
+      issues: write   # read blockers, and ask for the notes pull request
+    env:
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/release/promote.py --auto ${{ inputs.dry_run && '--dry-run' || '' }}

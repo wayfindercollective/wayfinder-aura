@@ -426,12 +426,148 @@ class TestPromote:
         assert missing == []  # the watcher's DMG name is the one promote requires
 
 
+class TestStableByItself:
+    """The daily run ships a soaked beta unless something stands against it."""
+    from datetime import datetime as _dt, timezone as _tz
+    CUT = _dt(2026, 12, 25, 15, tzinfo=_tz.utc)
+    NOW = _dt(2026, 12, 30, 18, tzinfo=_tz.utc)
+    NOTES = "### Fixed\n\n- **Words stay.** All of them.\n"
+    STABLE = {"tag_name": "v1.3.1", "published_at": "2026-10-23T12:00:00Z"}
+
+    def _wait(self, beta="v1.3.2-beta.15", notes=NOTES, issues=(), stable=STABLE):
+        import promote
+        return promote.reason_to_wait(beta, notes, list(issues), self.CUT, stable, self.NOW)
+
+    @staticmethod
+    def _issue(state="open", closed=None, reason=None):
+        return {"number": 7, "title": "Words go missing", "state": state,
+                "closed_at": closed, "state_reason": reason}
+
+    def test_a_beta_with_nothing_against_it_goes_out(self):
+        assert self._wait() is None
+        assert self._wait(stable=None) is None
+
+    def test_an_open_blocker_holds_it(self):
+        assert "#7 Words go missing" in self._wait(issues=[self._issue()])
+
+    def test_a_blocker_fixed_after_the_beta_was_cut_holds_it(self):
+        """The fix is in a newer beta: this one still has the bug."""
+        assert self._wait(issues=[self._issue("closed", "2026-12-27T10:00:00Z", "completed")])
+        assert self._wait(issues=[self._issue("closed", "2026-12-24T10:00:00Z", "completed")]) is None
+
+    @pytest.mark.parametrize("beta, held", [("v1.3.2-beta.9", True), ("v1.3.2-beta.14", True),
+                                            ("v1.3.2-beta.15", False), ("v1.4.0-beta.1", False)])
+    def test_a_blocker_that_names_the_beta_with_its_fix_holds_only_older_ones(self, beta, held):
+        """Written down after the fix, as v1.3.2-beta.14's lost words were."""
+        issue = self._issue("closed", "2026-12-28T10:00:00Z", "completed")
+        issue["body"] = "Words go missing.\n\nFixed in v1.3.2-beta.15 (#100)."
+        assert bool(self._wait(beta=beta, issues=[issue])) is held
+        assert self._wait(beta=beta, issues=[{**issue, "state": "open"}])
+
+    def test_a_false_alarm_does_not_hold_it(self):
+        assert self._wait(issues=[self._issue("closed", "2026-12-27T10:00:00Z", "not_planned")]) is None
+
+    def test_stable_moves_at_most_every_two_weeks_and_only_forward(self):
+        recent = {"tag_name": "v1.3.1", "published_at": "2026-12-20T12:00:00Z"}
+        assert "less than 14 days" in self._wait(stable=recent)
+        shipped = {"tag_name": "v1.3.2", "published_at": "2026-10-23T12:00:00Z"}
+        assert "no newer beta" in self._wait(stable=shipped)
+
+    def test_a_beta_with_nothing_to_tell_stays(self):
+        assert "nothing a user would notice" in self._wait(notes="### Fixed\n")
+
+    def test_the_newest_published_stable_counts(self):
+        import promote
+        listing = [{"tag_name": t, "draft": d} for t, d in (
+            ("v1.3.2-beta.15", False), ("v1.3.1", False), ("v1.4.0", True), ("v1.10.0", False), ("mac", False))]
+        assert promote.newest_stable(listing)["tag_name"] == "v1.10.0"
+        assert promote.newest_stable([]) is None
+
+    def test_the_daily_run_ships_the_beta_and_starts_its_build(self, tmp_path, monkeypatch):
+        """Against a real git remote: the tag holds the beta's code and notes."""
+        import promote
+        remote, work = tmp_path / "remote.git", tmp_path / "work"
+
+        def git(*args, cwd=work):
+            return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+        for name, value in (("NAME", "t"), ("EMAIL", "t@example.com")):
+            monkeypatch.setenv(f"GIT_AUTHOR_{name}", value)
+            monkeypatch.setenv(f"GIT_COMMITTER_{name}", value)
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(work)], check=True)
+        for relative in [r for r, _ in versioning.VERSION_FILES] + [versioning.METAINFO]:
+            (work / relative).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(REPO / relative, work / relative)
+        (work / versioning.CHANGELOG).write_text(CHANGELOG, encoding="utf-8")
+        git("remote", "add", "origin", str(remote))
+        git("add", "-A")
+        git("commit", "-qm", "main")
+        base = git("rev-parse", "HEAD")
+        git("tag", "-a", "v1.3.1", "-m", "stable")
+        git("commit", "-q", "--allow-empty", "-m", "release: 1.3.2-beta.15")
+        git("tag", "-a", "v1.3.2-beta.15", "-m", f"Wayfinder Aura {cut_beta.AUTOMATED_MARK}{base})")
+        git("reset", "-q", "--hard", base)
+        git("push", "-q", "origin", "main", "--tags")
+
+        beta = TestPromote._release("v1.3.2-beta.15")
+        stable = TestPromote._release("v1.3.1")
+        asked, issues, real_run = [], [], promote.run
+
+        def run(*args, cwd=work):
+            if args[0] != "gh":
+                return real_run(*args, cwd=cwd)
+            asked.append(args)
+            if "/releases" in args[2]:
+                return json.dumps([beta, stable])
+            return json.dumps(issues) if "/issues" in args[2] else "[]"
+
+        monkeypatch.setattr(promote, "run", run)
+        monkeypatch.setattr(promote, "automated_betas", lambda: {"v1.3.2-beta.15"})
+        monkeypatch.setattr(promote, "release_for", lambda repo, tag: stable)
+        monkeypatch.setattr(promote, "resume_unfinished", lambda repo, tag, dry: False)
+        monkeypatch.setattr(sys, "argv", ["promote.py", "--auto"])
+
+        issues.append(self._issue())
+        assert promote.main() == 0
+        assert not git("ls-remote", "origin", "refs/tags/v1.3.2")
+
+        issues.clear()
+        assert promote.main() == 0
+        assert git("ls-remote", "origin", "refs/tags/v1.3.2")
+        assert git("rev-parse", "v1.3.2^{commit}^") == base
+        assert "## [1.3.2]" in git("show", f"v1.3.2:{versioning.CHANGELOG}")
+        assert git("rev-parse", "origin/main") == base   # main is never written
+        started = [a for a in asked if a[1:3] == ("workflow", "run")]
+        assert [a[-1] for a in started] == ["v1.3.2"]
+        assert [a[1] for a in asked].count("issue") == 1
+        assert not [a for a in asked if a[1:3] == ("pr", "create")]
+
+    def test_a_stable_release_whose_build_failed_twice_turns_the_run_red(self, monkeypatch):
+        import promote
+        monkeypatch.setattr(promote, "run", lambda *a, **k: "v1.3.1\nv1.3.2" if a[1] == "tag" else "[]")
+        monkeypatch.setattr(promote, "automated_betas", set)
+        monkeypatch.setattr(promote, "release_for", lambda repo, tag: None)
+        monkeypatch.setattr(sys, "argv", ["promote.py", "--auto"])
+        monkeypatch.setattr(promote, "resume_unfinished", lambda repo, tag, dry: tag != "v1.3.2")
+        assert promote.main() == 1
+        monkeypatch.setattr(promote, "resume_unfinished", lambda repo, tag, dry: tag == "v1.3.2")
+        assert promote.main() == 0   # its build was started again
+
+
 class TestWorkflows:
     def test_beta_workflow_runs_the_script_on_aura_hardware(self):
         text = (REPO / ".github" / "workflows" / "beta.yml").read_text(encoding="utf-8")
         assert "runs-on: [self-hosted, Linux, X64, aura-linux]" in text
         assert "python scripts/release/cut_beta.py" in text
         assert "contents: write" in text and "actions: write" in text
+        assert "schedule:" in text and "workflow_dispatch:" in text
+
+    def test_stable_workflow_runs_every_day_and_can_start_the_release(self):
+        text = (REPO / ".github" / "workflows" / "stable.yml").read_text(encoding="utf-8")
+        assert "runs-on: [self-hosted, Linux, X64, aura-linux]" in text
+        assert "python scripts/release/promote.py --auto" in text
+        assert "contents: write" in text and "actions: write" in text and "issues: write" in text
         assert "schedule:" in text and "workflow_dispatch:" in text
 
     def test_apt_in_the_release_container_never_waits_for_an_answer(self):
