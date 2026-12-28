@@ -30,6 +30,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **KDE: dictating into Slack no longer signs you out.** Before typing, Aura
+  taps Ctrl, Alt and Meta to clear a stuck key. Slack and other Electron apps
+  took the Alt tap as "open the menu bar", so the first letters picked a menu
+  item, sometimes Sign Out, and were missing from the message.
 - **The Text and Coding styles no longer lose your message.** Aura sent the
   speech engine a long word list with these two styles. Now and then the engine
   then stopped after one word of a whole message, or repeated one phrase to the

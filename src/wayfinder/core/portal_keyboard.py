@@ -840,23 +840,24 @@ class PortalKeyboard:
     def clear_modifiers(self) -> None:
         """Take off modifiers KDE still counts as held although no key is down.
 
-        Alt and Meta go inside Ctrl: tapped alone they open a menu or the
-        launcher. No Shift, which with Ctrl or Alt can switch the layout.
+        Meta goes inside Alt, and both inside Ctrl: tapped alone they open a
+        menu or the launcher. Ctrl around Alt is not enough: Electron apps
+        (Slack) open their menu bar whenever no other key comes between Alt's
+        press and release, and the text then picked "Sign Out" from the menu.
+        No Shift, which with Ctrl or Alt can switch the layout.
         """
-        with self._type_lock:
-            self._key(KEY_LEFTCTRL, True)
+        def hold(code, *inside):
+            self._key(code, True)
             try:
                 time.sleep(MODIFIER_SETTLE_S)
-                for code in (KEY_LEFTALT, KEY_LEFTMETA):
-                    self._key(code, True)
-                    try:
-                        time.sleep(MODIFIER_SETTLE_S)
-                    finally:
-                        self._key(code, False)
-                    time.sleep(MODIFIER_SETTLE_S)
-            finally:
-                self._key(KEY_LEFTCTRL, False)
+                if inside:
+                    hold(*inside)
+            finally:   # each key comes up again, also when an inner one failed
+                self._key(code, False)
             time.sleep(MODIFIER_SETTLE_S)
+
+        with self._type_lock:
+            hold(KEY_LEFTCTRL, KEY_LEFTALT, KEY_LEFTMETA)
 
     def press_keys(self, combo: str, hold_s: float = 0.0,
                    layout: Optional[X11Layout] = None) -> None:
