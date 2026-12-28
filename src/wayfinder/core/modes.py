@@ -208,7 +208,7 @@ _NAME_ENDS = frozenset(   # a spoken name ends before one of these ("at" is not 
 # These end one too, but may open it: "is loading user".
 _NAME_VERBS = frozenset("is are was were has have does returns return".split())
 # "camel case now", "snake case last week": the sentence goes on, no name follows.
-_WHEN_RE = re.compile(r"first$|(?:last|next) (?:week|month|year|night|time|sprint)\b|"
+_WHEN_RE = re.compile(r"(?:last|next) (?:week|month|year|night|time|sprint)\b|"
                       r"(?:now|again|since|like|yesterday|today|only|too|also|later|soon|this)\b", re.IGNORECASE)
 _CASES = {
     "camel": lambda w: w[0].lower() + "".join(x.capitalize() for x in w[1:]),
@@ -222,7 +222,7 @@ _CASE_RE = re.compile(r"\b(camel|pascal|snake|kebab)[ -]?case (?=[a-z0-9])", re.
 # "rename X to" is that only when X is a typed name ("maxRetries", "max_retries"):
 # "rename the files to kebab case using a script" goes on with almost any word.
 _NAMED_RE = re.compile(
-    r"(?:\b(?:variable|function|method|class|column|field|property|prop|parameter|argument|constant|"
+    r"(?:\b(?<!each )(?<!every )(?:variable|function|method|class|column|field|property|prop|parameter|argument|constant|"
     r"component|hook|type|interface|table|key|index(?:es)?(?: on)?|called|(?<!are )named|"
     r"(?:call|name) (?:it|this|that)|renam\w+)"
     r"|\brenam\w+ (?:\w+ ){0,2}\w*(?:[_-]|(?-i:[a-z][A-Z]))\w* to) $", re.IGNORECASE)
@@ -238,11 +238,10 @@ def _apply_cases(text: str) -> str:
         match = _CASE_RE.search(text, at)
         if not match:
             return "".join(out) + text[at:]
-        words, end, verb = [], match.end(), False
+        words, end = [], match.end()
         for word in _WORD_RE.finditer(text, match.end()):
-            verb = bool(words) and word[1].lower() in _NAME_VERBS
             if (word.start() != end or len(words) == _MAX_NAME_WORDS or word[1].lower() in _NAME_ENDS
-                    or verb):
+                    or words and word[1].lower() in _NAME_VERBS):
                 break
             words.append(word[1])
             if word[2] or not word[3]:
@@ -250,9 +249,8 @@ def _apply_cases(text: str) -> str:
                 break
             end = word.end()
         before = "".join(out) + text[at:match.start()]
-        # "camel case user has access": the name may be "user" or all of it.
-        if (not words or verb and len(words) == 1
-                or words[0].lower() in _ABOUT_NAMES or _WHEN_RE.match(" ".join(words))
+        # One word is no name to join: "rename snake case files", "camel case user has access".
+        if (len(words) < 2 or words[0].lower() in _ABOUT_NAMES or _WHEN_RE.match(" ".join(words))
                 or not _NAMED_RE.search(before)):
             out.append(text[at:match.end()])
             at = match.end()
