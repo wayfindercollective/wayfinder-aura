@@ -14,6 +14,7 @@ Platform dispatch:
 import contextlib
 import ctypes
 import os
+import re
 import string
 import subprocess
 import shutil
@@ -1711,7 +1712,7 @@ def prime_wayland_injection() -> "tuple[bool, str]":
 # CLIPBOARD (the Flatpak has no clipboard tools) and KWin hands it to Wayland
 # apps; then the portal presses Ctrl+V. The app registers the clipboard hooks.
 _PORTAL_CLIPBOARD_WRITE = None   # Callable[[str], bool], set by the app
-_PORTAL_CLIPBOARD_READ = None    # Callable[[], "str | None"], set by the app
+_PORTAL_CLIPBOARD_READ = None    # Callable[[kind], "str | None"], set by the app
 # Callable[[str, str], None]: put ``previous`` back only if the clipboard still
 # holds ``pasted``, compared and written in one step on the app's Tk thread.
 _PORTAL_CLIPBOARD_RESTORE = None
@@ -1894,7 +1895,7 @@ def _clipboard_write_linux(text: str, *, restoring: bool = False) -> None:
 def _clipboard_read_linux() -> "str | None":
     """Best-effort read of the session clipboard (for restore after paste)."""
     for cmd in (
-        ["wl-paste", "--no-newline"],
+        ["wl-paste", "--no-newline", "--type", "text"],   # never a picture's bytes
         ["xclip", "-selection", "clipboard", "-o"],
         ["xsel", "--clipboard", "--output"],
     ):
@@ -2119,23 +2120,48 @@ def _app_clipboard_reaches(tool: str) -> bool:
         shutil.which(name) for name in ("wl-copy", "xclip", "xsel"))
 
 
-_TERMINAL_NAMES = ("term", "konsole", "kitty", "alacritty", "tilix", "guake", "yakuake", "ptyxis",
-                   "ghostty", "gnome.console", "warp", "rxvt")
+# By window class (Linux), program (Windows) or bundle id (Mac), never by title.
+_TERMINAL_RE = re.compile(
+    r"term(?:inal|inator)?\d*\b|\bterm|konsole|\bkitty\b|alacritty|tilix|guake|yakuake|ptyxis|ghostty|"
+    r"gnome\.console|\bkgx\b|\bwarp\b|rxvt|^foot(?:client)?$|^st(?:-256color)?$|mintty|^cmd\.exe$|"
+    r"powershell|pwsh|conhost|\bhyper\b", re.IGNORECASE)
 
 
-def _focused_on_a_terminal() -> bool:
-    """Linux: whether the focused window is known to be a terminal.
-
-    Ctrl+V does nothing in most terminals, so a paste there would lose the
-    dictation. Only X11 says which app has the focus; a native Wayland window
-    is unknown and counts as no.
-    """
+def _front_app() -> str:
+    """What the app in front calls itself, "" when unknown (a native Wayland window)."""
     try:
-        from .linux_game_chat import frontmost_app
-        name = (frontmost_app()[1] or "").lower()
+        if sys.platform == "darwin":
+            from .macos_game_chat import frontmost_app
+        elif sys.platform == "win32":
+            from .windows_game_chat import frontmost_app
+        else:
+            from .linux_game_chat import frontmost_app
+        return str(frontmost_app()[1] or "")
+    except Exception:
+        return ""
+
+
+def _something_else_is_copied() -> bool:
+    """Linux: whether the clipboard holds a picture or files. A paste through the
+    clipboard could only put plain text back."""
+    from ..utils.platform import get_text_injector
+
+    kinds = ""
+    try:
+        if _app_clipboard_reaches(get_text_injector()):
+            kinds = _PORTAL_CLIPBOARD_READ("TARGETS") or ""
+        else:
+            for cmd in (["wl-paste", "--list-types"],
+                        ["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"]):
+                if shutil.which(cmd[0]):
+                    kinds = subprocess.run(cmd, capture_output=True, text=True, timeout=5).stdout
+                    break
     except Exception:
         return False
-    return any(part in name for part in _TERMINAL_NAMES)
+    names = kinds.split()
+    text = any(name in ("STRING", "UTF8_STRING", "TEXT") or name.startswith("text/plain")
+               for name in names)
+    return "text/uri-list" in names or (not text and any("/" in name for name in names))
 
 
 def inject_text_with_line_breaks(
@@ -2144,27 +2170,42 @@ def inject_text_with_line_breaks(
     typing_speed: str = "instant",
     target_window: "str | None" = None,
     cancelled=None,
-) -> None:
+) -> str:
     """Insert text whose line breaks matter (Email), always as a paste.
 
     A pasted line break is only a line break. A typed one is the Enter key,
     which sends half an email in a chat box, so *flat_text* (the same words on
-    one line) is what gets typed when the paste fails.
+    one line) goes out where a paste is not possible. Terminals get it too: they
+    run what a line break ends, and on Linux most ignore Ctrl+V.
+    Returns what the user should know about the way it went, or "".
     """
     with cancellable(cancelled):
+        front = _front_app()
+        if _TERMINAL_RE.search(front):
+            text = flat_text
         if sys.platform == "darwin":
             _inject_text_pyautogui(text, "instant", cancelled)   # paste is its only route
-            return
-        if sys.platform != "win32" and _focused_on_a_terminal():
-            _inject_text_type_linux(flat_text, typing_speed, target_window)
-            return
+            return ""
+        note = ""
+        if sys.platform != "win32":
+            if text == flat_text:
+                _inject_text_type_linux(flat_text, typing_speed, target_window)
+                return ""
+            if _something_else_is_copied():
+                _inject_text_type_linux(flat_text, typing_speed, target_window)
+                return ("Email typed on one line: pasting it would have replaced the picture or "
+                        "files you copied")
+            if not front:
+                note = ("Email pasted. If nothing appeared, that window takes no paste (most "
+                        "terminals): press Copy on the Dictate tab")
         try:
             if sys.platform == "win32":
                 from .injector_windows import inject_text_paste_windows
-                inject_text_paste_windows(text, cancelled)
+                # Classic Windows text boxes show a bare line feed as nothing.
+                inject_text_paste_windows(text.replace("\n", "\r\n"), cancelled)
             else:
                 _inject_text_clipboard_paste(text, cancelled)
-            return
+            return note
         except InjectionError as e:
             _refuse_if_cancelled(cancelled)
             if getattr(e, "uncertain_delivery", False):
@@ -2174,6 +2215,7 @@ def inject_text_with_line_breaks(
             inject_text_windows(flat_text, typing_speed)
         else:
             _inject_text_type_linux(flat_text, typing_speed, target_window)
+        return ""
 
 
 def _inject_text_type_linux(

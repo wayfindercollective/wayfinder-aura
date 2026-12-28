@@ -564,7 +564,7 @@ STYLE_LABELS = {
     "personal": "Personal",
 }
 
-# Names scripts can use for a style ("wayfinder-aura style:email"). The ids that
+# Names scripts can send to the control socket ("style:email"). The ids that
 # older scripts and configs hold keep working.
 STYLE_ALIASES = {"normal": "minimal", "email": "professional", "text": "casual", "coding": "dev"}
 
@@ -26598,6 +26598,8 @@ class WayfinderApp(ctk.CTk):
                 if sent:
                     self.event_queue.put((EventType.INJECTION_DONE, (None, gen)))
                     return
+                if sent is None:
+                    laid_out = ""   # a game all the same: its chat takes one line
 
             # Phase 3.2: optional desktop clipboard paste when focus already drifted
             # and the type backend cannot retarget (Wayland ydotool/wtype). Off by
@@ -26621,12 +26623,14 @@ class WayfinderApp(ctk.CTk):
                 inject_text_clipboard_paste(text, cancelled=retired)
             elif laid_out and not in_game_mode:
                 from wayfinder.core.injector import inject_text_with_line_breaks
-                inject_text_with_line_breaks(
+                note = inject_text_with_line_breaks(
                     laid_out, text,
                     typing_speed=str(self.config.get("typing_speed", "instant")),
                     target_window=fallback_target,
                     cancelled=retired,
                 )
+                if note:
+                    self.log(f"✉ {note}")
             else:
                 inject_text(
                     text,
@@ -26776,15 +26780,16 @@ class WayfinderApp(ctk.CTk):
             raise InjectionCancelled("the dictation was retired: nothing injected")
         return state["ok"]
 
-    def _get_clipboard_from_worker(self, timeout: float = 1.0) -> "str | None":
+    def _get_clipboard_from_worker(self, kind: str = "", timeout: float = 1.0) -> "str | None":
         """The clipboard's text, read on the Tk thread (None if empty or not
-        text): what the portal paste puts back after Ctrl+V."""
+        text): what the portal paste puts back after Ctrl+V. *kind* asks for
+        something else, such as "TARGETS": the list of what it holds."""
         done = threading.Event()
         value = [None]
 
         def _get():
             try:
-                value[0] = self.clipboard_get()
+                value[0] = self.clipboard_get(**({"type": kind} if kind else {}))
             except Exception:
                 pass
             finally:
@@ -26824,8 +26829,9 @@ class WayfinderApp(ctk.CTk):
         done.wait(timeout)
         return restored[0]
 
-    def _inject_into_game_chat(self, text: str, gen=None) -> bool:
-        """Gamer mode: dictate into a supported game's chat. False = not a game.
+    def _inject_into_game_chat(self, text: str, gen=None) -> "bool | None":
+        """Gamer mode: dictate into a supported game's chat. False = not a game,
+        None = a game that gets the normal delivery.
 
         Runs on the injection worker. Raises (-> INJECTION_ERROR) if the game
         left the foreground mid-send; the text stays on the Dictate tab.
@@ -26853,13 +26859,14 @@ class WayfinderApp(ctk.CTk):
                 if linux and not steam_game:
                     self.log(f"🎮 {app}: {reason} Aura hasn't been "
                              "tested with; typing as usual. See the Games tab.")
-                    return False
+                    return None
                 self.log(f"🎮 {app}: {reason} Aura hasn't been tested "
                          "with; pasting normally. See the Games tab.")
                 if IS_WINDOWS and not IS_MACOS:
                     return self._windows_game_paste_only(text)
                 if linux:
                     return self._linux_game_paste_only(text, pid, gen)
+                return None
             return False
         if profile.caution:
             # Not recommended, but not restricted: the normal paste, with a heads-up.
@@ -26869,7 +26876,7 @@ class WayfinderApp(ctk.CTk):
                 return self._windows_game_paste_only(text)
             if _IS_LINUX and not IS_MACOS:
                 return self._linux_game_paste_only(text, pid, gen)
-            return False
+            return None
         send = bool(self.config.get("game_chat_send", True)) and profile.auto_send
         typed = profile.key in getattr(game_chat, "TYPE_PROFILES", ())
         if typed:

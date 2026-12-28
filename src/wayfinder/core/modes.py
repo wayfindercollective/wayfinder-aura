@@ -177,18 +177,33 @@ _FLAGS = ("save dev", "save exact", "dry run", "no verify", "no cache", "no edit
           "force with lease", "set upstream", "allow empty", "ignore scripts", "legacy peer deps",
           "frozen lockfile", "skip tests", "log level", "max old space size", "no install",
           "watch all", "update snapshots", "update snapshot", "release notes")
+_COMMANDS = (r"git (?:add|branch|clean|commit|diff|fetch|log|rebase|stash)|"
+             r"(?:docker|podman) (?:exec|images|logs|ps|run)|grep|ls|ps|sed|ssh|uname")
+# "the dot json file", "all dot py files": the dot opens the word, it does not
+# join two ("package dot json").
+_DOT_OPENERS = ("the|a|an|my|our|your|his|her|their|this|that|these|those|its|in|to|from|of|for|with|"
+                "and|or|all|any|every|each|no|both|some|new|old|add|find|ignore|delete|remove")
+
 # After one of these, "slash" starts a path ("goes to slash home"); otherwise it
 # joins two parts ("source slash components").
 _PATH_OPENERS = frozenset(
-    "a an the to at is of in on from for and or into onto under with by goes hit hits call calls "
-    "called open opens visit visits route path endpoint url run runs use uses type via should be "
-    "returns return instead then".split())
-# "a slash at the budget", "slash the price": the word, not the character.
-_SLASH = r"slash (?!(?:at|the|a|an|in|of|on|to|and|through|my|our|your|his|her|their|this|that|it)\b)(?=\w)"
-# A spoken name ends before one of these. "at" is not one: "created at" is a column.
-_NAME_ENDS = frozenset(
+    "a an the to at is of in on from for and or into onto under with by goes go hit hits call calls "
+    "called open opens visit visits route path endpoint url page run runs use uses type via should be "
+    "get post put patch fetch add remove delete create check see returns return instead then".split())
+_SLASH_RE = re.compile(
+    r"\b(forward[ -])?slash (?=(?!(?:at|the|a|an|in|of|on|or|to|and|through|my|our|your|his|her|their|this|"
+    r"that|it)\b)(\w+)(?: (\w+))?)", re.IGNORECASE)
+# "we need to slash costs", "slash build times": the verb.
+_SLASHERS = frozenset("we you they i us let's lets can could will would must might may please just also "
+                      "not".split())
+_WANTS = frozenset("need needs want wants have has going trying us how able ways way plan plans help helps "
+                   "order managed hope hoping".split())
+_SLASHED = frozenset("cost costs price prices budget budgets spending expenses times time fees bills taxes "
+                     "rates usage latency jobs".split())
+
+_NAME_ENDS = frozenset(   # a spoken name ends before one of these ("at" is not one: "created at")
     "to in on and or with everywhere from for as into instead then of but so when where which that "
-    "because across please inside".split())
+    "because across please inside before after here not than".split())
 _CASES = {
     "camel": lambda w: w[0].lower() + "".join(x.capitalize() for x in w[1:]),
     "pascal": lambda w: "".join(x.capitalize() for x in w),
@@ -196,6 +211,14 @@ _CASES = {
     "kebab": lambda w: "-".join(x.lower() for x in w),
 }
 _CASE_RE = re.compile(r"\b(camel|pascal|snake|kebab)[ -]?case (?=[a-z0-9])", re.IGNORECASE)
+# "use snake case for the columns" is about names, "the column snake case created
+# at" is one: a style only turns into a name right after something that has a name.
+_NAMED_RE = re.compile(
+    r"(?:\b(?:variable|function|method|class|column|field|property|prop|parameter|argument|constant|"
+    r"component|hook|type|interface|table|key|index(?:es)?(?: on)?|called|named|(?:call|name) (?:it|this|that))"
+    r"|\brenam\w+|\brenam\w+\b[^.!?]*\bto) $", re.IGNORECASE)
+_ABOUT_NAMES = frozenset("name names key keys style styles naming convention conventions variables fields "
+                         "columns identifiers properties".split())
 _WORD_RE = re.compile(r"([A-Za-z0-9]+)([^\sA-Za-z0-9]*)(\s*)")
 _MAX_NAME_WORDS = 5
 
@@ -208,15 +231,15 @@ def _apply_cases(text: str) -> str:
             return "".join(out) + text[at:]
         words, end = [], match.end()
         for word in _WORD_RE.finditer(text, match.end()):
-            if word.start() != end or len(words) == _MAX_NAME_WORDS or (
-                    words and word[1].lower() in _NAME_ENDS):
+            if word.start() != end or len(words) == _MAX_NAME_WORDS or word[1].lower() in _NAME_ENDS:
                 break
             words.append(word[1])
             if word[2] or not word[3]:
                 end = word.end(1)
                 break
             end = word.end()
-        if not words:
+        before = "".join(out) + text[at:match.start()]
+        if not words or words[0].lower() in _ABOUT_NAMES or not _NAMED_RE.search(before):
             out.append(text[at:match.end()])
             at = match.end()
             continue
@@ -233,29 +256,49 @@ def _join_file_name(match) -> str:
     return f"{match[1]} {_CASES[style](words)}.{match[3]}"
 
 
+def _apply_slashes(text: str) -> str:
+    """"goes to slash home" -> /home, "source slash components" -> source/components."""
+    text = re.sub(r"\band slash or\b", "and/or", text, flags=re.IGNORECASE)
+    out, at = "", 0
+    for match in _SLASH_RE.finditer(text):
+        out += text[at:match.start()]
+        at = match.end()
+        earlier, last = (["", ""] + re.findall(r"[\w']+|[.?!:]", out[-60:].lower()))[-2:]
+        named, after = match[1], {match[2].lower(), (match[3] or "").lower()}
+        in_path = re.search(r"/\w+ $", out)
+        starts = not in_path and (not last or last in ".?!:" or last in _PATH_OPENERS)
+        if last == "back" or not named and (
+                last in _SLASHERS or last == "should" and earlier in _SLASHERS
+                or last == "to" and earlier in _WANTS or starts and after & _SLASHED):
+            out += match[0]
+            continue
+        out = (out if starts else out.rstrip(" ,")) + "/"
+    return out + text[at:]
+
+
 def spoken_to_typed(text: str) -> str:
     """Coding: symbols and names said aloud become the characters they stand for."""
     for flag in _FLAGS:
         text = re.sub(r"\bdash[ -]dash[ -]" + flag.replace(" ", "[ -]") + r"\b",
                       "--" + flag.replace(" ", "-"), text, flags=re.IGNORECASE)
     text = re.sub(r"\bdash[ -]dash[ -](?=\w)", "--", text, flags=re.IGNORECASE)
-    text = re.sub(r"(?<=\w) dash (?=[A-Za-z]\b)", " -", text)
-    text = re.sub(rf"\b(the|a|my|our|your|in|to|from|and) dot (?=({_DOTFILES})\b)", r"\1 .", text,
+    # "dash m" is a flag. "dash a" and "dash i" are one only after a command, or when
+    # nothing follows that they could belong to ("it works dash a bit slowly").
+    text = re.sub(rf"\b({_COMMANDS}) dash (?=[ai]\b)", r"\1 -", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?<=\w) dash (?=(?![ai]\b)[A-Za-z]\b|[ai](?:[.,;:!?]|$| (?:dash|and|then|to|or)\b))",
+                  " -", text, flags=re.IGNORECASE)
+    text = re.sub(rf"\bdot (?=(?:{_DOTFILES})\b)", ".", text, flags=re.IGNORECASE)
+    text = re.sub(rf"(^|[.?!:] |\b(?:{_DOT_OPENERS}) )dot (?=(?:{_EXTENSIONS})\b)", r"\1.", text,
                   flags=re.IGNORECASE)
     # "checkout dot spec dot ts": every dot before the extension belongs to the name.
     text = re.sub(rf"\w+(?: dot \w+)* dot (?:{_EXTENSIONS})\b",
                   lambda m: re.sub(r" dot ", ".", m[0], flags=re.IGNORECASE), text,
                   flags=re.IGNORECASE)
-    # A new file is named in full after "called", so its words can be joined the
-    # way that language names files. Elsewhere the name's start is a guess.
-    text = re.sub(rf"\b(called|named) ((?:\w+ ){{1,3}}\w+)\.({_EXTENSIONS})\b", _join_file_name,
+    # A new file is named in full after "file called", so its words can be joined
+    # the way that language names files. Elsewhere the name's start is a guess.
+    text = re.sub(rf"\b(file (?:called|named)) ((?:\w+ ){{1,3}}\w+)\.({_EXTENSIONS})\b", _join_file_name,
                   text, flags=re.IGNORECASE)
-    text = re.sub(rf"\b(\w+),? {_SLASH}",
-                  lambda m: m[1] + (" /" if m[1].lower() in _PATH_OPENERS else "/"), text,
-                  flags=re.IGNORECASE)
-    text = re.sub(rf"(/\w+) {_SLASH}", r"\1/", text, flags=re.IGNORECASE)
-    text = re.sub(rf"^{_SLASH}", "/", text, flags=re.IGNORECASE)
-    return _apply_cases(text)
+    return _apply_cases(_apply_slashes(text))
 
 
 def prepare(mode: str, text: str, english: bool = True) -> str:
@@ -278,9 +321,10 @@ def extract(generated: str) -> str:
 
 
 _GREETING_RE = re.compile(
-    r"^((?i:hi|hey|hello|dear|good (?:morning|afternoon|evening))"
+    r"^((?i:hi|hey|hello|dear|good (?:morning|afternoon|evening)),?"
     r"(?: (?i:mr|mrs|ms|dr|prof)\.| [A-Z][\w'-]*| (?:and|all|team|everyone|everybody|folks|both|there|"
-    r"guys|again|hiring|manager|sir|madam|or)\b){0,5}),\s+(?=\S)")
+    r"guys|again|hiring|manager|sir|madam|or)\b){0,5}"
+    r"(?:(?:, [A-Z][\w'-]*)*,? and [A-Z][\w'-]*)?),\s+(?=\S)")
 _SIGN_OFF_RE = re.compile(
     r"(?<=[.!?])\s+((?i:thanks|thank you|many thanks|best|cheers|regards|sincerely|love|talk soon|"
     r"speak soon|take care|see you soon|see you then|yours|yours truly|"
@@ -292,8 +336,10 @@ _SIGN_OFF_RE = re.compile(
 def _lay_out_email(text: str, english: bool) -> str:
     """The parts of an email layout that need no model: greeting and sign-off on
     their own lines with a blank line around them, and capitals on new lines."""
+    first = text.split("\n", 1)[0]
     if english:
-        text = _GREETING_RE.sub(r"\1,\n\n", text)
+        if not (first != text and first.rstrip().endswith(",") and len(first.split()) <= 6):
+            text = _GREETING_RE.sub(r"\1,\n\n", text)   # the model left it in the first line
         text = _SIGN_OFF_RE.sub(r"\n\n\1,\n\2", text)
     lines = tidy_line_breaks(text).split("\n")
     if len(lines) > 1 and lines[0].endswith(",") and len(lines[0]) <= 60 and lines[1]:
@@ -314,7 +360,7 @@ def finish(mode: str, text: str, english: bool = False) -> str:
         return _lay_out_email(text, english)
     text = " ".join(text.split())
     if mode == "text":
-        text = re.sub(r"(?<![.!?])\.$", "", text)
+        text = re.sub(r"(?<![.!?])(?<!\.\w)\.$", "", text)   # "at 5 p.m." keeps its period
     return text
 
 
@@ -332,9 +378,23 @@ _NUMBER_WORD_RE = re.compile(
     re.IGNORECASE)
 
 
+# Letters of any language. Chinese, Japanese and Thai put no spaces between
+# words, so there every character counts as one.
+_ANY_WORD_RE = re.compile(r"[\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]|"
+                          r"[^\W_\u0e00-\u0eff\u3040-\u30ff\u3400-\u9fff]+(?:'[^\W\d_]+)?")
+_NOT_RE = re.compile(r"\b(?:not|never|cannot|nicht|kein\w*|pas|jamais|nunca)\b|n't\b", re.IGNORECASE)
+
+
+def _all_words(text: str) -> List[str]:
+    return _ANY_WORD_RE.findall(text.lower().replace("\u2019", "'"))
+
+
 def _content_words(text: str) -> List[str]:
-    return [w for w in re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text.lower().replace("\u2019", "'"))
-            if w not in _LIGHT_WORDS]
+    return [w for w in _all_words(text) if w not in _LIGHT_WORDS]
+
+
+def _squashed(text: str) -> str:
+    return re.sub(r"[\W_]+", "", text.lower())
 
 
 def only_said(said: str, typed: str) -> str:
@@ -349,13 +409,15 @@ def only_said(said: str, typed: str) -> str:
     kept: List[str] = []
     for at, line in enumerate(lines):
         words = re.findall(r"[^\W\d_]+", line.lower())
-        short = 0 < len(words) <= 5
+        # A list item is content, however it is spelled now.
+        short = 0 < len(words) <= 5 and not re.match(r"\s*(?:[-*\u2022]|\d+[.)])\s", line)
         ends = line.rstrip().endswith(",")
         if short and not any(w in said_words for w in words):
             continue
         # "Hi there," or "Best," on its own line, though that word was only said elsewhere.
+        # A filler may have stood in between: "Hi, um, Sarah".
         if short and ends and not re.search(
-                r"\W+".join(map(re.escape, words)), said, re.IGNORECASE):
+                r"(?:\W+\w+){0,3}?\W+".join(map(re.escape, words)), said, re.IGNORECASE):
             continue
         following = [w for later in lines[at + 1:] for w in re.findall(r"[^\W\d_]+", later.lower())]
         if short and ends and at and following and not any(w in said_words for w in following):
@@ -384,16 +446,19 @@ def trustworthy(said: str, typed: str) -> bool:
     said_words, typed_words = _content_words(said), _content_words(typed)
     if not typed.strip():
         return False
-    if len(said_words) < 3:
-        return len(typed_words) <= len(said_words) + 2
-    squashed_said = re.sub(r"[^a-z0-9]", "", said.lower())
-    squashed_typed = re.sub(r"[^a-z0-9]", "", typed.lower())
+    squashed_said, squashed_typed = _squashed(said), _squashed(typed)
+    corrections = len(_CORRECTION_RE.findall(said))
+    if not corrections and _NOT_RE.search(said) and not _NOT_RE.search(typed):
+        return False   # "I do not want it" without the "not"
+    if len(said_words) < 3:   # "Can you do it?" must not come back as "Yes"
+        return (len(typed_words) <= len(said_words) + 2 and all(
+            w.split("'")[0] in squashed_said or _NUMBER_WORD_RE.search(said) for w in _all_words(typed)))
     # A number may change form ("fifteenth" -> 15th), so it is not counted as lost.
     lost = sum(max(0, times - squashed_typed.count(word.replace("'", "")))
                for word, times in Counter(said_words).items() if not _NUMBER_WORD_RE.search(word))
     total = len(said_words)
     allowed = max(min(total * 0.3, 6), total * 0.1)
-    allowed += min(len(_CORRECTION_RE.findall(said)) * 8, total * 0.35)
+    allowed += min(corrections * 8, total * 0.35)
     if lost > allowed:
         return False
     counted = bool(_NUMBER_WORD_RE.search(said))

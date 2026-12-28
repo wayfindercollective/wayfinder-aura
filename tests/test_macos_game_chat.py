@@ -331,7 +331,7 @@ def test_unlisted_game_pastes_normally_with_a_note(monkeypatch):
     handled, keys, clip, logs = _hook(
         monkeypatch, (5, "com.mojang.minecraftlauncher", "Minecraft"),
         ("public.app-category.games", "/Applications/Minecraft.app"), {})
-    assert handled is False  # the normal paste path takes over: no restriction
+    assert handled is None   # the normal paste path takes over: no restriction
     assert any("hasn't been tested" in line for line in logs)
 
 
@@ -345,7 +345,7 @@ def test_ordinary_app_keeps_the_normal_paste_silently(monkeypatch):
 @pytest.mark.parametrize("name", ["Old School RuneScape", "RuneLite", "League of Legends", "Black Desert"])
 def test_not_recommended_games_are_not_restricted_just_explained(monkeypatch, name):
     handled, keys, clip, logs = _hook(monkeypatch, (9, None, name), (None, None), {})
-    assert handled is False and keys == []          # normal paste, no Gamer mode keys
+    assert handled is None and keys == []           # normal paste, no Gamer mode keys
     assert any("Heads-up" in line for line in logs)
 
 

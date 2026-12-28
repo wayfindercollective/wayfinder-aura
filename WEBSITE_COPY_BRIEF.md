@@ -26,7 +26,7 @@ _Source of truth for public product copy. Keep in sync with `README.md` Free vs 
 
 ### 3. Writes like you, only cleaner
 - Normal cleanup on by default: strips um/uh instantly, no model. Ultra adds local cleanup models that tidy punctuation and match a tone
-- Output styles (Ultra): Normal, Professional, Casual, Dev, Personal
+- Output styles (Ultra): Normal, Email, Text, Coding, Personal
 - Cycle styles with Ctrl+Alt+Enter
 
 ### 4. Made for Linux

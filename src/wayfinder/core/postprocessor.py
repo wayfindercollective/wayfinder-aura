@@ -3415,6 +3415,8 @@ Cleaned text:"""
                 )
                 if served.get("stop_type") == "limit":
                     print("[Post-processing] \u26a0 generation hit the token cap")
+                    if getattr(self, "mode", None):
+                        return text   # it ran on or stopped halfway: neither is the message
                 spawned = served.get("_spawned_ngl")
                 mode = ("server-GPU" if spawned else "server-CPU") if spawned is not None \
                     else "server"

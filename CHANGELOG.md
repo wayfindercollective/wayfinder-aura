@@ -14,7 +14,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   own lines, in your own words. Text stays short and casual with no period at
   the end. Coding writes file names, paths, flags and identifiers the way you
   would type them. When you correct yourself ("Thursday, no wait, Friday"), only
-  the corrected version is typed. Your saved style carries over.
+  the corrected version is typed. Your saved style carries over. An email is
+  pasted, so its line breaks never press Enter; a terminal or a game gets it on
+  one line. Personal and Strong work as before.
 - **Email, Text and Coding also run on Qwen 3.5 2B.** They needed the larger
   Qwen3 4B before, and quietly did nothing without it.
 
