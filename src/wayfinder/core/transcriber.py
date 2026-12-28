@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 from wayfinder.config import IS_FLATPAK, free_whisper_model_fallback
+from wayfinder.core import parakeet
 from wayfinder.utils.hostexec import bundle_binary_env
 from wayfinder.utils.loopback_http import urlopen_loopback
 from wayfinder.utils.macos_ggml_env import whisper_metal_env
@@ -627,22 +628,8 @@ class WhisperCppBackend(TranscriptionBackend):
         Raises:
             TranscriptionError: If transcription fails
         """
-        if WhisperServerBackend._closed:
-            # Quit or restart: nothing starts after a terminal shutdown, its
-            # --help probe included.
-            raise TranscriptionError("Aura is shutting down")
-        # A retired dictation runs no probe or attempt, and moves nothing to
-        # the CPU (Sol mac r6).
-        abandoned_at = WhisperServerBackend.request_token()
-        WhisperServerBackend._check_not_abandoned(abandoned_at)
-
-        # Validate paths
-        if not _existing_file(self.whisper_binary):
-            raise TranscriptionError(f"whisper.cpp binary not found: {self.whisper_binary}")
-        if not Path(self.model_path).exists():
-            raise TranscriptionError(f"Model file not found: {self.model_path}")
-        if not Path(audio_path).exists():
-            raise TranscriptionError(f"Audio file not found: {audio_path}")
+        abandoned_at = self._check_start()
+        self._check_files(audio_path)
 
         # Salvage budget already spent? Bail BEFORE the (possibly 5s) --help flag probe
         # below. With a small positive budget, also CLAMP that probe to what's left so
@@ -761,12 +748,74 @@ class WhisperCppBackend(TranscriptionBackend):
             if _fb:
                 attempts.append(_fb)
 
+        result = self._run_attempts(
+            [[binary, *cmd[1:]] for binary in attempts],
+            audio_path, deadline, abandoned_at)
+
+        if result.returncode != 0:
+            raise TranscriptionError(f"whisper.cpp failed: {result.stderr}")
+
+        # Parse output - filter metadata and get transcription. Timestamps go with
+        # their line break, which leaves the text as --no-timestamps prints it.
+        output_lines = _CLI_TIMESTAMP.sub("", result.stdout).strip().split("\n")
+        text_lines = []
+
+        for line in output_lines:
+            line = line.strip()
+            if not line:
+                continue
+            # Skip whisper.cpp info lines
+            if any(
+                line.startswith(prefix)
+                for prefix in [
+                    "whisper_",
+                    "main:",
+                    "system_info:",
+                    "operator():",
+                    "log_mel_spectrogram",
+                    "ggml_",
+                    "vk_",  # Vulkan messages
+                    "cuda_",  # CUDA messages
+                ]
+            ):
+                continue
+            text_lines.append(line)
+
+        transcription = " ".join(text_lines).strip()
+        return transcription
+
+    def _check_start(self) -> int:
+        """The token this run works under; nothing starts for a closing app or a
+        retired dictation."""
+        if WhisperServerBackend._closed:
+            # Quit or restart: nothing starts after a terminal shutdown, its
+            # --help probe included.
+            raise TranscriptionError("Aura is shutting down")
+        # A retired dictation runs no probe or attempt, and moves nothing to
+        # the CPU (Sol mac r6).
+        abandoned_at = WhisperServerBackend.request_token()
+        WhisperServerBackend._check_not_abandoned(abandoned_at)
+        return abandoned_at
+
+    def _check_files(self, audio_path: str) -> None:
+        if not _existing_file(self.whisper_binary):
+            raise TranscriptionError(f"whisper.cpp binary not found: {self.whisper_binary}")
+        if not Path(self.model_path).exists():
+            raise TranscriptionError(f"Model file not found: {self.model_path}")
+        if not Path(audio_path).exists():
+            raise TranscriptionError(f"Audio file not found: {audio_path}")
+
+    def _run_attempts(self, commands: list, audio_path: str, deadline: Optional[float],
+                      abandoned_at: Optional[int]):
+        """Run the first command; on a GPU crash, hang or failure run the next
+        (the CPU) and remember that. Returns the last CompletedProcess."""
+
         def _activate_fallback(reason: str) -> None:
             # Retired mid-attempt: the failure may be the reset's (sleep), so
             # neither the CPU retry nor the memo; asked under the lock, after
             # its wait (Sol mac r12).
             delay = _schedule_gpu_retry(
-                self.whisper_binary, cpu_binary=attempts[-1],
+                self.whisper_binary, cpu_binary=commands[-1][0],
                 cancelled=lambda: (abandoned_at is not None
                                    and WhisperServerBackend._abandoned != abandoned_at))
             if delay is None:
@@ -778,9 +827,9 @@ class WhisperCppBackend(TranscriptionBackend):
 
         result = None
         full_timeout = float(self.timeout) + _extra_audio_time(audio_path)
-        for attempt_idx, binary in enumerate(attempts):
-            cmd[0] = binary
-            is_last = attempt_idx == len(attempts) - 1
+        for attempt_idx, cmd in enumerate(commands):
+            binary = cmd[0]
+            is_last = attempt_idx == len(commands) - 1
             # When a caller (the whisper-server salvage path) passes an absolute
             # deadline, clamp THIS attempt to the time left so a GPU→CPU cascade can't
             # overrun the shared recovery budget. deadline=None keeps the full timeout.
@@ -835,54 +884,25 @@ class WhisperCppBackend(TranscriptionBackend):
                 raise TranscriptionError("Aura is shutting down")
 
             if not is_last:
-                from wayfinder.utils.windows_whisper import crashed
-
-                # A crash, not an error exit: a POSIX signal, or on Windows an
-                # NTSTATUS code such as 0xC0000005 (a positive returncode).
-                died_by_signal = crashed(result.returncode)
-                vulkan_error = result.returncode != 0 and "vulkan" in (result.stderr or "").lower()
-                if died_by_signal:
-                    _activate_fallback(
-                        f"died with signal {-result.returncode}" if result.returncode < 0
-                        else f"crashed ({result.returncode & 0xFFFFFFFF:#010x})"
-                    )
-                    continue
-                if vulkan_error:
-                    _activate_fallback("failed with a Vulkan error")
+                reason = self._gpu_failure(result, cmd)
+                if reason:
+                    _activate_fallback(reason)
                     continue
             break
+        return result
 
-        if result.returncode != 0:
-            raise TranscriptionError(f"whisper.cpp failed: {result.stderr}")
+    def _gpu_failure(self, result, cmd: list) -> Optional[str]:
+        """Why a GPU attempt's result calls for the CPU, or None."""
+        from wayfinder.utils.windows_whisper import crashed
 
-        # Parse output - filter metadata and get transcription. Timestamps go with
-        # their line break, which leaves the text as --no-timestamps prints it.
-        output_lines = _CLI_TIMESTAMP.sub("", result.stdout).strip().split("\n")
-        text_lines = []
-
-        for line in output_lines:
-            line = line.strip()
-            if not line:
-                continue
-            # Skip whisper.cpp info lines
-            if any(
-                line.startswith(prefix)
-                for prefix in [
-                    "whisper_",
-                    "main:",
-                    "system_info:",
-                    "operator():",
-                    "log_mel_spectrogram",
-                    "ggml_",
-                    "vk_",  # Vulkan messages
-                    "cuda_",  # CUDA messages
-                ]
-            ):
-                continue
-            text_lines.append(line)
-
-        transcription = " ".join(text_lines).strip()
-        return transcription
+        # A crash, not an error exit: a POSIX signal, or on Windows an
+        # NTSTATUS code such as 0xC0000005 (a positive returncode).
+        if crashed(result.returncode):
+            return (f"died with signal {-result.returncode}" if result.returncode < 0
+                    else f"crashed ({result.returncode & 0xFFFFFFFF:#010x})")
+        if result.returncode != 0 and "vulkan" in (result.stderr or "").lower():
+            return "failed with a Vulkan error"
+        return None
 
     def _maybe_probe_gpu_recovery(self) -> None:
         """Spawn a background GPU recovery probe if the retry window has elapsed.
@@ -946,7 +966,8 @@ class WhisperCppBackend(TranscriptionBackend):
         finally:
             _gpu_probe_inflight = False
 
-    def _gpu_probe_succeeds(self) -> Optional[bool]:
+    def _gpu_probe_succeeds(self, options=("--no-timestamps",),
+                            passed=lambda result: result.returncode == 0) -> Optional[bool]:
         """Run the GPU binary over 0.1s of silence; True iff it exits cleanly,
         None if the deadline passed before it was ever spawned (HelperNotStarted
         — no verdict either way, Sol mac r21)."""
@@ -960,14 +981,13 @@ class WhisperCppBackend(TranscriptionBackend):
                 wav.setframerate(16000)
                 wav.writeframes(b"\x00\x00" * 1600)
             result = run_tracked(
-                [self.whisper_binary, "-m", self.model_path, "-f", probe_wav,
-                 "--no-timestamps"],
+                [self.whisper_binary, "-m", self.model_path, "-f", probe_wav, *options],
                 capture_output=True,
                 timeout=60,
                 env=bundle_binary_env(),
                 **_NO_WINDOW,
             )
-            return result.returncode == 0
+            return passed(result)
         except HelpersClosed:
             raise   # Quit, not the GPU: _probe_gpu_recovery leaves its state alone
         except HelperNotStarted:
@@ -982,6 +1002,87 @@ class WhisperCppBackend(TranscriptionBackend):
                     os.unlink(probe_wav)
                 except OSError:
                     pass
+
+
+class ParakeetCppBackend(WhisperCppBackend):
+    """Parakeet v3 through ``parakeet-cli``: one run per dictation, nothing kept
+    loaded between them. It takes no prompt, word list or language.
+
+    The start checks, GPU to CPU fallback, time limits and GPU re-test are
+    WhisperCppBackend's; the command, its output and the failure signs differ.
+    """
+
+    # What parakeet-cli says when the recording, not the engine, is at fault.
+    _AUDIO_ERRORS = ("failed to read audio", "failed to read the frames", "no audio data")
+
+    def __init__(self, parakeet_binary: str, model_path: str, threads: int = 4,
+                 timeout: int = 120, use_gpu: bool = False, unavailable: str = ""):
+        super().__init__(whisper_binary=parakeet_binary, model_path=model_path, prompt="",
+                         threads=threads, timeout=timeout, use_gpu=use_gpu)
+        # Why this dictation cannot be heard at all, said when it is tried.
+        self.unavailable = unavailable
+
+    def get_name(self) -> str:
+        return "parakeet.cpp"
+
+    def is_available(self) -> bool:
+        return not self.unavailable and _existing_file(self.whisper_binary)
+
+    def transcribe(self, audio_path: str, context: str = "", deadline: float = None) -> str:
+        abandoned_at = self._check_start()
+        if self.unavailable:
+            raise TranscriptionError(self.unavailable)
+        self._check_files(audio_path)
+
+        from wayfinder.core.recorder import get_wav_duration_seconds
+        seconds = get_wav_duration_seconds(audio_path)
+        if seconds == 0:
+            return ""
+
+        gpu_binary = self.whisper_binary
+        cpu_binary = _cpu_fallback_binary(gpu_binary) or gpu_binary
+        # "" until a GPU failure this session; the CPU program may be the same
+        # one (run with -ng), so the memo, not the path, says which mode.
+        remembered = _CPU_FALLBACK_ACTIVE.get(gpu_binary)
+        if self.use_gpu and remembered:
+            self._maybe_probe_gpu_recovery()
+
+        with parakeet.recording_parts(audio_path, seconds) as parts:
+            WhisperServerBackend._check_not_abandoned(abandoned_at)
+            options = ["-m", self.model_path]
+            for part in parts:
+                options += ["-f", part]
+            options += ["-t", str(self.threads), "-np"]
+            cpu = [remembered or cpu_binary, *options, "-ng"]
+            commands = [cpu] if remembered or not self.use_gpu else [[gpu_binary, *options], cpu]
+            result = self._run_attempts(commands, audio_path, deadline, abandoned_at)
+
+        if result.returncode != 0 or not self._heard_all(result, len(parts)):
+            raise TranscriptionError(f"parakeet.cpp failed: {(result.stderr or '').strip()[-500:]}")
+        return " ".join(line.strip() for line in result.stdout.split("\n") if line.strip())
+
+    @staticmethod
+    def _heard_all(result, parts: int) -> bool:
+        """parakeet-cli ends each file it heard with a line break, and exits 0
+        even when one failed: a missing break is a failure, never silence."""
+        output = result.stdout or ""
+        return output.endswith("\n") and output.count("\n") >= parts
+
+    def _gpu_failure(self, result, cmd: list) -> Optional[str]:
+        reason = super()._gpu_failure(result, cmd)
+        if reason:
+            return reason
+        if result.returncode == 0 and self._heard_all(result, cmd.count("-f")):
+            return None
+        if any(sign in (result.stderr or "") for sign in self._AUDIO_ERRORS):
+            return None
+        return "failed"
+
+    def _gpu_probe_succeeds(self) -> Optional[bool]:
+        # Exit 0 alone is not success here: the newline says the clip was heard.
+        return super()._gpu_probe_succeeds(
+            ("-np",),
+            lambda result: result.returncode == 0 and (result.stdout or b"").endswith(b"\n"))
 
 
 class WhisperServerBackend(TranscriptionBackend):
@@ -2814,6 +2915,65 @@ def warm_up_transcription(config: dict) -> bool:
 LOAD_EPOCH_KEY = "_whisper_load_epoch"
 
 
+# Stand-ins already announced this session: said once, not on every dictation.
+_parakeet_notices: set = set()
+
+
+def _speech_model_folders() -> list:
+    from wayfinder.utils.platform import get_data_dir, get_whisper_model_search_dirs
+
+    folders = [*get_whisper_model_search_dirs(flatpak=IS_FLATPAK), get_data_dir() / "whisper-models"]
+    if os.environ.get("APPDIR"):
+        folders.append(Path(os.environ["APPDIR"]) / "usr" / "share" / "whisper-models")
+    return folders
+
+
+def _parakeet_or_stand_in(config: dict, cli_binary: str, use_gpu: bool, load_epoch: int):
+    """(backend, None) to run Parakeet, or (None, model) for an installed Whisper
+    model to run instead. With neither, a backend that says why."""
+    model_path = config.get("model_path", "")
+    binary = parakeet.cli_beside(cli_binary)
+    if binary is None:
+        # A Windows graphics-card folder without it: the processor build has it.
+        from wayfinder.utils.windows_whisper import cpu_twin
+
+        binary = parakeet.cli_beside(cpu_twin(cli_binary))
+    language = config.get("language", "en")
+    if not parakeet.hears(language):
+        problem = f"{parakeet.NAME} does not hear the language '{language}'"
+    elif binary is None:
+        problem = f"This install cannot run {parakeet.NAME} (parakeet-cli is missing)"
+    else:
+        problem = ""
+
+    def _parakeet(unavailable: str = ""):
+        return ParakeetCppBackend(
+            parakeet_binary=binary or "parakeet-cli",
+            model_path=model_path,
+            threads=config.get("threads", 4),
+            timeout=config.get("timeout", 120),
+            use_gpu=use_gpu,
+            unavailable=unavailable,
+        )
+
+    if not problem:
+        # The last model's resident server must not stay loaded, nor finish
+        # starting. After a later switch the server is the new model's: leave it.
+        if load_epoch == WhisperServerBackend.load_epoch():
+            WhisperServerBackend.shutdown()
+        return _parakeet(), None
+    stand_in = parakeet.whisper_stand_in(model_path, language, _speech_model_folders())
+    if stand_in is None:
+        return _parakeet(f"{problem}, and no installed Whisper model can take over. "
+                         "Download one in Settings, under Whisper model catalog."), None
+    path, name = stand_in
+    notice = f"{problem}. Using Whisper {name} instead."
+    if notice not in _parakeet_notices:
+        _parakeet_notices.add(notice)
+        _log_gpu_event(f"⚠️ {notice}")  # the app's activity log
+    return None, path
+
+
 def get_backend(config: dict) -> TranscriptionBackend:
     """
     Factory function to create the appropriate transcription backend.
@@ -3022,6 +3182,14 @@ def get_backend(config: dict) -> TranscriptionBackend:
             from wayfinder.utils.windows_whisper import gpu_twin
 
             cli_binary = gpu_twin(cli_binary) or cli_binary
+        # After the licence gate above, so Free never gets here with Parakeet.
+        if parakeet.is_parakeet_model(config.get("model_path")):
+            parakeet_backend, stand_in = _parakeet_or_stand_in(
+                config, cli_binary, use_gpu_effective, load_epoch)
+            if parakeet_backend is not None:
+                return parakeet_backend
+            config = dict(config, model_path=stand_in)
+            requested_config = dict(requested_config, model_path=stand_in)
         coreml_selected = False
         coreml_pending = False
         selected_model_path = config.get("model_path", "~/whisper.cpp/models/ggml-base.en.bin")

@@ -303,14 +303,14 @@ if [ "$BUILD_MODE" = "--full" ]; then
     WHISPER_BUILD="$WHISPER_DIR/build-vulkan"
     WHISPER_HAS_VULKAN=1
     if ! cmake_native_build "whisper.cpp" "$WHISPER_DIR" "$WHISPER_BUILD" ON \
-            whisper-cli whisper-server; then
+            whisper-cli whisper-server parakeet-cli; then
         echo "   ↳ Falling back to CPU-only whisper.cpp"
         WHISPER_HAS_VULKAN=0
         WHISPER_BUILD="$WHISPER_DIR/build-cpu"
         cmake_native_build "whisper.cpp" "$WHISPER_DIR" "$WHISPER_BUILD" OFF \
-            whisper-cli whisper-server
+            whisper-cli whisper-server parakeet-cli
     fi
-    for binary in whisper-cli whisper-server; do
+    for binary in whisper-cli whisper-server parakeet-cli; do
         test -x "$WHISPER_BUILD/bin/$binary"
         cp "$WHISPER_BUILD/bin/$binary" "$APPDIR/usr/bin/$binary"
         echo "   ✓ $binary bundled ($(basename "$WHISPER_BUILD"))"
@@ -323,10 +323,11 @@ if [ "$BUILD_MODE" = "--full" ]; then
         WHISPER_CPU_BUILD="$WHISPER_DIR/build-cpu"
         echo "   🔨 Building whisper.cpp CPU safety twins..."
         cmake_native_build "whisper.cpp CPU" "$WHISPER_DIR" "$WHISPER_CPU_BUILD" OFF \
-            whisper-cli whisper-server
+            whisper-cli whisper-server parakeet-cli
         cp "$WHISPER_CPU_BUILD/bin/whisper-cli" "$APPDIR/usr/bin/whisper-cli-cpu"
         cp "$WHISPER_CPU_BUILD/bin/whisper-server" "$APPDIR/usr/bin/whisper-server-cpu"
-        echo "   ✓ whisper-cli-cpu + whisper-server-cpu bundled"
+        cp "$WHISPER_CPU_BUILD/bin/parakeet-cli" "$APPDIR/usr/bin/parakeet-cli-cpu"
+        echo "   ✓ whisper-cli-cpu + whisper-server-cpu + parakeet-cli-cpu bundled"
     fi
 
     # ── llama.cpp ──
@@ -384,8 +385,10 @@ if [ "$BUILD_MODE" = "--full" ]; then
     for bin in \
         "$APPDIR/usr/bin/whisper-cli" \
         "$APPDIR/usr/bin/whisper-server" \
+        "$APPDIR/usr/bin/parakeet-cli" \
         "$APPDIR/usr/bin/whisper-cli-cpu" \
         "$APPDIR/usr/bin/whisper-server-cpu" \
+        "$APPDIR/usr/bin/parakeet-cli-cpu" \
         "$APPDIR/usr/bin/llama-cli" \
         "$APPDIR/usr/bin/llama-simple" \
         "$APPDIR/usr/bin/llama-simple-cpu" \

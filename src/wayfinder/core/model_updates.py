@@ -55,6 +55,11 @@ MONITORED_MODELS = {
         "description": "Whisper transcription models",
         "category": "whisper",
     },
+    "parakeet": {
+        "repo_id": "ggml-org/parakeet-GGUF",
+        "description": "Parakeet transcription model",
+        "category": "parakeet",
+    },
 }
 
 

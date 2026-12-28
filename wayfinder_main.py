@@ -216,6 +216,7 @@ from wayfinder.core.recorder import AudioRecorder, ChunkedRecorder, WarmMic, fin
 from wayfinder.core.transcriber import (
     RequestAbandoned, TranscriptionError, dictation_requests, transcribe_with_config,
 )
+from wayfinder.core import parakeet
 from wayfinder.core.postprocessor import process_with_config, get_available_backends, get_tone_options as get_template_names, check_settings_compatibility
 from wayfinder.license import get_feature_gate, FeatureGate, PREMIUM_FEATURES, store_license, load_stored_license
 from wayfinder.utils.audio_ducker import AudioDucker
@@ -361,6 +362,20 @@ def _model_display_name(path: str) -> str:
             if info.get("filename") == name:
                 return str(info.get("name") or name).replace("⭐", "").strip()
     return name
+
+
+def _release_server_for_parakeet(model_path: object) -> None:
+    """Parakeet keeps nothing loaded: stop the last model's whisper-server now,
+    off the Tk thread, not at the next dictation."""
+    if not parakeet.is_parakeet_model(model_path):
+        return
+    from wayfinder.core.transcriber import WhisperServerBackend
+
+    epoch = WhisperServerBackend.supersede()
+    threading.Thread(
+        target=lambda: WhisperServerBackend.shutdown(before_epoch=epoch),
+        daemon=True, name="wayfinder-server-release",
+    ).start()
 
 
 def _format_model_path_notice(notice: dict) -> tuple[str, bool]:
@@ -1894,6 +1909,23 @@ WHISPER_CPP_MODELS = {
         "speed_rating": 1,
         "accuracy_rating": 5,
     },
+    # Run by parakeet-cli, not whisper-cli (wayfinder.core.parakeet). Last, so a
+    # "first installed model" fallback prefers Whisper. Not on the CDN yet: with
+    # no cdn_object, Ultra downloads it from public_url (models_cdn), a field a
+    # remote catalog cannot set.
+    "parakeet-tdt-0.6b-v3-q8_0": {
+        "name": "Parakeet v3",
+        "size": "669 MB",
+        "size_bytes": 668_757_119,
+        "url": "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
+        "public_url": "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
+        "filename": "ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
+        "sha256": "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
+        "speed": "Fast without a strong graphics card",
+        "speed_rating": 4,
+        "accuracy_rating": 4,
+        "requires_feature": "large_models",
+    },
 }
 
 # Alias ids used by scanners/benchmarks that drop the quant suffix.
@@ -1955,6 +1987,7 @@ def format_model_tile_title(name: str, model_id: str | None = None) -> tuple[str
         "small": ("Small", "Multi"),
         "base": ("Base", "Free"),
         "tiny": ("Tiny", "Multi"),
+        parakeet.MODEL_ID: (parakeet.NAME, None),
     }
     if cat in id_map:
         title, badge = id_map[cat]
@@ -9074,6 +9107,8 @@ class WayfinderApp(ctk.CTk):
             if key in model_path:
                 model = key
                 break
+        if parakeet.is_parakeet_model(model_path):
+            model = "parakeet v3"
         mode = "Local" if self.config.get("processing_mode", "local") == "local" else "Remote"
         if getattr(self, "_shortcut_problem", None):
             return f"{model}  ·  {mode}"  # name no key that cannot work
@@ -10229,6 +10264,15 @@ class WayfinderApp(ctk.CTk):
         
         # Get current whisper model with proper display name
         model_path_config = self.config.get("model_path", "~/whisper.cpp/models/ggml-base.en.bin")
+        if parakeet.is_parakeet_model(model_path_config):
+            # The test drives whisper-cli, which cannot load Parakeet.
+            stand_in = parakeet.whisper_stand_in(
+                model_path_config, self.config.get("language", "en"), _whisper_model_search_dirs())
+            if stand_in is None:
+                self.log("⏱️ The speed test times Whisper models, and none is installed.")
+                return
+            model_path_config = stand_in[0]
+            self.log(f"⏱️ The speed test times Whisper models: {stand_in[1]}, not {parakeet.NAME}.")
         selected_model = Path(os.path.expanduser(model_path_config)).name
         
         model_id = selected_model.replace("ggml-", "").replace(".bin", "")
@@ -21166,6 +21210,8 @@ class WayfinderApp(ctk.CTk):
     def get_model_display(self) -> str:
         """Get display name for current model."""
         model_path = self.config.get("model_path", "")
+        if parakeet.is_parakeet_model(model_path):
+            return parakeet.NAME
         # Extract model name from path - check specific models first (most specific to least)
         # Turbo Q5 quantized — recommended speed/accuracy balance
         if "large-v3-turbo-q5" in model_path:
@@ -21260,6 +21306,7 @@ class WayfinderApp(ctk.CTk):
             "ggml-medium.bin": ("Medium (Multi-lang)", "1.5GB", "medium"),
             "ggml-large-v3.bin": ("Large v3", "3GB", "large-v3"),
             "ggml-large.bin": ("Large (Multi-lang)", "3GB", "large"),
+            f"ggml-{parakeet.MODEL_ID}.bin": (parakeet.NAME, "669MB", parakeet.MODEL_ID),
         }
         
         # Get benchmark results for optional measured timing (warm-recipe
@@ -21359,6 +21406,7 @@ class WayfinderApp(ctk.CTk):
             store = "~" + store[len(home):]
         self.config["model_path"] = store
         WayfinderApp._retire_coreml_preparation(self)
+        _release_server_for_parakeet(store)
         save_config(self.config)
         if hasattr(self, "model_btn"):
             try:
@@ -21621,6 +21669,14 @@ class WayfinderApp(ctk.CTk):
                 if close and not resumed_welcome:
                     close_panel()
 
+            def parakeet_note(parent):
+                ctk.CTkLabel(
+                    parent,
+                    text=parakeet.picker_note(bool(self.config.get("custom_vocabulary"))),
+                    font=(fam, fs["caption"]), text_color=COLORS["text_secondary"],
+                    wraplength=520, justify="left", anchor="w",
+                ).pack(fill="x", padx=SPACING["sm"], pady=SPACING["xs"])
+
             def show_installed(notice: str | None = None):
                 clear_content()
                 set_tab("installed")
@@ -21801,6 +21857,9 @@ class WayfinderApp(ctk.CTk):
                         is_locked=_is_selected,
                     )
 
+                if any(parakeet.is_parakeet_model(m["path"]) for m in models):
+                    parakeet_note(scroll)
+
                 # Sticky footer
                 foot = ctk.CTkFrame(body, fg_color="transparent")
                 foot.pack(fill="x", padx=SPACING["sm"], pady=(4, SPACING["sm"]))
@@ -21828,7 +21887,8 @@ class WayfinderApp(ctk.CTk):
                     # Q5 first — recommended balance; full Turbo still a strong pick
                     ("Recommended", ["large-v3-turbo-q5_0", "large-v3-turbo"]),
                     ("English", ["tiny.en", "base.en", "small.en", "medium.en"]),
-                    ("Multi-language", ["tiny", "base", "small", "medium", "large-v3"]),
+                    ("Multi-language", ["tiny", "base", "small", "medium", "large-v3",
+                                        parakeet.MODEL_ID]),
                 ]
 
                 for section_title, model_ids in categories:
@@ -22006,6 +22066,8 @@ class WayfinderApp(ctk.CTk):
                                 on_idle=_idle,
                                 skip_types=(ctk.CTkButton,),
                             )
+
+                parakeet_note(scroll)
 
             def _clear_model_path_if_deleted(model_id: str) -> None:
                 """If the active config points at the deleted model, pick a fallback."""
@@ -22389,6 +22451,7 @@ class WayfinderApp(ctk.CTk):
             relative_path = "~" + path_str[len(home):] if path_str.startswith(home) else path_str
             self.config["model_path"] = relative_path
             WayfinderApp._retire_coreml_preparation(self)
+            _release_server_for_parakeet(relative_path)
             save_config(self.config)
             if IS_MACOS:
                 self._warm_up_transcription(startup=False)
@@ -23951,10 +24014,12 @@ class WayfinderApp(ctk.CTk):
                         ready = False
                         print("[Warmup] Superseded by a CPU/GPU or model change")
                     elif ready:
-                        if config.get("whisper_server_mode"):
+                        server_mode = (config.get("whisper_server_mode")
+                                       and not parakeet.is_parakeet_model(config.get("model_path")))
+                        if server_mode:
                             self.log("⏳ Warming up transcription model (first dictation will be instant)…")
                         loaded = warm_up_transcription(config)
-                        if config.get("whisper_server_mode") and (
+                        if server_mode and (
                                 loaded or not (IS_MACOS or IS_WINDOWS)):
                             # macOS/Windows only claim "loaded" when a server really
                             # started (it used to say so with no model installed at all).
@@ -24840,6 +24905,9 @@ class WayfinderApp(ctk.CTk):
             if config.get("language", "en") == "en"
             else ("ggml-base.bin", "ggml-base.en.bin")
         )
+        if (parakeet.is_parakeet_model(config.get("model_path"))
+                and parakeet.hears(config.get("language", "en"))):
+            names = ()  # fast enough on the processor: keep it
         for name in names:
             base = _resolve_whisper_model(name)
             if base is not None:

@@ -46,7 +46,7 @@ interpreter; the Windows spec bundles the engine's modules, data, and native DLL
 The bundle leaves out what the Windows app never loads (checked against each
 file's imports; see `_UNUSED_PREFIXES` in the spec): Qt's software OpenGL,
 translations, PDF/SVG/network/D-Bus pieces and unused image/platform plugins,
-the whisper release's SDL2/llama/parakeet DLLs, llama's `.lib` files, other
+the whisper release's SDL2/llama DLLs, llama's `.lib` files, other
 architectures' PortAudio builds, and **SciPy** (~72 MB): the recorder's
 resampling and rumble filter run on `core/audio_dsp.py`, NumPy twins checked
 against SciPy by `tests/test_audio_dsp.py`.
@@ -117,7 +117,7 @@ The packaged app is windowed, so use `Start-Process -PassThru` and
   are still found.
 
 The bundle ships the pinned prebuilt whisper.cpp CPU build (`whisper-cli.exe`,
-`whisper-server.exe` and their DLLs, SHA-256 checked by `build.py`) under
+`whisper-server.exe`, `parakeet-cli.exe` and their DLLs, SHA-256 checked by `build.py`) under
 `_internal/whisper/`, its Vulkan build under `_internal/whisper-vulkan/` (used
 only in Ultra's GPU mode, with the CPU build as its crash fallback), plus the
 llama-cpp-python cleanup engine. Speech and cleanup models stay

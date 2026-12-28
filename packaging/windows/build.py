@@ -52,7 +52,7 @@ def _project_version() -> str:
 # install transcribes without a first-run download, like the AppImage and .app.
 WHISPER_ZIP_SHA256 = "c2a4b60edb11f7e11a9191ffb50929535527d4d91c9903dbe3e554583bbbc63d"
 WHISPER_STAGE = ROOT / "build" / "windows-whisper"
-WHISPER_FILES = ("whisper-cli.exe", "whisper-server.exe")
+WHISPER_FILES = ("whisper-cli.exe", "whisper-server.exe", "parakeet-cli.exe")
 
 
 def _whisper_build_tag() -> str:
@@ -90,7 +90,7 @@ def _vulkan_sdk() -> Path | None:
 
 
 def _stage_whisper_vulkan(required: bool) -> bool:
-    """Build and stage the Vulkan whisper-cli/whisper-server + DLLs. True if staged."""
+    """Build and stage the Vulkan whisper-cli/server and parakeet-cli + DLLs. True if staged."""
     wanted = (*WHISPER_FILES, "ggml-vulkan.dll")
     if all((WHISPER_VULKAN_STAGE / name).exists() for name in wanted):
         return True
@@ -139,7 +139,7 @@ def _stage_whisper_vulkan(required: bool) -> bool:
 
 
 def _stage_whisper() -> None:
-    """Download, verify, and extract whisper-cli/whisper-server + DLLs for the spec."""
+    """Download, verify, and extract whisper-cli/server and parakeet-cli + DLLs for the spec."""
     if all((WHISPER_STAGE / name).exists() for name in WHISPER_FILES):
         return
     import hashlib

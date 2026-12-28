@@ -18,11 +18,13 @@ import threading
 import customtkinter as ctk
 
 from wayfinder import __version__
+from wayfinder.core import parakeet
 from wayfinder.hotkeys.types import EventType
 from wayfinder.state import AppState
 from wayfinder.ui.basic_mode import (
     INDICATOR_CHOICES,
     LANGUAGE_CHOICES,
+    SpeechChoice,
     indicator_choice,
     language_choice,
     premium_model_selected,
@@ -68,6 +70,9 @@ class BasicSettingsController:
             self.refresh()
             return
         choice = speech_choice(language, premium)
+        if premium and parakeet.is_parakeet_model(self.app.config.get("model_path")):
+            # A language change keeps the Ultra model the user picked.
+            choice = SpeechChoice(parakeet.MODEL_ID, choice.language)
         self._request += 1
         request = self._request
         original = (

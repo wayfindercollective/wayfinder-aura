@@ -41,7 +41,7 @@ NATIVE_BIN_DIR = PROJECT_ROOT / 'build' / 'macos-native' / 'bin'
 macos_binaries = []
 coreml_enabled = os.environ.get('AURA_MACOS_COREML', '1') != '0'
 for binary_name in (
-    'whisper-cli', 'whisper-server',
+    'whisper-cli', 'whisper-server', 'parakeet-cli',
     'llama-simple', 'llama-server',
 ):
     binary_path = NATIVE_BIN_DIR / binary_name

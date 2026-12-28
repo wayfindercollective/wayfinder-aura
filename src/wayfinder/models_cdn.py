@@ -103,6 +103,10 @@ def resolve_download_url(
     CDN base is unset — config is user-writable, so that turned an offline/dev
     convenience into a way around authenticated delivery. Gated entries with no
     reachable CDN return "" and the caller reports the CDN as unavailable.
+
+    The one exception is ``public_url``: a freely licensed file the CDN does not
+    host (Parakeet). Only the app's own catalog can set it (it is not a remote
+    catalog key), and the license check before the download is the same.
     """
     cdn_base = get_models_cdn_base(config)
     obj = catalog_cdn_object(model_info)
@@ -111,7 +115,7 @@ def resolve_download_url(
         parts = [quote(p, safe="") for p in obj.split("/") if p]
         return f"{cdn_base}/v1/objects/{'/'.join(parts)}"
     if catalog_requires_feature(model_info):
-        return ""
+        return model_info.get("public_url") or ""
     return model_info.get("url") or ""
 
 

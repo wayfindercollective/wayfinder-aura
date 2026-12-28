@@ -351,12 +351,14 @@ class TestMonitoringMirrorsTheCatalog:
                     f"{info.get('current_filename')!r}, which is not shipped"
                 )
                 expected = _repo_from_pinned_url(shipped["url"])
-            elif info.get("category") == "whisper":
-                # One shared repo for the whole whisper section; assert it is
-                # genuinely uniform rather than trusting the first row.
+            elif info.get("category") in ("whisper", "parakeet"):
+                # One shared repo per speech engine; assert each is genuinely
+                # uniform rather than trusting the first row. The speech section
+                # holds both engines' models.
                 repos = {
                     _repo_from_pinned_url(w["url"])
                     for w in app_catalogs["WHISPER_CPP_MODELS"].values()
+                    if ("parakeet" in w["filename"]) == (info["category"] == "parakeet")
                 }
                 assert len(repos) == 1, (
                     f"whisper models now span several repos ({sorted(repos)}); "
@@ -371,6 +373,9 @@ class TestMonitoringMirrorsTheCatalog:
                 f"pinned download URL says {expected!r} — the update checker would "
                 "poll the wrong repository"
             )
+        watched = {i.get("repo_id") for i in monitored.values()}
+        for model_id, w in app_catalogs["WHISPER_CPP_MODELS"].items():
+            assert _repo_from_pinned_url(w["url"]) in watched, f"{model_id}: repo not monitored"
         assert checked == len(monitored), (
             f"only {checked} of {len(monitored)} MONITORED_MODELS entries were "
             "checked; an unknown `category` would slip through unratcheted"

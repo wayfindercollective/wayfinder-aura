@@ -181,6 +181,8 @@ modules:
       # whisper-server rename is a later release; without the elif this install
       # silently skipped and the Flatpak fell back to per-call CLI reloads.
       - if [ -f bin/whisper-server ]; then install -Dm755 bin/whisper-server ${FLATPAK_DEST}/bin/whisper-server; elif [ -f bin/server ]; then install -Dm755 bin/server ${FLATPAK_DEST}/bin/whisper-server; fi
+      # parakeet-cli runs the Parakeet model; the app looks for it beside whisper-cli.
+      - install -Dm755 bin/parakeet-cli ${FLATPAK_DEST}/bin/parakeet-cli
 
   # whisper.cpp — CPU-only fallback binary for systems where Vulkan is unavailable or unstable.
   # Same source/version as the Vulkan build, installed as whisper-cli-cpu. The app
@@ -219,6 +221,7 @@ modules:
       # it. The server startup ladder's last resort is this separate CPU-only
       # binary: instant (model-resident) transcription survives even there.
       - if [ -f bin/whisper-server ]; then install -Dm755 bin/whisper-server ${FLATPAK_DEST}/bin/whisper-server-cpu; elif [ -f bin/server ]; then install -Dm755 bin/server ${FLATPAK_DEST}/bin/whisper-server-cpu; fi
+      - install -Dm755 bin/parakeet-cli ${FLATPAK_DEST}/bin/parakeet-cli-cpu
 
   # Bundled whisper model: base.en — the right default for Steam-Deck-class CPU
   # (~141 MB, ~2x real-time on the Zen 2 APU; large-v3-turbo is unusable there —

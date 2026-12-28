@@ -897,8 +897,9 @@ WHISPER_WINDOWS_URL = (
 # Binaries pulled from the Windows prebuilt zip: whisper-cli (per-call) plus
 # whisper-server (the resident HTTP service that keeps the model loaded for
 # instant transcription — whisper_server_mode is on by default). Both share the
-# same DLLs. Other bundled tools (bench, command, parakeet, …) are skipped.
-WHISPER_WINDOWS_BINARIES = ("whisper-cli.exe", "whisper-server.exe")
+# same DLLs. parakeet-cli runs the Parakeet model (core/parakeet.py). Other
+# bundled tools (bench, command, …) are skipped.
+WHISPER_WINDOWS_BINARIES = ("whisper-cli.exe", "whisper-server.exe", "parakeet-cli.exe")
 
 
 def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> None:
@@ -919,9 +920,9 @@ def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> No
     server_path = dest / "whisper-server.exe"
 
     def _run():
-        # Re-download if either binary is missing (e.g. an older install that
-        # only had whisper-cli, before whisper-server was provisioned).
-        if binary_path.exists() and server_path.exists():
+        # Re-download if any binary is missing (e.g. an older install that
+        # only had whisper-cli, before whisper-server or parakeet-cli).
+        if all((dest / name).exists() for name in WHISPER_WINDOWS_BINARIES):
             log(f"whisper-cli + whisper-server already present at {dest}")
             done(True, str(binary_path))
             return

@@ -355,6 +355,7 @@ development.
 ## Credits
 
 - [whisper.cpp](https://github.com/ggerganov/whisper.cpp) — speech recognition
+- [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to GGML and quantized by [ggml-org](https://huggingface.co/ggml-org/parakeet-GGUF): the optional Parakeet v3 speech model
 - [llama.cpp](https://github.com/ggerganov/llama.cpp) — local LLM inference
 - [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) — UI toolkit
 - UI design inspired by Wayfinder OS

@@ -32,7 +32,9 @@ MINIMUM_MACOS = "14.0"
 WHISPER_REPOSITORY = "https://github.com/ggerganov/whisper.cpp.git"
 WHISPER_TAG = "v1.9.1"
 WHISPER_COMMIT = "f049fff95a089aa9969deb009cdd4892b3e74916"
-WHISPER_BINARIES = ("whisper-cli", "whisper-server")
+# parakeet-cli runs the Parakeet model; it has no Core ML twin.
+COREML_BINARIES = ("whisper-cli", "whisper-server")
+WHISPER_BINARIES = (*COREML_BINARIES, "parakeet-cli")
 LLAMA_REPOSITORY = "https://github.com/ggml-org/llama.cpp.git"
 LLAMA_TAG = "b9608"
 LLAMA_COMMIT = "70b54e140c90a92285ba699d77e1e32e0868a0e2"
@@ -152,11 +154,11 @@ def build_whisper_coreml() -> None:
     run([
         "cmake", "--build", WHISPER_COREML_BUILD_DIR, "--config", "Release",
         "--parallel", os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL") or "2",
-        "--target", *WHISPER_BINARIES,
+        "--target", *COREML_BINARIES,
     ])
     destination = NATIVE_BIN_DIR / "whisper-coreml"
     destination.mkdir(parents=True, exist_ok=True)
-    for name in WHISPER_BINARIES:
+    for name in COREML_BINARIES:
         source = WHISPER_COREML_BUILD_DIR / "bin" / name
         if not source.is_file():
             raise SystemExit(f"Core ML build did not produce {source}")
@@ -552,7 +554,7 @@ def main() -> int:
             raise SystemExit(f"Missing {NATIVE_BIN_DIR / name}; build without --skip-native-build")
     if args.coreml:
         build_coreml_compiler()
-        for name in WHISPER_BINARIES:
+        for name in COREML_BINARIES:
             if not (NATIVE_BIN_DIR / "whisper-coreml" / name).is_file():
                 raise SystemExit("Missing Core ML twin; build with --coreml without --skip-native-build")
     build_app(coreml=args.coreml)
