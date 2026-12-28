@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -930,24 +931,28 @@ def _download_whisper_binary_windows(log: LogCallback, done: DoneCallback) -> No
             import requests
             dest.mkdir(parents=True, exist_ok=True)
             log(f"Downloading prebuilt whisper.cpp ({WHISPER_WINDOWS_BUILD}) for Windows…")
-            try:
-                resp = requests.get(WHISPER_WINDOWS_URL, timeout=180)
-                resp.raise_for_status()
-                archive = zipfile.ZipFile(io.BytesIO(resp.content))   # a sign-in page is not one
-            except Exception as e:
-                if not (binary_path.exists() and server_path.exists()):
-                    raise
-                # Only parakeet-cli was missing: offline, Whisper still works.
-                log(f"Could not update whisper.cpp ({e}); keeping the installed one")
-                done(True, str(binary_path))
-                return
-            with archive as zf:
-                for member in zf.namelist():
-                    name = os.path.basename(member)
-                    # whisper-cli/whisper-server plus every DLL they load.
-                    if name in WHISPER_WINDOWS_BINARIES or name.endswith(".dll"):
-                        with zf.open(member) as src, open(dest / name, "wb") as out:
-                            shutil.copyfileobj(src, out)
+            # Unpacked beside the installed files first, so an offline machine, a
+            # sign-in page or a full disk leaves those as they are.
+            with tempfile.TemporaryDirectory(dir=dest, prefix=".new-") as staged:
+                try:
+                    resp = requests.get(WHISPER_WINDOWS_URL, timeout=180)
+                    resp.raise_for_status()
+                    with zipfile.ZipFile(io.BytesIO(resp.content)) as zf:
+                        for member in zf.namelist():
+                            name = os.path.basename(member)
+                            # The programs plus every DLL they load.
+                            if name in WHISPER_WINDOWS_BINARIES or name.endswith(".dll"):
+                                with zf.open(member) as src, open(Path(staged) / name, "wb") as out:
+                                    shutil.copyfileobj(src, out)
+                except Exception as e:
+                    if not (binary_path.exists() and server_path.exists()):
+                        raise
+                    # Only parakeet-cli was missing: Whisper still works.
+                    log(f"Could not update whisper.cpp ({e}); keeping the installed one")
+                    done(True, str(binary_path))
+                    return
+                for path in Path(staged).iterdir():
+                    os.replace(path, dest / path.name)
             if binary_path.exists():
                 extras = " + whisper-server" if server_path.exists() else ""
                 log(f"whisper-cli{extras} installed at: {dest}")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import os
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import tempfile
 import threading
 import time
 import wave
+import zipfile
 from pathlib import Path
 from queue import Queue
 from types import SimpleNamespace
@@ -348,6 +350,34 @@ def test_a_graphics_card_run_that_used_its_whole_limit_falls_back(install, monke
     assert get_backend(install.config).transcribe(audio) == "on the processor"
 
 
+@pytest.mark.parametrize("slow_start", ["ate part of the limit", "ate all of it"])
+def test_a_slow_program_start_goes_to_the_processor_and_blames_no_card(
+        install, monkeypatch, audio, slow_start):
+    licence(monkeypatch, *ULTRA)
+    late = transcriber.HelperNotStarted("parakeet-cli", 45)
+    if slow_start == "ate part of the limit":
+        late = subprocess.TimeoutExpired("parakeet-cli", 45)
+        late.execution_budget = 20.0
+    runs = Runs(monkeypatch, late, done("on the processor\n"))
+    assert get_backend(install.config).transcribe(audio) == "on the processor"
+    assert [cmd[-1] == "-ng" for cmd, _kwargs in runs.calls] == [False, True]
+    assert transcriber._CPU_FALLBACK_ACTIVE == {}
+
+
+def test_a_dictation_retired_during_a_slow_start_runs_nothing_more(install, monkeypatch, audio):
+    licence(monkeypatch, *ULTRA)
+    late = subprocess.TimeoutExpired("parakeet-cli", 45)
+    late.execution_budget = 20.0
+
+    def retired(_cmd):
+        WhisperServerBackend.abandon_requests()
+        return late
+    runs = Runs(monkeypatch, retired, done())
+    with pytest.raises(transcriber.RequestAbandoned):
+        get_backend(install.config).transcribe(audio)
+    assert len(runs.calls) == 1
+
+
 def whisper_cli_backend(install, use_gpu=True):
     return WhisperCppBackend(
         whisper_binary=install.config["whisper_binary"],
@@ -599,6 +629,28 @@ def test_the_resident_whisper_server_is_stopped_and_warm_up_loads_nothing(instal
     assert WhisperServerBackend._server_process is None
     assert transcriber.warm_up_transcription(install.config) is False
     assert runs.calls == [] and spawned.call_count == 0
+
+
+def test_a_whisper_model_still_loading_is_cancelled_not_waited_for(install, monkeypatch):
+    """A stand-in loads for a language Parakeet does not hear; then the language changes."""
+    licence(monkeypatch, *ULTRA)
+    monkeypatch.setattr(WhisperServerBackend, "_server_lock", threading.Lock())
+    epoch, loading = WhisperServerBackend.load_epoch(), threading.Event()
+
+    def load():
+        with WhisperServerBackend._server_lock:
+            loading.set()
+            give_up = time.monotonic() + 5
+            while WhisperServerBackend.load_epoch() == epoch and time.monotonic() < give_up:
+                time.sleep(0.01)
+
+    loader = threading.Thread(target=load)
+    loader.start()
+    assert loading.wait(timeout=5)
+    started = time.monotonic()
+    assert isinstance(get_backend(install.config), ParakeetCppBackend)
+    assert time.monotonic() - started < 2
+    loader.join()
 
 
 def test_a_switch_landing_as_parakeet_is_set_up_keeps_the_new_server(install, monkeypatch):
@@ -930,6 +982,20 @@ def test_a_parakeet_chunk_neither_waits_for_context_nor_is_heard_twice(
     assert store[1] == "three short words"
 
 
+def test_a_stand_ins_chunks_keep_their_context(install, monkeypatch):
+    """Heard by Whisper instead: another language, no licence, no program."""
+    licence(monkeypatch, *ULTRA)
+    assert transcriber.heard_by_parakeet(install.config)
+    assert not transcriber.heard_by_parakeet({**install.config, "language": "ja"})
+    assert not transcriber.heard_by_parakeet(
+        {**install.config, "transcription_backend": "groq_whisper"})
+    licence(monkeypatch)
+    assert not transcriber.heard_by_parakeet(install.config)
+    licence(monkeypatch, *ULTRA)
+    (install.bin / "parakeet-cli").unlink()
+    assert not transcriber.heard_by_parakeet(install.config)
+
+
 @pytest.mark.parametrize("engine", ["whisper.cpp", "parakeet.cpp"])
 def test_the_old_processor_advice_covers_both_engines(monkeypatch, engine):
     monkeypatch.setattr(wm, "IS_FLATPAK", True)
@@ -958,6 +1024,34 @@ def test_windows_setup_offline_keeps_a_working_whisper(
     setup._download_whisper_binary_windows(
         lambda _message: None, lambda *args: (result.extend(args), finished.set()))
     assert finished.wait(timeout=10) and result[0] is succeeds
+
+
+@pytest.mark.parametrize("disk_full", [True, False])
+def test_windows_setup_adds_parakeet_or_leaves_the_installed_whisper_whole(
+        monkeypatch, tmp_path, disk_full):
+    monkeypatch.setattr(Path, "home", classmethod(lambda _cls: tmp_path))
+    folder = tmp_path / "whisper.cpp" / "build" / "bin"
+    for name in ("whisper-cli.exe", "whisper-server.exe"):
+        program(folder / name)
+    before = {path.name: path.read_bytes() for path in folder.iterdir()}
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, "w") as archive:
+        archive.writestr("Release/whisper-cli.exe", b"newer")
+        archive.writestr("Release/parakeet-cli.exe", b"new")
+    monkeypatch.setattr("requests.get", Mock(return_value=SimpleNamespace(
+        raise_for_status=lambda: None, content=packed.getvalue())))
+    if disk_full:
+        monkeypatch.setattr(setup.shutil, "copyfileobj", Mock(side_effect=OSError(28, "disk full")))
+    finished, result = threading.Event(), []
+    setup._download_whisper_binary_windows(
+        lambda _message: None, lambda *args: (result.extend(args), finished.set()))
+    assert finished.wait(timeout=10) and result[0] is True
+    deadline = time.monotonic() + 5   # the staging folder may go just after the answer
+    while any(path.is_dir() for path in folder.iterdir()) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    after = before if disk_full else {
+        **before, "whisper-cli.exe": b"newer", "parakeet-cli.exe": b"new"}
+    assert {path.name: path.read_bytes() for path in folder.iterdir()} == after
 
 
 def test_the_download_is_checked_against_the_published_file():

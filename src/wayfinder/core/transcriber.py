@@ -836,8 +836,10 @@ class WhisperCppBackend(TranscriptionBackend):
             binary = cmd[0]
             is_last = attempt_idx == len(commands) - 1
             limit = full_timeout
+            time_for_cpu = False   # after this attempt, whatever kept it from finishing
             if not is_last and self.GPU_ATTEMPT_LIMIT is not None:
                 limit = min(full_timeout, self.GPU_ATTEMPT_LIMIT + extra_time)
+                time_for_cpu = deadline is None
             # When a caller (the whisper-server salvage path) passes an absolute
             # deadline, clamp THIS attempt to the time left so a GPU→CPU cascade can't
             # overrun the shared recovery budget. deadline=None keeps the full timeout.
@@ -869,6 +871,9 @@ class WhisperCppBackend(TranscriptionBackend):
                 # spawned: nothing ran, so this is not a GPU hang either —
                 # same bail as the deadline-clamped branch just below, never
                 # _activate_fallback's memoized CPU fallback (Sol mac r21).
+                if time_for_cpu:
+                    WhisperServerBackend._check_not_abandoned(abandoned_at)
+                    continue
                 raise TranscriptionError(
                     f"whisper-cli attempt {attempt_idx + 1} never started within its budget")
             except subprocess.TimeoutExpired as exc:
@@ -878,6 +883,9 @@ class WhisperCppBackend(TranscriptionBackend):
                 # cleanly instead of degrading global state on a false signal.
                 if (deadline is not None and attempt_timeout < limit
                         or helper_budget_shortened(exc, limit)):
+                    if time_for_cpu:   # a slow program start (a virus scan) ate the limit
+                        WhisperServerBackend._check_not_abandoned(abandoned_at)
+                        continue
                     raise TranscriptionError(
                         f"whisper-cli salvage attempt exceeded its {attempt_timeout:.0f}s budget")
                 if is_last:
@@ -2991,8 +2999,11 @@ def _parakeet_or_stand_in(config: dict, cli_binary: str, use_gpu: bool, load_epo
         )
 
     if not problem:
-        # The last model's resident server must not stay loaded. Only one
-        # started before any later switch: that one is the new model's.
+        # The last model's resident server must not stay loaded, and one still
+        # loading is cancelled rather than waited for. Only one started before
+        # any later switch: that one is the new model's.
+        if load_epoch == WhisperServerBackend.load_epoch():
+            WhisperServerBackend.supersede()
         WhisperServerBackend.shutdown(before_epoch=load_epoch + 1)
         return _parakeet(), None
     stand_in = parakeet.whisper_stand_in(model_path, language, _speech_model_folders(), use_gpu)
