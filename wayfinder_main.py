@@ -1910,17 +1910,15 @@ WHISPER_CPP_MODELS = {
         "accuracy_rating": 5,
     },
     # Run by parakeet-cli, not whisper-cli (wayfinder.core.parakeet). Last, so a
-    # "first installed model" fallback prefers Whisper. Not on the CDN yet: with
-    # no cdn_object, Ultra downloads it from public_url (models_cdn), a field a
-    # remote catalog cannot set.
+    # "first installed model" fallback prefers Whisper.
     "parakeet-tdt-0.6b-v3-q8_0": {
         "name": "Parakeet v3",
         "size": "669 MB",
         "size_bytes": 668_757_119,
         "url": "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
-        "public_url": "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
         "filename": "ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
         "sha256": "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
+        "cdn_object": "whisper/ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
         "speed": "Fast without a strong graphics card",
         "speed_rating": 4,
         "accuracy_rating": 4,

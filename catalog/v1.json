@@ -150,6 +150,7 @@
     },
     "parakeet-tdt-0.6b-v3-q8_0": {
       "accuracy_rating": 4,
+      "cdn_object": "whisper/ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
       "filename": "ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
       "name": "Parakeet v3",
       "requires_feature": "large_models",

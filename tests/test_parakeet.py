@@ -26,7 +26,6 @@ from wayfinder.core.transcriber import (
     WhisperServerBackend,
     get_backend,
 )
-from wayfinder.model_catalog import merge_section, sanitize_entry, validate_remote_document
 
 REPO = Path(__file__).resolve().parent.parent
 MODEL_FILE = f"ggml-{parakeet.MODEL_ID}.bin"
@@ -189,28 +188,16 @@ def test_parakeet_is_not_the_recommended_or_default_model():
 
 # --- Download ----------------------------------------------------------------
 
-def test_only_parakeet_may_download_from_its_pinned_public_url():
+def test_it_downloads_only_from_the_licensed_cdn():
+    """Like every Ultra model: its public source is never handed to the app."""
     info = wm.WHISPER_CPP_MODELS[parakeet.MODEL_ID]
-    assert info["requires_feature"] == "large_models" and "cdn_object" not in info
-    for base in ("", "https://cdn.example"):
-        assert models_cdn.resolve_download_url(info, config={"models_cdn_base": base}) == info["url"]
-    assert "Authorization" not in models_cdn.download_auth_headers(
-        info, bearer_token="token", download_url=info["url"])
-    for model_id, other in wm.WHISPER_CPP_MODELS.items():
-        if model_id != parakeet.MODEL_ID and other.get("requires_feature"):
-            assert models_cdn.resolve_download_url(other, config={"models_cdn_base": ""}) == ""
-
-
-def test_a_remote_catalog_cannot_give_a_gated_model_a_public_url():
-    info = wm.WHISPER_CPP_MODELS[parakeet.MODEL_ID]
-    large = wm.WHISPER_CPP_MODELS["large-v3"]
-    remote = validate_remote_document({"version": 1, "whisper": {
-        "large-v3": {**large, "public_url": "https://elsewhere.example/x.bin"}}})
-    assert "public_url" not in remote["whisper"]["large-v3"]
-    assert "public_url" not in sanitize_entry(info)
-    kept = merge_section({parakeet.MODEL_ID: dict(info)},
-                         {parakeet.MODEL_ID: sanitize_entry(info)})
-    assert kept[parakeet.MODEL_ID]["public_url"] == info["public_url"] == info["url"]
+    assert info["requires_feature"] == "large_models"
+    config = {"models_cdn_base": "https://cdn.example"}
+    url = models_cdn.resolve_download_url(info, config=config)
+    assert url == f"https://cdn.example/v1/objects/whisper/{info['filename']}"
+    headers = models_cdn.download_auth_headers(
+        info, bearer_token="token", download_url=url, config=config)
+    assert headers["Authorization"] == "Bearer token"
 
 
 # --- One run per dictation ----------------------------------------------------
