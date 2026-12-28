@@ -2842,7 +2842,8 @@ class TestServerReuseThreadsOnMacOS:
 class TestMacServerRequestFields:
     """macOS and Windows ask whisper-server for text only, up to 25 seconds."""
 
-    def _body_for(self, platform, sample_audio_file, monkeypatch, use_gpu=False):
+    def _body_for(self, platform, sample_audio_file, monkeypatch, use_gpu=False, answer="hello"):
+        """The request sent; ``self.heard`` is what came of the server's *answer*."""
         import json as _json
         from unittest.mock import MagicMock, patch
         from wayfinder.core import transcriber
@@ -2852,7 +2853,7 @@ class TestMacServerRequestFields:
         WhisperServerBackend._server_disabled = False
         backend = WhisperServerBackend(use_gpu=use_gpu, timeout=5)
         resp = MagicMock()
-        resp.read.return_value = _json.dumps({"text": "hello"}).encode()
+        resp.read.return_value = _json.dumps({"text": answer}).encode()
         urlopen = MagicMock(return_value=resp)
 
         def fake_start(*a, **k):
@@ -2861,7 +2862,7 @@ class TestMacServerRequestFields:
         with patch.object(Path, "exists", return_value=True), \
              patch.object(WhisperServerBackend, "_start_server", side_effect=fake_start), \
              patch("urllib.request.urlopen", urlopen):
-            backend.transcribe(str(sample_audio_file))
+            self.heard = backend.transcribe(str(sample_audio_file))
         return urlopen.call_args[0][0].data
 
     def test_macos_disables_timestamps(self, sample_audio_file, monkeypatch):
@@ -2902,6 +2903,19 @@ class TestMacServerRequestFields:
             body = self._body_for(platform, wav, monkeypatch)
             assert (b'name="no_timestamps"\r\n\r\ntrue' in body) is text_only
             assert (b'name="split_on_word"\r\n\r\ntrue' in body) is not text_only
+
+    @pytest.mark.parametrize("sent, text", [
+        (" Could you please\n share the notes?\n", "Could you please share the notes?"),
+        ("明日は会議です。\n資料を送ってください。\n", "明日は会議です。資料を送ってください。"),
+        ("我们用\nAura\n写邮件。\n", "我们用Aura写邮件。"),
+        (" One.\nTwo.\n", "One.\nTwo."),
+    ])
+    def test_a_segment_break_adds_no_space_of_its_own(
+        self, sent, text, sample_audio_file, monkeypatch
+    ):
+        # whisper-server answers with one line per segment when it has timestamps.
+        self._body_for("darwin", sample_audio_file, monkeypatch, answer=sent)
+        assert self.heard == text
 
     @pytest.mark.parametrize("seconds, prompted", [(30, True), (31, False)])
     def test_no_prompt_past_one_30s_window(self, seconds, prompted, tmp_path, monkeypatch):

@@ -40,13 +40,15 @@ Base (EN), the free model, on Linux's request form:
 1. The built-in Text and Coding lists are no longer sent to the speech model.
    They still correct a near miss in the text afterwards.
 2. A safety net for every style. If a recording heard with a prompt has less than
-   one word for every two seconds of speech in it, or more than 6 words a second,
-   it is heard once more without a prompt, and the second result is kept if it is
-   clearly fuller, or no loop. Of the 3,580 results with a prompt in these tests it
-   picks exactly the 22 broken ones. 21 of them were also run without a prompt with
-   the same settings: all 21 came back whole. The fastest real speech in the set is
-   5.2 words a second. Pauses don't count as speech, and a recording in which nothing
-   was heard is left alone: in silence Whisper invents a sentence.
+   one word for every two seconds of speech in it, more than 6 words a second, or
+   one phrase over and over for at least half of the text, it is heard once more
+   without a prompt, and the second result is kept if it is clearly fuller, or no
+   loop. Of the 3,580 results with a prompt in these tests it picks exactly the 22
+   broken ones. 21 of them were also run without a prompt with the same settings:
+   all 21 came back whole. The fastest real speech in the set is 5.2 words a second.
+   Pauses in a quiet room don't count as speech, and a recording
+   in which nothing was heard is left alone: in silence Whisper invents a sentence.
+   "One phrase" fits 5 of the 7,243 texts stored from these tests, each a real loop.
 
 ## The first 30 seconds of a long dictation
 

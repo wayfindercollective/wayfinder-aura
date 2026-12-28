@@ -42,6 +42,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   back as a single word, "The" for instance: in testing, one recording in four.
   Aura now asks the engine for timestamps from 25 seconds on, and then nearly all
   of them come back whole.
+- **Japanese and Chinese: no stray space between two sentences.** Linux put one in
+  wherever the speech engine began a new line. Raw Transcript no longer
+  gets double spaces from it either.
 - **Linux on Wayland: a terminal no longer swallows your text without a word.**
   Aura can't see there which window is in front. If the window takes no paste,
   Aura now says so and leaves the text on the clipboard, on one line, for you to

@@ -1995,9 +1995,8 @@ class WhisperServerBackend(TranscriptionBackend):
                 body += b"true\r\n"
             else:
                 # With timestamps, whisper-server wraps its text into 60-character
-                # lines and Aura joins them with a space. Without this it wraps at
-                # any token, inside a word too: "dictation" came out "dict ation".
-                # Wrap only between words.
+                # lines. Without this it wraps at any token, inside a word too:
+                # "dictation" came out "dict ation". Wrap only between words.
                 body += f"--{boundary}\r\n".encode()
                 body += b'Content-Disposition: form-data; name="split_on_word"\r\n\r\n'
                 body += b"true\r\n"
@@ -2022,7 +2021,8 @@ class WhisperServerBackend(TranscriptionBackend):
                 )
                 request_started = time.perf_counter()
                 resp = urlopen_loopback(req, timeout=_timeout)
-                text = json.loads(resp.read().decode("utf-8")).get("text", "").strip()
+                text = json.loads(resp.read().decode("utf-8")).get("text", "")
+                text = _SEGMENT_BREAK.sub("", text).strip()
                 # Timings only: never include the recording, prompt, or text.
                 print(f"[Whisper Server] Inference completed in "
                       f"{time.perf_counter() - request_started:.3f}s")
@@ -4126,7 +4126,12 @@ def _settle_vocabulary_prompt_echo(backend, audio_path: str, sent_vocabulary: li
     return unprompted, "replaced"
 
 
-# Written without spaces between words, so a word count says nothing about them.
+# Scripts written without spaces, their punctuation included.
+_UNSPACED = "\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3000-\u30ff\u3400-\u9fff\uff00-\uffef"
+# whisper-server ends every segment with a line break. The next one brings its own
+# space, or needs none in a script without spaces: there the break is no space.
+_SEGMENT_BREAK = re.compile(f"\n(?=[ {_UNSPACED}])|(?<=[{_UNSPACED}])\n")
+# Letters only: a word count says nothing about a text with these.
 _UNSPACED_SCRIPT = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff]")
 
 
@@ -4143,15 +4148,18 @@ def _rehear_what_the_prompt_broke(backend, audio_path: str, text: str, request_t
     """
     from .chunking import (
         MIN_WORDS_PER_SECOND, chunk_text_looks_truncated, prefer_fuller_chunk_text,
-        text_outruns_its_audio)
+        text_is_mostly_one_phrase, text_outruns_its_audio)
     from .recorder import wav_speech_seconds
 
-    if _UNSPACED_SCRIPT.search(text or ""):
-        return text
+    def loops(heard: str) -> bool:
+        return text_outruns_its_audio(heard, seconds) or text_is_mostly_one_phrase(heard)
+
     seconds = _wav_seconds(audio_path)
-    looped = text_outruns_its_audio(text, seconds)
+    if not seconds or _UNSPACED_SCRIPT.search(text or ""):
+        return text
+    looped = loops(text)
     if not looped and not (
-            _strip_non_speech_markers(text or "").strip()
+            re.search(r"\w", _strip_non_speech_markers(text or ""))
             and chunk_text_looks_truncated(text, seconds)
             and len(text.split()) < MIN_WORDS_PER_SECOND * (wav_speech_seconds(audio_path) or 0)):
         return text
@@ -4168,7 +4176,7 @@ def _rehear_what_the_prompt_broke(backend, audio_path: str, text: str, request_t
     if _is_whisper_phrase_hallucination(_strip_non_speech_markers(unprompted), noise_check=True):
         keep = False
     elif looped:
-        keep = bool(unprompted.strip()) and not text_outruns_its_audio(unprompted, seconds)
+        keep = bool(unprompted.strip()) and not loops(unprompted)
     else:
         keep = prefer_fuller_chunk_text(text, unprompted) is unprompted
     # Say what happened, never what was heard.
@@ -4423,7 +4431,8 @@ def transcribe_with_config(
             already collapses a repetition loop before returning, so a check
             against the cleaned text never sees it (Sol loop r1). It is the
             FIRST decode's text, even when the prompt-echo guard then kept
-            an unprompted one (see echo_out).
+            an unprompted one (see echo_out), but the second one's when that
+            repaired a loop or a fragment: the loop is gone then.
         echo_out: When given, the prompt-echo guard's outcome is appended if
             it heard the audio again without a prompt: "kept", "replaced" or
             "failed". The audio is then settled; a caller must not hear it
@@ -4469,7 +4478,8 @@ def transcribe_with_config(
                 backend, audio_path, sent_vocabulary, text, request_token)
             # A later chunk (with context) has its own check in the app.
             if sent_prompt and echo_outcome is None and not context:
-                text = _rehear_what_the_prompt_broke(backend, audio_path, text, request_token)
+                text = first_text = _rehear_what_the_prompt_broke(
+                    backend, audio_path, text, request_token)
 
     if raw_out is not None:
         raw_out.append(first_text)
