@@ -1181,7 +1181,7 @@ def load_config() -> dict:
                 pass
             with open(CONFIG_FILE, "r") as f:
                 user_config = json.load(f)
-            _styles_moved = _retire_removed_styles(user_config)
+            _styles_moved = isinstance(user_config, dict) and _retire_removed_styles(user_config)
             # Merge with defaults (user config overrides defaults)
             config = DEFAULT_CONFIG.copy()
             config.update(user_config)
@@ -1380,7 +1380,12 @@ def load_config() -> dict:
                 _save_migrations = True
 
             if _save_migrations:
-                save_config(config)
+                try:
+                    save_config(config)
+                except OSError as e:
+                    # A full disk or a locked file is not a damaged config: keep
+                    # these settings, and the next start migrates again.
+                    print(f"WARNING: could not save the updated settings: {e}")
             return config
         except (json.JSONDecodeError, IOError) as e:
             # Don't silently wipe a corrupt config — preserve it for recovery.

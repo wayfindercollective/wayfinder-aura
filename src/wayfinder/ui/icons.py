@@ -63,6 +63,7 @@ REGISTRY = [
     "mail",
     "message-circle",
     "terminal",
+    "sparkles",
     "download",
     "check",
     "rotate-ccw",

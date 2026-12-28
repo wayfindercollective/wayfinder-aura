@@ -434,8 +434,8 @@ def compare_to_baseline(baseline: dict, candidate: dict,
         # these — a metric added since the baseline has no prior value to flip
         # FROM, so a newly added gate could sit red on every row and the run
         # would still report clean. MEASURED: that is exactly what happened when
-        # nonslang_preservation was added and wrongly applied to professional
-        # /strong, failing 17 of 18 rows invisibly.
+        # nonslang_preservation was added and wrongly applied to professional,
+        # failing 17 of 18 rows invisibly.
         for gate, c_ok in c["metrics"]["passes"].items():
             if gate not in b["metrics"]["passes"] and c_ok is False:
                 violations.append(

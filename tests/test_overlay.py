@@ -1169,3 +1169,18 @@ def test_style_switch_while_ready_updates_pill_width():
         assert ov._current_width == ov._calculate_target_width("", "minimal")
     finally:
         ov.deleteLater()
+
+
+def test_a_style_the_overlay_does_not_know_shows_normal():
+    pytest.importorskip("PyQt6")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PyQt6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])  # noqa: F841
+    overlay_mod = pytest.importorskip("wayfinder.ui.overlay")
+    ov = overlay_mod.GlassmorphicOverlay()
+    try:
+        ov.set_style_indicator("dev", animate=False)
+        ov.set_style_indicator("personal", animate=False)
+        assert ov._current_style == "minimal"
+    finally:
+        ov.deleteLater()

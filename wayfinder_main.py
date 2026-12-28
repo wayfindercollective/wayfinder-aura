@@ -14706,11 +14706,13 @@ class WayfinderApp(ctk.CTk):
         btn._danger_armed = True
 
         def confirm():
-            btn._danger_armed = False  # so a pending revert no-ops
+            # Back to the plain button first: if on_confirm fails and the button
+            # stays, the next single press must not be destructive.
+            revert()
             on_confirm()
 
         def revert():
-            # Skip if already confirmed (flag cleared) or the widget is gone.
+            # Skip if already reverted (flag cleared) or the widget is gone.
             if not getattr(btn, "_danger_armed", False):
                 return
             btn._danger_armed = False
@@ -24729,7 +24731,7 @@ class WayfinderApp(ctk.CTk):
     
     def on_style_toggle(self, target_style=None):
         """
-        Cycle through or set output styles (5 presets).
+        Cycle through or set output styles (OUTPUT_STYLES).
         
         Args:
             target_style: If None, cycle to next style. Otherwise set to specified style.

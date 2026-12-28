@@ -40,13 +40,20 @@ def learned_files(config_dir: Optional[Path] = None) -> List[Path]:
 
 
 def delete_learned_files(config_dir: Optional[Path] = None) -> bool:
-    """Delete them all. True when nothing is left."""
+    """Delete them all. True when nothing is left.
+
+    A file that is a link (someone keeps their settings elsewhere) goes together
+    with what it points at: that is where the words are.
+    """
     from wayfinder.utils.platform import get_config_dir
 
     folder = Path(config_dir) if config_dir else get_config_dir()
     for name in LEARNED_FILES:
+        path = folder / name
         try:
-            (folder / name).unlink(missing_ok=True)
-        except OSError as e:
+            if path.is_symlink():
+                path.resolve().unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+        except (OSError, RuntimeError) as e:  # RuntimeError: a link to itself
             print(f"[Personal] could not delete {name}: {e}")
     return not learned_files(folder)

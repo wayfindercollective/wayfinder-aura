@@ -70,6 +70,24 @@ def test_a_remaining_style_keeps_its_settings(load):
         assert saved == had and (config["output_tone"], config["prompt"]) == (tone, "mine")
 
 
+@pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
+def test_settings_that_cannot_be_saved_are_still_used(load, tmp_path, monkeypatch, platform):
+    """A full disk is not a damaged file: nothing is renamed or reset."""
+    def full(_config):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(config_module, "save_config", full)
+    had = {"output_tone": "dev", "strong_mode": True, "custom_vocabulary": ["Daan"]}
+    config, saved = load(platform, **had)
+    assert (config["output_tone"], config["custom_vocabulary"]) == ("dev", ["Daan"])
+    assert saved == had and [p.name for p in tmp_path.iterdir()] == ["config.json"]
+
+
+def test_a_settings_file_that_is_not_a_settings_list_still_opens(tmp_path, load):
+    load("linux")
+    (tmp_path / "config.json").write_text("[]")
+    assert config_module.load_config()["output_tone"] == "minimal"
+
+
 def test_every_list_of_styles_agrees():
     from wayfinder.ui.icons import STYLE_ICONS
     from wayfinder.ui.overlay import STYLE_CYCLE, STYLE_PALETTES
@@ -138,6 +156,39 @@ def test_a_file_that_cannot_be_deleted_is_not_reported_as_deleted(tmp_path, monk
         raise PermissionError("in use")
     monkeypatch.setattr(V.Path, "unlink", refuse)
     assert V.delete_learned_files(tmp_path) is False
+
+
+@pytest.mark.parametrize("name", V.LEARNED_FILES)
+def test_a_linked_file_is_deleted_where_the_words_are(tmp_path, name):
+    folder, elsewhere = tmp_path / "config", tmp_path / "elsewhere.json"
+    folder.mkdir()
+    elsewhere.write_text(json.dumps(HISTORY))
+    try:
+        (folder / name).symlink_to(elsewhere)
+    except OSError:
+        pytest.skip("links need extra rights on this Windows")
+    assert V.learned_files(folder) == [folder / name]
+    assert V.delete_learned_files(folder) is True
+    assert not elsewhere.exists() and list(folder.iterdir()) == []
+
+
+def test_a_linked_file_that_cannot_be_deleted_is_not_reported_as_deleted(tmp_path, monkeypatch):
+    folder, elsewhere = tmp_path / "config", tmp_path / "elsewhere.json"
+    folder.mkdir()
+    elsewhere.write_text(json.dumps(HISTORY))
+    try:
+        (folder / "voice_profile.json").symlink_to(elsewhere)
+    except OSError:
+        pytest.skip("links need extra rights on this Windows")
+    unlink = V.Path.unlink
+
+    def refuse(self, missing_ok=False):
+        if self.name == "elsewhere.json":
+            raise PermissionError("read-only folder")
+        unlink(self, missing_ok=missing_ok)
+    monkeypatch.setattr(V.Path, "unlink", refuse)
+    assert V.delete_learned_files(folder) is False
+    assert V.learned_files(folder)         # the line stays, so it can be tried again
 
 
 # ---------------------------------------------------------------- the app's screens
@@ -290,6 +341,18 @@ def test_the_line_goes_from_both_places_at_once(screen):
     assert LINE not in _texts()
 
 
+def test_after_a_failed_delete_one_press_is_not_enough(screen, monkeypatch):
+    (screen / "voice_profile.json").write_text(json.dumps(HISTORY))
+    calls = []
+    monkeypatch.setattr(V, "delete_learned_files", lambda: calls.append(1) and False)
+    _style_tab()
+    _button("Delete").options["command"]()
+    _button("Really delete?").options["command"]()
+    assert len(calls) == 1
+    _button("Delete").options["command"]()
+    assert len(calls) == 1
+
+
 def test_the_line_stays_when_deleting_fails(screen, monkeypatch):
     (screen / "voice_profile.json").write_text(json.dumps(HISTORY))
     app = _style_tab()
@@ -337,3 +400,21 @@ def test_a_licence_that_lists_voice_profiles_still_works():
     gate = FeatureGate.__new__(FeatureGate)
     gate._license_info = LicenseInfo(is_valid=True, is_premium=True, features=["voice_profiles", "tone_system"])
     assert gate.has_feature("tone_system") and gate.has_feature("voice_profiles")
+
+
+def test_the_mask_marks_the_models_that_can_do_caricature(screen, monkeypatch):
+    monkeypatch.setattr(wm, "_get_llm_models_dir", lambda: screen)
+    menus = []
+
+    class Menu(_Widget):
+        def __init__(self, *args, **options):
+            super().__init__(*args, **options)
+            menus.append(options.get("values") or [])
+    monkeypatch.setattr(wm, "InlineOptionMenu", Menu)
+    app = _App(config={"llama_cpp_model_path": ""})
+    app._build_llamacpp_inline_section(_Widget())
+    shown = next(values for values in menus if len(values) == len(wm.LLM_GGUF_MODELS))
+    for info, text in zip(wm.LLM_GGUF_MODELS.values(), shown):
+        tier = P.detect_model_tier(info["filename"].rsplit(".", 1)[0])
+        assert ("🎭" in text) is (P.MODEL_TIERS[tier]["max_intensity"] == "caricature"), text
+    assert any("🎭" in text for text in shown) and not all("🎭" in text for text in shown)
