@@ -12936,21 +12936,21 @@ class WayfinderApp(ctk.CTk):
         before, so a portal that does not answer now counts as a failure."""
         if not _IS_LINUX or IS_MACOS or IS_WINDOWS:
             return
+        # Every Linux paste: our Tk window owns the clipboard, because the
+        # Flatpak has no clipboard tools and a fresh X11 desktop none either.
+        # The reader lets the paste put the user's clipboard back afterwards.
+        from wayfinder.core.injector import set_portal_clipboard_hooks
+        set_portal_clipboard_hooks(self._set_clipboard_from_worker,
+                                   self._get_clipboard_from_worker,
+                                   self._restore_clipboard_from_worker)
         if not self.config.get("linux_portal_typing", True):
             return
         try:
             from wayfinder.core import portal_keyboard
-            from wayfinder.core.injector import set_portal_clipboard_hooks
             if not portal_keyboard.host_is_wayland_desktop():
                 return
         except Exception:
             return
-        # Characters the keyboard layout lacks are pasted: our Tk window owns
-        # the clipboard (the Flatpak has no clipboard tools). The reader lets
-        # the paste put the user's clipboard back afterwards.
-        set_portal_clipboard_hooks(self._set_clipboard_from_worker,
-                                   self._get_clipboard_from_worker,
-                                   self._restore_clipboard_from_worker)
         try:
             parent = f"x11:{int(self.wm_frame(), 16):x}"
         except Exception:

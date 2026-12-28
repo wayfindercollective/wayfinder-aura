@@ -7,6 +7,7 @@ socket discovery, error handling, and whitespace behavior.
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch, MagicMock, PropertyMock
 
@@ -1018,6 +1019,28 @@ class TestXdotoolShiftIsolation:
         argv = build_xdotool_type_command("no shifts here", 12)
         assert argv == ["xdotool", "type", "--clearmodifiers", "--delay", "12",
                         "--args", "1", "--", "no shifts here"]
+
+    def test_letters_the_layout_lacks_get_time_to_arrive(self):
+        """At 2 ms the spare key was unbound before the app had read it."""
+        argv = build_xdotool_type_command("café au", 2)
+        delays = {argv[i + 7]: argv[i + 3] for i, a in enumerate(argv) if a == "type"}
+        assert delays == {"caf": "2", "é": "20", " au": "2"}
+        slow = build_xdotool_type_command("é", 50)
+        assert slow[slow.index("--delay") + 1] == "50"
+
+    def test_accented_capitals_are_pressed_with_shift(self):
+        """Ubuntu's xdotool typed "Österreich" as "österreich"."""
+        argv = build_xdotool_type_command("ÄÉ ist", 2)
+        assert argv == [
+            "xdotool",
+            "key", "--clearmodifiers", "--delay", "20", "shift+U00C4", "shift+U00C9",
+            "sleep", f"{SHIFT_ISOLATION_GAP_S:.3f}", "keyup", "Shift_L", "Shift_R",
+            "sleep", f"{SHIFT_ISOLATION_GAP_S:.3f}",
+            "type", "--clearmodifiers", "--delay", "2", "--args", "1", "--", " ist",
+        ]
+        # Not capitals: a sign in the same range, a lower-case letter, another script.
+        for text in ("×", "ß", "П"):
+            assert build_xdotool_type_command(text, 2)[1] == "type"
 
     def test_inject_folds_typography_before_typing(self):
         with patch("wayfinder.core.injector.subprocess.run",
@@ -2336,3 +2359,61 @@ class TestLinuxFallbacksLetACancellationThrough:
             with pytest.raises(injector.InjectionCancelled):
                 injector._inject_text_xdotool("retired words", target_window="222")
         assert keys.call_count == 1 and calls == ["getactivewindow"]
+
+
+class TestLinuxPasteClipboard:
+    """2026-12-27, real X11: the paste waited 5 s for xclip and gave up, and
+    with no clipboard tool installed there was no paste at all."""
+
+    @pytest.fixture
+    def paste(self, monkeypatch):
+        from types import SimpleNamespace
+
+        import wayfinder.core.injector as injector
+        import wayfinder.utils.platform as host
+        state = SimpleNamespace(board="theirs", keys=[], tool="xdotool", tools=set(), mod=injector)
+
+        def restore(pasted, previous):
+            if state.board == pasted:
+                state.board = previous
+
+        monkeypatch.setattr(injector.sys, "platform", "linux")
+        monkeypatch.setattr(injector.time, "sleep", lambda _s: None)
+        monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_WRITE",
+                            lambda text: setattr(state, "board", text) or True)
+        monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_READ", lambda: state.board)
+        monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_RESTORE", restore)
+        monkeypatch.setattr(injector, "_send_ctrl_v_linux",
+                            lambda tool: state.keys.append((tool, state.board)))
+        monkeypatch.setattr(injector.shutil, "which",
+                            lambda name: name if name in state.tools else None)
+        monkeypatch.setattr(host, "get_text_injector", lambda: state.tool)
+        return state
+
+    @pytest.mark.parametrize("tool", ["xdotool", "portal", "ydotool"])
+    def test_no_clipboard_tool_has_to_be_installed(self, paste, tool):
+        paste.tool = tool
+        paste.mod.inject_text_clipboard_paste("hello")
+        assert paste.keys == [(tool, "hello")] and paste.board == "theirs"
+
+    def test_a_wayland_app_gets_the_wayland_clipboard(self, paste, monkeypatch):
+        """With ydotool the X11 clipboard may not reach the app in front."""
+        paste.tool, paste.tools, wrote = "ydotool", {"wl-copy"}, []
+        monkeypatch.setattr(paste.mod, "_clipboard_read_linux", lambda: None)
+        monkeypatch.setattr(paste.mod, "_clipboard_write_linux", wrote.append)
+        paste.mod.inject_text_clipboard_paste("hello")
+        assert wrote == ["hello"] and paste.board == "theirs"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX shell")
+    def test_a_tool_that_stays_in_the_background_is_not_waited_for(self, tmp_path, monkeypatch):
+        """xclip serves the clipboard from a child that keeps its output open."""
+        import time
+
+        import wayfinder.core.injector as injector
+        tool = tmp_path / "wl-copy"
+        tool.write_text("#!/bin/sh\ncat > /dev/null\nsleep 20 &\nexit 0\n")
+        tool.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+        started = time.monotonic()
+        injector._clipboard_write_linux("hello")
+        assert time.monotonic() - started < 3

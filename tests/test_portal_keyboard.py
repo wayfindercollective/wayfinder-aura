@@ -963,6 +963,28 @@ def test_app_wires_both_clipboard_hooks_so_the_paste_restores(monkeypatch):
     assert len(starts) == 1
 
 
+@pytest.mark.parametrize("wayland, portal_typing", [(False, True), (True, False)])
+def test_every_linux_desktop_can_paste_from_auras_own_clipboard(monkeypatch, wayland, portal_typing):
+    """X11, or a desktop where the user switched the portal off, has no portal
+    session but still pastes."""
+    from types import SimpleNamespace
+
+    import wayfinder_main as wm
+    from wayfinder.core import injector
+    from wayfinder.core import portal_keyboard as pk
+    hooks = []
+    monkeypatch.setattr(wm, "_IS_LINUX", True)
+    monkeypatch.setattr(wm, "IS_MACOS", False)
+    monkeypatch.setattr(wm, "IS_WINDOWS", False)
+    monkeypatch.setattr(pk, "host_is_wayland_desktop", lambda: wayland)
+    monkeypatch.setattr(injector, "set_portal_clipboard_hooks", lambda *a: hooks.append(a))
+    app = SimpleNamespace(config={"linux_portal_typing": portal_typing},
+                          _set_clipboard_from_worker=1, _get_clipboard_from_worker=2,
+                          _restore_clipboard_from_worker=3)
+    wm.WayfinderApp._start_portal_keyboard(app)
+    assert hooks == [(1, 2, 3)]
+
+
 def test_a_portal_not_up_yet_at_login_is_asked_again(monkeypatch):
     _, starts, logs = _start_portal(monkeypatch, [False, False, True])
     assert len(starts) == 1 and not logs

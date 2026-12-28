@@ -409,6 +409,11 @@ SHIFT_ISOLATION_GAP_S = 0.012
 # but the EI bridge showed the bleed in the field. Native Xorg keeps the
 # configured speed.
 XWAYLAND_MIN_KEY_DELAY_MS = 4
+# Per-key floor for characters the keyboard layout lacks ("ü" on a US layout).
+# xdotool binds each to a spare key, types it and unbinds it; an app that looks
+# the key up after that sees nothing. MEASURED 2026-12-27 on Xorg at 2 ms:
+# German, French and Spanish sentences lost letters in 28 of 36 runs.
+REMAP_MIN_KEY_DELAY_MS = 20
 
 # --- XWayland first-key drop ------------------------------------------------
 # Separate field bug (2026-09-18): the FIRST synthetic key of an injection is
@@ -457,13 +462,15 @@ def fold_typography_for_typing(text: str) -> str:
 def _char_class(ch: str) -> str:
     if ch in _SHIFTED_ASCII:
         return "shift"
+    if "\u00c0" <= ch <= "\u00de" and ch != "\u00d7":
+        return "accented capital"
     if ord(ch) > 0x7E or ord(ch) < 0x20:
         return "remap"   # outside the plain keymap: xdotool binds a scratch keycode
     return "plain"
 
 
 def split_shift_segments(text: str) -> list:
-    """Split *text* into runs that share a typing class (plain / shift / remap).
+    """Split *text* into runs that share a typing class (see _char_class).
 
     Consecutive shifted characters ("JSON", "PR") stay in one run: the risky
     transitions are between classes, and that is where the caller inserts a
@@ -508,11 +515,21 @@ def build_xdotool_type_command(
     for i, seg in enumerate(split_shift_segments(text)):
         if i:
             argv += ["sleep", f"{gap_s:.3f}"]
-        argv += [
-            "type", "--clearmodifiers", "--delay", str(key_delay_ms),
-            "--args", "1", "--", seg,
-        ]
-        if _char_class(seg[0]) == "shift":
+        kind = _char_class(seg[0])
+        delay = key_delay_ms
+        if kind in ("remap", "accented capital"):
+            delay = max(delay, REMAP_MIN_KEY_DELAY_MS)
+        if kind == "accented capital":
+            # xdotool 3.2016 (Debian, Ubuntu) types "Ä", "É" and "Ñ" without
+            # Shift, so they always arrived in lower case.
+            argv += ["key", "--clearmodifiers", "--delay", str(delay),
+                     *(f"shift+U{ord(ch):04X}" for ch in seg)]
+        else:
+            argv += [
+                "type", "--clearmodifiers", "--delay", str(delay),
+                "--args", "1", "--", seg,
+            ]
+        if kind in ("shift", "accented capital"):
             # Release Shift again after every shifted run: when the bridge
             # dropped the real release, the rest of the dictation came out
             # shifted in the field ("... JUST WORRY ABOUT ... BUGS>").
@@ -1621,7 +1638,8 @@ def prime_wayland_injection() -> "tuple[bool, str]":
 
 # --- RemoteDesktop portal (Wayland desktops) --------------------------------
 # Characters the layout has no plain or Shift key for cannot be typed as keys,
-# so such text is pasted instead: the app's Tk window owns the X11
+# so such text is pasted instead (every other Linux paste uses this clipboard
+# too, see _app_clipboard_reaches): the app's Tk window owns the X11
 # CLIPBOARD (the Flatpak has no clipboard tools) and KWin hands it to Wayland
 # apps; then the portal presses Ctrl+V. The app registers the clipboard hooks.
 _PORTAL_CLIPBOARD_WRITE = None   # Callable[[str], bool], set by the app
@@ -1688,6 +1706,11 @@ def _portal_press(combo: str, hold_s: float = 0.0) -> None:
 
 def _portal_paste(text: str) -> None:
     """Clipboard + Ctrl+V through the portal, restoring the old clipboard."""
+    _app_clipboard_paste(text, lambda: _portal_press("ctrl+v", 0.02))
+
+
+def _app_clipboard_paste(text: str, press_ctrl_v) -> None:
+    """Paste with Aura's own window holding the clipboard, then put the old one back."""
     previous = None
     if _PORTAL_CLIPBOARD_READ is not None:
         try:
@@ -1699,7 +1722,7 @@ def _portal_paste(text: str) -> None:
         raise InjectionError("Could not set the clipboard for the paste")
     time.sleep(_PORTAL_PASTE_SETTLE_S)
     try:
-        _portal_press("ctrl+v", 0.02)
+        press_ctrl_v()
     except InjectionCancelled:
         _restore_portal_clipboard(text, previous)   # nothing pasted: now
         raise
@@ -1776,10 +1799,14 @@ def _clipboard_write_linux(text: str, *, restoring: bool = False) -> None:
         if not restoring:
             _refuse_if_cancelled()
         try:
+            # Not capture_output: these tools stay in the background to serve
+            # the clipboard and keep the pipes open, so waiting for the output
+            # to end timed out after 5 s and the paste was given up.
             result = subprocess.run(
                 cmd,
                 input=text.encode("utf-8"),
-                capture_output=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
                 timeout=5,
             )
             if result.returncode == 0:
@@ -1980,6 +2007,12 @@ def _inject_text_clipboard_paste(text: str, cancelled=None) -> None:
             "No text injection tool available for clipboard paste on Linux."
         )
 
+    if _app_clipboard_reaches(tool):
+        # Aura's own window holds the clipboard: no tool to install, and the
+        # user's clipboard is put back in one step.
+        _app_clipboard_paste(text, lambda: _send_ctrl_v_linux(tool))
+        return
+
     old_clipboard = _clipboard_read_linux()
     _refuse_if_cancelled(cancelled)   # the clipboard is not touched for it
     _clipboard_write_linux(text)
@@ -1996,6 +2029,18 @@ def _inject_text_clipboard_paste(text: str, cancelled=None) -> None:
                     _clipboard_write_linux(old_clipboard, restoring=True)
             except Exception:
                 pass
+
+
+def _app_clipboard_reaches(tool: str) -> bool:
+    """Whether what Aura's window puts on the clipboard gets to the app in front.
+
+    Yes on X11 and through the portal. With wtype or ydotool the app in front may
+    be a Wayland one the X11 clipboard is not shared with, so wl-copy goes first.
+    """
+    if _PORTAL_CLIPBOARD_WRITE is None:
+        return False
+    return tool in ("portal", "xdotool") or not any(
+        shutil.which(name) for name in ("wl-copy", "xclip", "xsel"))
 
 
 def _inject_text_type_linux(

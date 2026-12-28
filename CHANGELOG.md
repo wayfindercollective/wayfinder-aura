@@ -9,6 +9,13 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Linux on X11: accented letters arrive.** Aura typed too fast for letters
+  your keyboard layout lacks, so German, French or Spanish lost some of them
+  ("bis spter"), and on Ubuntu and Debian "Österreich" came out as
+  "österreich".
+- **Linux: a paste no longer waits 5 seconds and gives up.** Aura waited for the
+  clipboard tool to finish, which it only does when something else is copied.
+  Pasting also works now with no clipboard tool installed.
 - **Long dictations no longer lose whole passages.** Aura sent the speech engine
   a short hint with every recording. On recordings longer than 30 seconds that
   hint now and then made the engine skip half a minute of speech without a word.
