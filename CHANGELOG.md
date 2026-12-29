@@ -65,7 +65,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **Linux on Wayland: a terminal no longer swallows your text without a word.**
   Aura can't see there which window is in front. If the window takes no paste,
   Aura now says so, in a desktop notification too, and leaves the text on the
-  clipboard, on one line, for you to paste with Ctrl+Shift+V.
+  clipboard, on one line, for you to paste (in a terminal, press Space, then
+  Ctrl+Shift+V). Aura presses no key of its own there, since the window may
+  just as well be a game or a dialog.
 - **Linux on Wayland: what you copied comes back after a paste.** Aura's window
   was behind yours and saw an old clipboard: your copy was not put back, an
   earlier dictation could take its place, and a long dictation with an emoji

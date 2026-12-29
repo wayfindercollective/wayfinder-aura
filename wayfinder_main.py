@@ -13493,7 +13493,8 @@ class WayfinderApp(ctk.CTk):
             "Aura hears gamer talk (inc, pull, LFG, M+...) and keeps your words as said.",
             "One message per dictation: if it's too long, the next part waits in chat for your "
             "Enter. Send it before dictating again.",
-            "In games Aura pastes rather than typing keys, so dictation can't trigger a keybind.",
+            "In these games Aura pastes rather than typing keys, so dictation can't trigger a "
+            "keybind. In any other game, open chat before you dictate.",
         ) + ((
             "Dark Age of Camelot has no paste: press Enter to open chat first, then dictate. "
             "Aura types it into the chat box.",
