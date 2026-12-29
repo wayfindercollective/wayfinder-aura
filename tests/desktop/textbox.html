@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>desktop check textbox</title>
+<textarea autofocus spellcheck="false" autocomplete="off" rows="8" cols="60"></textarea>
+<script>
+// The check reads the box from the window title, without sending a key:
+// name#has the keyboard#what it holds#which load of the page this is
+const box = document.querySelector("textarea"), load = Date.now();
+setInterval(() => {
+  const focused = document.hasFocus() && document.activeElement === box;
+  document.title = ["desktop check textbox", focused, encodeURIComponent(box.value), load].join("#");
+}, 100);
+</script>
