@@ -443,13 +443,18 @@ class TestResidentInferenceIsBounded:
             def close(self):
                 raise AssertionError("must not close under a live worker")
 
+        def cli_target(**_kwargs):
+            # Windows' clock steps in 16 ms, so the hang can leave a sliver
+            # of the budget. Spend it: the CLI rung must find none.
+            time.sleep(0.05)
+            return b.llama_binary, 0
+
         fake = HangingModel()
         LlamaCppCliBackend._resident_cache[b._resident_cache_key()] = fake
         try:
             with patch.object(b, "_resident_model", return_value=fake), \
                  patch.object(b, "_server_generate", return_value=None), \
-                 patch.object(b, "_subprocess_target",
-                              return_value=(b.llama_binary, 0)):
+                 patch.object(b, "_subprocess_target", side_effect=cli_target):
                 # The budget is spent by the hang, so every later rung refuses
                 # and process() raises — process_with_config() one level up is
                 # what converts that into returning the raw text. The point

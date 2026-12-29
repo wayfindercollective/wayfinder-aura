@@ -185,4 +185,5 @@ jobs:
 
       - name: Run tests (Linux-only tests auto-skip via the linux_only marker)
         if: steps.main.outputs.checked != 'true'
-        run: pytest tests/ -n 2 --dist loadfile -q --tb=short -m "not ui and not slow and not network and not perf"
+        # A short temp root: each worker adds a folder, and Windows stops at 260 characters.
+        run: pytest tests/ -n 2 --dist loadfile -q --tb=short --basetemp="$env:RUNNER_TEMP\aci" -m "not ui and not slow and not network and not perf"
