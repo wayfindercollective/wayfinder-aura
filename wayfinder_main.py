@@ -9120,14 +9120,18 @@ class WayfinderApp(ctk.CTk):
 
     def _copy_last_transcription(self) -> None:
         """Copy the last transcription to clipboard."""
-        self._copy_dictation(self.last_transcription)
+        self._copy_dictation(self.last_transcription, self.copy_btn)
 
-    def _copy_dictation(self, text: str) -> None:
+    def _copy_dictation(self, text: str, button=None) -> None:
+        """Copy *text*; the *button* clicked for it says so for a moment."""
         if text:
             self.clipboard_clear()
             self.clipboard_append(text)
             self._restored_copy_held = False   # a dictation, not the user's copy
             self.log("📋 Transcription copied to clipboard")
+            if button is not None:
+                button.configure(text="Copied")
+                button.after(1500, lambda: button.winfo_exists() and button.configure(text="Copy"))
 
     def _build_earlier_dictations(self, card) -> None:
         """Cards for the dictations before the last one. Closed, they show no
@@ -9173,7 +9177,8 @@ class WayfinderApp(ctk.CTk):
                 title.configure(text=f"{when}  ·  {words} word{'' if words == 1 else 's'}")
                 expand.configure(command=lambda body=body, expand=expand, text=text:
                                  self._expand_earlier(body, expand, "" if body.cget("text") else text))
-                copy.configure(command=lambda text=text: self._copy_dictation(text))
+                copy.configure(text="Copy", command=lambda text=text, copy=copy:
+                               self._copy_dictation(text, copy))
                 row.pack(fill="x", pady=(SPACING["sm"], 0))
         if earlier:
             self._earlier_frame.pack(
