@@ -71,6 +71,12 @@ put `[skip ci]` in a pull request's head commit: the required
 checks never report and the pull request cannot merge. Branch rules are in
 [PLATFORM-DEVELOPMENT.md](PLATFORM-DEVELOPMENT.md#branches-and-merges).
 
+A release tag is `main`'s commit plus a version stamp. Its build skips a check
+that `main` passed on the same code in the last 6 hours
+(`scripts/ci/already-checked.py`); Linux then runs only the version and release
+tests. Anything older runs in full, because Linux and Windows builds take the
+library versions of the day.
+
 The Mac runner owner provisions the Python.org 3.12.10 ARM64 framework and
 registers its interpreter at
 `$RUNNER_TOOL_CACHE/Python/3.12.10/arm64/bin/python3`. Mac CI, candidate and release
@@ -178,8 +184,10 @@ Windows model keeps running beside the job. The first auto-admitted job was the
 installer candidate (run 36831537380, 2026-10-01).
 
 The repo variable `AURA_WINDOWS_CI=true` runs `Windows tests` (CI) on pushes and
-pull requests, and the `Windows Candidate` installer build on every push to
-`main` (a newer push cancels an older build). A pull request builds the
+pull requests, and the `Windows Candidate` installer build on pushes to `main`
+(a newer push cancels an older build). A push that touches only `tests/`,
+`docs/` or root `.md` files builds none: the installer contains none of them,
+and release tags always build it. A pull request builds the
 installer only when it touches Windows packaging (`packaging/windows/`,
 requirements, `pyproject.toml`, or the workflow itself), so an ordinary PR
 queues one Windows job. If the Windows runner is
