@@ -305,8 +305,17 @@ def test_type_text_without_the_portal_uses_the_hardened_xdotool_command(monkeypa
     monkeypatch.setattr(injector, "_running_under_xwayland", lambda: True)
     monkeypatch.setattr(gc, "_portal", lambda: None)
     seen = []
-    monkeypatch.setattr(gc.subprocess, "run",
-                        lambda argv, **k: seen.append((argv, k["timeout"])) or _ok())
+    real_run = gc.subprocess.run
+
+    def run(argv, **k):
+        # This patches the whole subprocess module, so on Linux platform's own
+        # `uname -p` comes through here the first time anything asks for it.
+        if argv[0] != "xdotool":
+            return real_run(argv, **k)
+        seen.append((argv, k["timeout"]))
+        return _ok()
+
+    monkeypatch.setattr(gc.subprocess, "run", run)
     text = "RvR “inc” at Emain… GO"
     gc.type_text(text)
     folded = injector.fold_typography_for_typing(text)
