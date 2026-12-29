@@ -563,14 +563,16 @@ def test_earlier_dictations_show_no_words_until_expanded():
         card.pack()
         label = ctk.CTkLabel(card, text="")
         label.pack()
+        copied = []   # stands in for the clipboard
         app = SimpleNamespace(
             font_body=("DejaVu Sans",), font_header=("DejaVu Sans",),
             font_sizes={"small": 12, "caption": 11},
-            recent_dictations=[], transcription_label=label, copied=[],
+            recent_dictations=[], transcription_label=label, log=lambda _line: None,
+            clipboard_clear=copied.clear, clipboard_append=copied.append,
             _expand_earlier=WayfinderApp._expand_earlier,
             _hide_dictate_tips=lambda: None, _refresh_dictate_setup_chip=lambda: None,
         )
-        app._copy_dictation = app.copied.append
+        app._copy_dictation = lambda *args: WayfinderApp._copy_dictation(app, *args)
         app._refresh_earlier_dictations = lambda: WayfinderApp._refresh_earlier_dictations(app)
         WayfinderApp._build_earlier_dictations(app, card)
         assert not app._earlier_frame.winfo_manager()
@@ -580,12 +582,19 @@ def test_earlier_dictations_show_no_words_until_expanded():
         _row, title, body, expand, copy = app._earlier_rows[0]
         assert title.cget("text").endswith("3 words")
         assert body.cget("text") == "" and not body.winfo_manager()
+        later = []
+        copy.after = lambda _ms, callback: later.append(callback)
         copy.invoke()
-        assert app.copied == ["a private thought"]
+        assert copied == ["a private thought"]
+        assert copy.cget("text") == "Copied"
+        later.pop()()
+        assert copy.cget("text") == "Copy"
+        copy.invoke()   # still "Copied" when the next dictation moves the cards
 
         expand.invoke()
         assert body.cget("text") == "a private thought" and body.winfo_manager()
         WayfinderApp._show_on_dictate_tab(app, "a new one")   # closes every card
+        assert copy.cget("text") == "Copy"
         assert all(row[2].cget("text") == "" and not row[2].winfo_manager()
                    for row in app._earlier_rows)
     finally:

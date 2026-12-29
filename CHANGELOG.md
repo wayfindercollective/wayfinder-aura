@@ -13,7 +13,8 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
   is shown as before. The four before it are closed cards with only the time and
   the number of words, each with Expand and Copy, so a dictation that did not
   land is not lost when you make another. The list is kept in memory only and is
-  gone when you quit Aura.
+  gone when you quit Aura. Copy says "Copied" for a moment, so you can see it
+  worked.
 
 ### Changed
 
