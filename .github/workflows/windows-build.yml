@@ -20,6 +20,12 @@ on:
   # bundle too); a newer push cancels an older build (job concurrency below).
   push:
     branches: [main]
+    # None of these go into the installer (packaging/windows/*.spec), and every
+    # release tag builds it whatever changed.
+    paths-ignore:
+      - "tests/**"
+      - "docs/**"
+      - "*.md"
   # Pull requests build it only when Windows packaging changes: Windows tests
   # already gate every PR, and the installer build is the heavy part (~17 min
   # inside the Windows runner's bounds), so one Windows job per PR otherwise.

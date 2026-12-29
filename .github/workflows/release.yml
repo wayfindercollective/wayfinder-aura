@@ -28,6 +28,9 @@ env:
 jobs:
   quality:
     uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      actions: read
 
   release-readiness:
     name: Release Readiness

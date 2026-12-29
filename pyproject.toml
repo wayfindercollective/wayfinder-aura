@@ -60,6 +60,7 @@ dev = [
     "pytest-cov>=4.0.0",
     "pytest-mock>=3.12.0",
     "pytest-timeout>=2.2.0",
+    "pytest-xdist>=3.5.0",
     # tests/test_audio_dsp.py checks core.audio_dsp against scipy.signal; the app
     # itself no longer uses SciPy.
     "scipy>=1.10.0",
