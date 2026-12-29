@@ -92,6 +92,16 @@ def _tests_never_ring(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("wayfinder.feedback.play_cue", lambda _name: None)
 
 
+@pytest.fixture(autouse=True)
+def _tests_never_read_the_real_clipboard(monkeypatch):
+    """A paste looks what is copied, to keep a picture or files through it. A
+    test's paste must not look at the developer's; the tests of that patch over
+    this."""
+    from wayfinder.core import clipboard_keep
+
+    monkeypatch.setattr(clipboard_keep, "keep", lambda *_a, **_k: None)
+
+
 # =============================================================================
 # Directory Fixtures
 # =============================================================================

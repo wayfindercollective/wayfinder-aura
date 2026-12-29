@@ -1,7 +1,8 @@
 """Inside the container: one window, Aura's own delivery code, four checks per delivery.
 
 1. The words arrived, or Aura said they did not.
-2. The user's earlier copy is back (or the clipboard holds what Aura said it holds).
+2. The user's earlier copy is back, text, picture or files (or the clipboard holds
+   what Aura said it holds).
 3. No key went out beyond what that delivery needs. Keys are read off the
    portal's D-Bus calls, outside Aura's code.
 4. No modifier is left held.
@@ -9,13 +10,17 @@
 import ast
 import json
 import os
+import random
 import re
+import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
 import tkinter
 import urllib.parse
+import zlib
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, "/aura/src")
@@ -27,8 +32,27 @@ ACCENTS = "Grüße, naïve café"  # the US layout lacks these: Aura pastes them
 EMAIL = "Hi Sarah,\n\nThanks for the update.\n\nBest,\nAlex"
 FLAT = "Hi Sarah, Thanks for the update. Best, Alex"
 
+
+def picture(side=384):
+    """A PNG of noise: about 440 KB, more than a pipe or one X request holds."""
+    noise = random.Random(7)
+    rows = b"".join(b"\0" + noise.randbytes(side * 3) for _ in range(side))
+
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data
+                + struct.pack(">I", zlib.crc32(kind + data)))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+# What the user copied before these deliveries, instead of a line of text.
+COPIES = {"picture": ("image/png", picture()),
+          "files": ("text/uri-list", b"file:///tmp/holiday%20photo.png\r\nfile:///tmp/notes.txt\r\n")}
+COPIES["game-picture"] = COPIES["picture"]
+
 ROOTS = ("_set_clipboard_from_worker", "_get_clipboard_from_worker",
-         "_restore_clipboard_from_worker", "_serve_watched_clipboard")
+         "_restore_clipboard_from_worker", "_serve_watched_clipboard", "_linux_paste_into_game")
 
 
 def bound_names(node):
@@ -123,13 +147,137 @@ def key(*names):
 
 
 def clipboard():
-    return run("wl-paste", "--no-newline", timeout=8)
+    """The clipboard as a line of text reads it; a picture comes out as nonsense."""
+    return subprocess.run(["wl-paste", "--no-newline"], capture_output=True,
+                          timeout=8).stdout.decode("utf-8", "replace")
 
 
 def user_copies(text):
     subprocess.run(["wl-copy", "--", text], stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=10)
     spin(0.6)
+
+
+def user_copies_data(kind, data):
+    subprocess.run(["wl-copy", "--type", kind], input=data, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.DEVNULL, timeout=10)
+    spin(0.6)
+
+
+def serve_cells(text):
+    """Another program, run on its own: a spreadsheet's copy. The text comes at
+    once and the picture after 3 s, and meanwhile nothing else is answered."""
+    from wayfinder.core import wayland_clipboard, wayland_wire
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(wayland_wire.socket_path())
+        wire = wayland_wire.Wire(sock, None)
+        found = wayland_clipboard._selection(wire)
+        source = wire.new_id()
+        wire.send(found.manager, 0, struct.pack("=I", source))   # create_data_source
+        for mime in ("text/plain;charset=utf-8", "UTF8_STRING", "image/png"):
+            wire.send(source, 0, wayland_wire.pack_string(mime))
+        wire.send(found.device, 0, struct.pack("=I", source))    # set_selection
+        wire.send(found.device, 1)
+        while True:
+            obj, opcode, body = wire.event()
+            if obj == source and opcode == 1:                    # something else was copied
+                return
+            if obj == source and opcode == 0:                    # send
+                mime, fd = wayland_wire.string(body, 0), wire.fds.pop(0)
+                if mime == "image/png":
+                    time.sleep(3)
+                try:
+                    os.set_blocking(fd, True)
+                    with os.fdopen(fd, "wb") as pipe:
+                        pipe.write(picture() if mime == "image/png" else text.encode())
+                except OSError:
+                    pass                                         # nobody waits for it now
+
+
+def user_copies_cells(text):
+    subprocess.Popen([sys.executable, __file__, "--serve-cells", text],
+                     stdout=subprocess.DEVNULL)
+    spin(0.6)
+
+
+def held(kind):
+    """What the clipboard gives a Wayland program as *kind*."""
+    try:
+        return subprocess.run(["wl-paste", "--no-newline", "--type", kind],
+                              capture_output=True, timeout=8).stdout
+    except subprocess.TimeoutExpired:
+        return b""
+
+
+def x11_held(kind):
+    """The same as an X11 program reads it. Not xclip: it takes any property that
+    changes on its window for the next piece, and cuts a large picture short."""
+    from Xlib import X, display
+
+    server = display.Display()
+    try:
+        window = server.screen().root.create_window(
+            0, 0, 1, 1, 0, X.CopyFromParent, event_mask=X.PropertyChangeMask)
+        where = server.intern_atom("DESKTOP_CHECK")
+
+        def wait(wanted):
+            until = time.monotonic() + 5
+            while time.monotonic() < until:
+                while server.pending_events():
+                    event = server.next_event()
+                    if wanted(event):
+                        return event
+                spin(0.005)
+            return None
+
+        def take():
+            found = window.get_full_property(where, X.AnyPropertyType)
+            window.delete_property(where)
+            server.flush()
+            return found
+
+        window.convert_selection(server.intern_atom("CLIPBOARD"), server.intern_atom(kind),
+                                 where, X.CurrentTime)
+        answer = wait(lambda e: e.type == X.SelectionNotify)
+        if answer is None or not answer.property:
+            return b""
+        first = take()
+        if first.property_type != server.intern_atom("INCR"):
+            return bytes(first.value)
+        data = bytearray()
+        while wait(lambda e: e.type == X.PropertyNotify and e.atom == where
+                   and e.state == X.PropertyNewValue):
+            piece = take()
+            if not len(piece.value):
+                return bytes(data)
+            data += bytes(piece.value)
+        return b""
+    finally:
+        server.close()
+
+
+def offered():
+    return set(run("wl-paste", "--list-types", timeout=8).split())
+
+
+def copy_faults(case, delivery, before):
+    """Faults when the copied picture or files are not there to be pasted again."""
+    kind, data = COPIES[delivery]
+    until = time.monotonic() + 3   # a game paste gives it back a moment later
+    while held(kind) != data:
+        if time.monotonic() > until:
+            return [f"the copied {kind} did not come back: clipboard offers {sorted(offered())}"]
+        spin(0.2)
+    faults = []
+    missing = before - offered()
+    if missing:
+        faults.append(f"the copy came back without {sorted(missing)}")
+    if case == "x11-kwrite":   # KWin hands it to X11 programs while one is in front
+        found = x11_held(kind)
+        if found != data:
+            faults.append(f"an X11 program gets {len(found)} bytes of {kind}, not the {len(data)} copied")
+    return faults
 
 
 def kwin(script):
@@ -324,14 +472,21 @@ def tell(line):
     sys.stdout.flush()
 
 
-def check(case, delivery, expected, injector, kwin_keys, wm_class, last):
-    text = {"typed": PLAIN, "email": EMAIL, "accents": ACCENTS}[delivery]
+def check(case, delivery, expected, injector, kwin_keys, wm_class, last, app):
+    text = {"typed": PLAIN, "email": EMAIL}.get(delivery, ACCENTS)
     flat = FLAT if delivery == "email" else text
     faults = []
     focus(wm_class)
     reset(case)
-    mine = f"the user's own copy before {delivery}"
-    user_copies(mine)
+    mine, before = f"the user's own copy before {delivery}", None
+    if delivery in COPIES:
+        user_copies_data(*COPIES[delivery])
+        before = offered()
+    elif delivery == "cells":
+        mine = "Q1\t1200\nQ2\t1350"
+        user_copies_cells(mine)
+    else:
+        user_copies(mine)
     focus(wm_class)
     faults += stray_keys("between deliveries")
 
@@ -340,7 +495,10 @@ def check(case, delivery, expected, injector, kwin_keys, wm_class, last):
     # and a delivery that never returns is a failed one.
     tell(f"DELIVERY {delivery}")
     try:
-        if delivery == "email":
+        if delivery == "game-picture":
+            from wayfinder.core import linux_game_chat
+            app._linux_paste_into_game(text, linux_game_chat.frontmost_app()[0])
+        elif delivery == "email":
             injector.inject_text_with_line_breaks(EMAIL, FLAT)
         else:
             injector.inject_text(text)
@@ -356,12 +514,16 @@ def check(case, delivery, expected, injector, kwin_keys, wm_class, last):
     after = clipboard()
 
     # 2. the clipboard
-    if said is None:
+    if said is None and delivery in COPIES:
+        faults += copy_faults(case, delivery, before)
+    elif said is None:
         if after != mine:
             faults.append(f"the user's copy did not come back: clipboard holds {after[:80]!r}")
     elif "on the clipboard" in said:
         if after != flat:
             faults.append(f"Aura said the text is on the clipboard; it holds {after[:80]!r}")
+    elif delivery in COPIES:
+        faults += copy_faults(case, delivery, before)
     elif after != mine:
         faults.append(f"refused, yet the clipboard changed to {after[:80]!r}")
 
@@ -404,6 +566,9 @@ def check(case, delivery, expected, injector, kwin_keys, wm_class, last):
 
 
 def main():
+    if sys.argv[1] == "--serve-cells":
+        serve_cells(sys.argv[2])
+        return
     case = sys.argv[1]
     wm_class, deliveries = CASES[case]
     monitor = subprocess.Popen(
@@ -435,7 +600,7 @@ def main():
         wait_for_window(wm_class, "desktop check" if wm_class == "firefox" else "")
         for delivery, expected in deliveries.items():
             result = check(case, delivery, expected, injector, kwin_keys, wm_class,
-                           last=delivery == list(deliveries)[-1])
+                           last=delivery == list(deliveries)[-1], app=app)
             tell("CHECK " + json.dumps(result))
         finished.set()
 
