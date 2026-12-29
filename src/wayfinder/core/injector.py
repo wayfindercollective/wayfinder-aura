@@ -1901,11 +1901,13 @@ _game_owes = None   # (dictation, copy) a game paste has still to give back
 
 def copy_for_game_paste():
     """The copied picture or files a game paste has to give back, else None."""
+    from ..utils.platform import is_game_mode
+
     global _game_owes
     with _GAME_LOCK:
         owed, _game_owes = _game_owes, None   # the thread waiting on it stands down
-        if _PORTAL_CLIPBOARD_READ is None:
-            return None
+        if _PORTAL_CLIPBOARD_READ is None or is_game_mode():
+            return None   # Game Mode: a game paste reads no clipboard
         try:
             found = _PORTAL_CLIPBOARD_READ()
         except Exception:
@@ -2271,11 +2273,7 @@ def _inject_text_clipboard_paste(text: str, cancelled=None,
         return _app_clipboard_paste(text, lambda: _send_ctrl_v_linux(tool),
                                     one_line=one_line if tool == "portal" else None)
 
-    old_clipboard = _clipboard_keep.keep()   # a picture or files, a password, or neither
-    if old_clipboard is None:
-        old_clipboard = _clipboard_read_linux()
-    elif not isinstance(old_clipboard, _clipboard_keep.Kept):
-        old_clipboard = None   # a password written back would lose its hint
+    old_clipboard = _clipboard_read_linux()
     _refuse_if_cancelled(cancelled)   # the clipboard is not touched for it
     _clipboard_write_linux(text)
     time.sleep(0.05)
@@ -2283,10 +2281,7 @@ def _inject_text_clipboard_paste(text: str, cancelled=None,
         _send_ctrl_v_linux(tool if tool in ("portal", "xdotool", "wtype", "ydotool") else "ydotool")
     finally:
         # Best-effort restore: only if clipboard still holds our text.
-        if isinstance(old_clipboard, _clipboard_keep.Kept):
-            time.sleep(_PORTAL_RESTORE_AFTER_S)   # nobody can see the fetch here
-            _restore_portal_clipboard(text, old_clipboard)
-        elif old_clipboard is not None:
+        if old_clipboard is not None:
             try:
                 # An email client fetches a long paste a moment after Ctrl+V.
                 time.sleep(0.4 if "\n" in text else 0.08)

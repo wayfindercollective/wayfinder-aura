@@ -10,6 +10,9 @@ import threading
 import time
 
 _CHUNK = 64 * 1024   # well under the largest request every X server takes
+# For the program that copied to say what it has: as long as the text read gives
+# it, so one that is only slow to answer is not taken for one that will not.
+_ANSWER_SECONDS = 1.0
 
 
 def _id(window) -> int:
@@ -99,13 +102,14 @@ class _Client:
 def keep_all(collect, timeout: float) -> dict | None:
     """Every type of what is copied that *collect* asks for,
     {type: (property type, format, value)}."""
-    client = _Client(time.monotonic() + timeout)
+    client = _Client(time.monotonic() + _ANSWER_SECONDS)
     try:
         if not client.owner():
             return None
         offered = client.convert(client.atom("TARGETS"), 1 << 20)
         if offered is None:
             return None
+        client.deadline = time.monotonic() + timeout   # for the copy itself
         name_of = client.display.get_atom_name
 
         def one(name, room):

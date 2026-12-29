@@ -34,7 +34,8 @@ Native KWrite, KWrite under Xwayland, Konsole, a Firefox text box, and a
 Firefox page whose button has focus. Each gets typed text, an Email style
 paste and a paste of accented text. The focused button gets the pastes only:
 typing a space presses a button by nature. The KWrite windows and the text box
-also get a paste with a picture copied and one with files copied, and KWrite
+also get a paste with a picture copied, one with files copied and one with text
+copied along with a very slow picture (a spreadsheet's cells), and KWrite
 under Xwayland gets the paste a game gets. The list is in `cases.py`; a case
 with any of its deliveries unchecked does not pass.
 

@@ -36,6 +36,7 @@ class _Compositor:
         self.data = {}                     # {type: bytes} of a copy that is more than text
         self.source = None                 # (connection, id) of a client offering it
         self.asked = []                    # the types fetched
+        self.slow = ()                     # types that never arrive
         self.stall = self.silent = self.refuse = False
         self.keys, self.keys_version = None, 5   # KWin's key states, {key: state}
         self.folder = tempfile.mkdtemp(prefix="wl", dir="/tmp")   # short: macOS caps the path
@@ -159,7 +160,7 @@ class _Compositor:
                     elif kind == "offer" and opcode == 0:
                         fd, mime = fds.pop(0), wayland_wire.string(body, 0)
                         self.asked.append(mime)
-                        if self.stall:
+                        if self.stall or mime in self.slow:
                             self.held.append(fd)
                         elif self.source:                      # ask who offers it
                             owner, source = self.source
@@ -621,27 +622,36 @@ def test_an_x11_password_is_not_written_back_without_its_hint(aura, compositor):
 @pytest.mark.linux_only
 def test_a_program_that_stopped_answering_is_waited_for_once(aura, compositor):
     compositor.stall = True
-    compositor.copy("", types=("image/png",) + _TEXT)
+    compositor.copy("", types=("image/png",))
     started = time.monotonic()
     aura.paste("the dictation", then=_takes(aura))
     assert aura.pasted == ["the dictation"]
-    assert time.monotonic() - started < 1.8
+    assert time.monotonic() - started < 1.2
 
 
 @pytest.mark.linux_only
-def test_wl_copys_paste_gives_the_picture_back(compositor, monkeypatch):
-    monkeypatch.setattr(clipboard_keep, "keep", _KEEP)
-    monkeypatch.setattr(platform_utils, "is_game_mode", lambda: False)
-    monkeypatch.setattr(portal_keyboard, "host_is_wayland_desktop", lambda: True)
+def test_a_slow_picture_of_copied_text_keeps_the_text(aura, compositor):
+    compositor.slow = ("image/png",)
+    compositor.copy("a1\tb1", types=("image/png",) + _TEXT)
+    aura.paste("the dictation", then=_takes(aura))
+    assert compositor.text == "a1\tb1"
+    assert "image/png" not in compositor.asked
+
+
+@pytest.mark.linux_only
+def test_wl_copys_paste_puts_back_only_text_as_before(compositor, monkeypatch):
+    """Nothing there sees the paste taken: a picture put back after a moment
+    could be what a slow window gets."""
+    clipboard, keys = ["old"], []
+    monkeypatch.setattr(clipboard_keep, "keep", lambda *_a: pytest.fail("looked"))
     monkeypatch.setattr(platform_utils, "get_text_injector", lambda: "ydotool")
     monkeypatch.setattr(injector, "_app_clipboard_reaches", lambda _tool: False)
-    monkeypatch.setattr(injector, "_clipboard_read_linux", lambda: pytest.fail("kept already"))
-    monkeypatch.setattr(injector, "_clipboard_write_linux", compositor.copy)
-    monkeypatch.setattr(injector, "_send_ctrl_v_linux", lambda _tool: None)
-    monkeypatch.setattr(injector, "_PORTAL_RESTORE_AFTER_S", 0)
-    compositor.copy_data(_FILES)
+    monkeypatch.setattr(injector, "_clipboard_read_linux", lambda: clipboard[-1])
+    monkeypatch.setattr(injector, "_clipboard_write_linux",
+                        lambda text, **_kw: clipboard.append(text))
+    monkeypatch.setattr(injector, "_send_ctrl_v_linux", keys.append)
     injector._inject_text_clipboard_paste("the dictation")
-    assert compositor.holds() == _FILES
+    assert clipboard == ["old", "the dictation", "old"] and keys == ["ydotool"]
 
 
 @pytest.fixture
@@ -684,3 +694,19 @@ def test_a_game_that_never_fetched_keeps_the_dictation(game, compositor, monkeyp
     game.say("gg")
     time.sleep(0.6)
     assert compositor.text == "gg"
+
+
+@pytest.mark.linux_only
+def test_game_mode_reads_the_clipboard_as_before(game, aura, compositor, monkeypatch):
+    """A game paste reads nothing; the other paste reads the text and no more."""
+    monkeypatch.setattr(platform_utils, "is_game_mode", lambda: True)
+    compositor.copy_data(_PICTURE)
+    game.say("gg")
+    assert compositor.asked == [] and compositor.text == "gg"
+
+    compositor.manager, read, get = None, [], aura.clipboard_get
+    aura.clipboard_get = lambda type=None: read.append(type) or get(type)
+    aura.x11_copy("copied in the game")
+    aura.paste("the dictation", then=_takes(aura))
+    assert "TARGETS" not in read
+    assert compositor.text == "copied in the game"

@@ -26419,6 +26419,7 @@ class WayfinderApp(ctk.CTk):
         a password, or it cannot be told. *kind* asks for something else, such as
         "TARGETS": the list of what it holds."""
         from wayfinder.core import clipboard_keep, wayland_clipboard
+        from wayfinder.utils.platform import is_game_mode
 
         if not kind:
             copy = clipboard_keep.keep()
@@ -26442,7 +26443,7 @@ class WayfinderApp(ctk.CTk):
             try:
                 if (sure or getattr(self, "_restored_copy_held", False)
                         or not self._aura_holds_x11_clipboard()):
-                    if not kind:
+                    if not kind and not is_game_mode():
                         try:
                             kinds = self.clipboard_get(type="TARGETS")
                         except Exception:

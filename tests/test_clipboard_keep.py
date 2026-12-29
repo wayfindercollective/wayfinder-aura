@@ -11,7 +11,8 @@ import time
 
 import pytest
 
-from wayfinder.core import clipboard_keep, x11_clipboard
+from wayfinder.core import clipboard_keep, injector, x11_clipboard
+from wayfinder.utils import platform as platform_utils
 
 
 def _collect(copied: dict, room_used=None):
@@ -30,7 +31,8 @@ def test_text_alone_is_left_to_the_text_restore():
 
 def test_files_and_pictures_are_read_without_the_copying_programs_leftovers():
     copied = {"TARGETS": b"x", "TIMESTAMP": b"1", "x-special/gnome-copied-files": b"copy\nfile:///a",
-              "text/uri-list": b"file:///a", "UTF8_STRING": b"/a"}
+              "text/uri-list": b"file:///a", "UTF8_STRING": b"/a",
+              "application/vnd.portal.filetransfer": b"123", "application/vnd.portal.files": b"123"}
     assert set(_collect(copied)) == {"x-special/gnome-copied-files", "text/uri-list", "UTF8_STRING"}
     copied = {"image/x-bmp": b"converted", "image/png": b"png", "text/html": b"<img>"}
     assert set(_collect(copied)) == {"image/png", "text/html"}
@@ -49,6 +51,43 @@ def test_a_password_managers_copy_is_not_read():
 ], ids=["an empty picture", "an empty file list", "a picture that never arrives"])
 def test_half_a_copy_is_not_put_back(copied):
     assert _collect(copied) is None
+
+
+def test_one_kind_of_picture_is_enough():
+    """Each is made when asked for: a second one only makes the paste later."""
+    unread = AssertionError("read")
+    copied = {"application/x-qt-image": unread, "image/jpeg": unread, "image/png": b"png",
+              "image/x-icon": unread}
+    assert _collect(copied) == {"image/png": b"png"}
+
+
+def test_copied_text_with_a_picture_of_it_is_left_to_the_text_restore():
+    """Spreadsheet cells: text and a picture that takes seconds. Nothing is
+    asked for, so the program that copied is free when the text is read."""
+    unread = AssertionError("read")
+    assert _collect({"image/png": unread, "text/html": unread, "UTF8_STRING": unread}) is None
+
+
+def test_the_text_of_copied_files_is_read_first_and_never_dropped():
+    asked = []
+
+    def one(name, room):
+        asked.append(name)
+        return None if name == "STRING" else (name.encode(), 1)
+
+    names = ("image/png", "text/uri-list", "UTF8_STRING")
+    assert set(clipboard_keep._collect(names, one)) == set(names)
+    assert asked[0] == "UTF8_STRING"
+    assert clipboard_keep._collect(names + ("STRING",), one) is None
+    assert _collect({"text/uri-list": b"file:///a", "UTF8_STRING": TimeoutError()}) is None
+
+
+def test_game_mode_reads_no_clipboard_for_a_game_paste(monkeypatch):
+    reads = []
+    monkeypatch.setattr(platform_utils, "is_game_mode", lambda: True)
+    monkeypatch.setattr(injector, "_PORTAL_CLIPBOARD_READ", lambda: reads.append("read"))
+    assert injector.copy_for_game_paste() is None
+    assert reads == []
 
 
 def test_too_much_is_not_put_back(monkeypatch):
@@ -81,8 +120,9 @@ def x_server(monkeypatch):
     server.wait(10)
 
 
-def _copy(items: dict):
-    """Another program copies *items*, {type: bytes}, and serves them."""
+def _copy(items: dict, busy: float = 0):
+    """Another program copies *items*, {type: bytes}, and serves them; for the
+    first *busy* seconds it answers nothing."""
     client = x11_clipboard._Client(time.monotonic() + 5)
     d = client.display
     atom = d.intern_atom("CLIPBOARD")
@@ -92,6 +132,7 @@ def _copy(items: dict):
 
     def serve():
         client.deadline = None
+        time.sleep(busy)
         try:
             x11_clipboard._answer(client, offered, 0)
         except Exception:
@@ -123,6 +164,12 @@ def test_x11_something_newly_copied_wins(x_server):
     _copy({"UTF8_STRING": b"copied since"})
     assert not x11_clipboard.replace(kept, "the dictation")
     assert _held() == {"UTF8_STRING": b"copied since"}
+
+
+def test_x11_an_owner_slow_to_say_what_it_has_is_still_heard(x_server):
+    """Giving up on it early would drop the text the restore still waits for."""
+    _copy({"UTF8_STRING": b"words"}, busy=0.6)
+    assert x11_clipboard.keep_all(clipboard_keep._collect, 0.3) is None
 
 
 def test_x11_an_owner_that_never_answers_is_waited_for_briefly(x_server):

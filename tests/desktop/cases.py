@@ -8,8 +8,9 @@ report that checked fewer of them than are listed here.
 #   "either": one or the other, never silence.
 ALL_ARRIVE = {"typed": "arrive", "email": "arrive", "accents": "arrive"}
 # A paste over a copied picture or files: the words arrive and the copy is back.
+# "cells" is text copied with a picture that takes seconds: the text comes back.
 # "game-picture" is the paste a game gets (an X11 window, as a game is).
-KEEPS = {"picture": "arrive", "files": "arrive"}
+KEEPS = {"picture": "arrive", "files": "arrive", "cells": "arrive"}
 CASES = {
     "kwrite": ("kwrite", {**ALL_ARRIVE, **KEEPS}),
     "x11-kwrite": ("kwrite", {**ALL_ARRIVE, **KEEPS, "game-picture": "arrive"}),

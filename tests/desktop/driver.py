@@ -12,6 +12,7 @@ import json
 import os
 import random
 import re
+import socket
 import struct
 import subprocess
 import sys
@@ -160,6 +161,43 @@ def user_copies(text):
 def user_copies_data(kind, data):
     subprocess.run(["wl-copy", "--type", kind], input=data, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=10)
+    spin(0.6)
+
+
+def serve_cells(text):
+    """Another program, run on its own: a spreadsheet's copy. The text comes at
+    once and the picture after 3 s, and meanwhile nothing else is answered."""
+    from wayfinder.core import wayland_clipboard, wayland_wire
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(wayland_wire.socket_path())
+        wire = wayland_wire.Wire(sock, None)
+        found = wayland_clipboard._selection(wire)
+        source = wire.new_id()
+        wire.send(found.manager, 0, struct.pack("=I", source))   # create_data_source
+        for mime in ("text/plain;charset=utf-8", "UTF8_STRING", "image/png"):
+            wire.send(source, 0, wayland_wire.pack_string(mime))
+        wire.send(found.device, 0, struct.pack("=I", source))    # set_selection
+        wire.send(found.device, 1)
+        while True:
+            obj, opcode, body = wire.event()
+            if obj == source and opcode == 1:                    # something else was copied
+                return
+            if obj == source and opcode == 0:                    # send
+                mime, fd = wayland_wire.string(body, 0), wire.fds.pop(0)
+                if mime == "image/png":
+                    time.sleep(3)
+                try:
+                    os.set_blocking(fd, True)
+                    with os.fdopen(fd, "wb") as pipe:
+                        pipe.write(picture() if mime == "image/png" else text.encode())
+                except OSError:
+                    pass                                         # nobody waits for it now
+
+
+def user_copies_cells(text):
+    subprocess.Popen([sys.executable, __file__, "--serve-cells", text],
+                     stdout=subprocess.DEVNULL)
     spin(0.6)
 
 
@@ -444,6 +482,9 @@ def check(case, delivery, expected, injector, kwin_keys, wm_class, last, app):
     if delivery in COPIES:
         user_copies_data(*COPIES[delivery])
         before = offered()
+    elif delivery == "cells":
+        mine = "Q1\t1200\nQ2\t1350"
+        user_copies_cells(mine)
     else:
         user_copies(mine)
     focus(wm_class)
@@ -525,6 +566,9 @@ def check(case, delivery, expected, injector, kwin_keys, wm_class, last, app):
 
 
 def main():
+    if sys.argv[1] == "--serve-cells":
+        serve_cells(sys.argv[2])
+        return
     case = sys.argv[1]
     wm_class, deliveries = CASES[case]
     monitor = subprocess.Popen(

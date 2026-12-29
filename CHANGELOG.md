@@ -85,7 +85,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 - **KDE: a copied picture or copied files are still there after Aura pastes.**
   When Aura had to paste a dictation (game chat, or letters your keyboard cannot
   type), only copied text came back. On Wayland and X11 the picture or files now
-  come back too, until you copy something else or quit Aura.
+  come back too, until you copy something else or quit Aura. A picture copied
+  along with text (spreadsheet cells, say) comes back as the text only, as
+  before. Steam Game Mode, and pasting with wtype or ydotool through wl-copy,
+  behave as they did.
 - **Steam Deck Game Mode: dictation into a game works more than once.** Aura left
   the Ctrl key down in the game after the first paste, and then refused every
   dictation because "a key is still held". Plain X11 desktops had it too.
