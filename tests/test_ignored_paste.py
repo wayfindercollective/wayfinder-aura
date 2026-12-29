@@ -64,7 +64,7 @@ def test_a_terminal_that_ignores_the_email_leaves_it_on_one_line_to_paste(desk, 
     # No key of Aura's own: the window may be a game or a dialog. A shell takes
     # the next key literally, so the message asks for the user's Space first.
     assert desk.keys == ["ctrl+v"]
-    assert "press Space, then Ctrl+Shift+V" in str(e.value)
+    assert "press Space before anything else, then Ctrl+Shift+V" in str(e.value)
 
 
 @pytest.mark.parametrize("manager", [False, True])

@@ -1845,14 +1845,14 @@ def _paste_not_taken(one_line: str) -> InjectionError:
     No key is pressed to tidy up. The window can be a game or a dialog, where a
     key acts: Space clicks a focused button, Backspace dropped a weapon in
     Xonotic. A shell takes the next key after an ignored Ctrl+V literally, so
-    the message asks a terminal user for a Space of their own before pasting.
+    the message asks a terminal user for a Space of their own before anything else.
     """
     _refuse_if_cancelled()   # retired while Aura waited: the clipboard goes back
     kept = _PORTAL_CLIPBOARD_WRITE(one_line)
     err = InjectionError(
         "This window takes no paste (most terminals do not). "
-        + ("Your text is on the clipboard, on one line. In a terminal, press Space, "
-           "then Ctrl+Shift+V" if kept else "Press Copy on the Dictate tab"))
+        + ("Your text is on the clipboard, on one line. In a terminal, press Space "
+           "before anything else, then Ctrl+Shift+V" if kept else "Press Copy on the Dictate tab"))
     err.uncertain_delivery = True   # a very late paste may still land: never type it too
     return err
 
