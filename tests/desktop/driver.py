@@ -19,25 +19,13 @@ import urllib.parse
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, "/aura/src")
+from cases import CASES  # noqa: E402  (beside this file)
 
 XDOTOOL = "/usr/bin/xdotool"   # the check's own keys: never through the portal
 PLAIN = "Move the meeting to Thursday, then tell Sam."
 ACCENTS = "Grüße, naïve café"  # the US layout lacks these: Aura pastes them
 EMAIL = "Hi Sarah,\n\nThanks for the update.\n\nBest,\nAlex"
 FLAT = "Hi Sarah, Thanks for the update. Best, Alex"
-
-# case -> (window class, {delivery: what must happen})
-#   "arrive": the words are in the window.  "say": they cannot be, Aura says so.
-#   "either": one or the other, never silence.
-ALL_ARRIVE = {"typed": "arrive", "email": "arrive", "accents": "arrive"}
-CASES = {
-    "kwrite": ("kwrite", ALL_ARRIVE),
-    "x11-kwrite": ("kwrite", ALL_ARRIVE),
-    "firefox-textbox": ("firefox", ALL_ARRIVE),
-    "konsole": ("konsole", {"typed": "arrive", "email": "either", "accents": "either"}),
-    # No "typed": typed letters and spaces press a focused button by nature.
-    "firefox-button": ("firefox", {"email": "say", "accents": "say"}),
-}
 
 ROOTS = ("_set_clipboard_from_worker", "_get_clipboard_from_worker",
          "_restore_clipboard_from_worker", "_serve_watched_clipboard")
@@ -192,27 +180,44 @@ SYMS = {0xFFE3: "Ctrl", 0xFFE4: "Ctrl", 0xFFE1: "Shift", 0xFFE2: "Shift", 0xFFE9
         0x20: "Space", 0xFF08: "Backspace", 0xFF0D: "Enter", 0xFF09: "Tab", 0xFF1B: "Escape"}
 KEY_LOG = "/tmp/portal-keys.log"
 XDOTOOL_LOG = "/tmp/xdotool.log"
+KEY_CALL = re.compile(rb"member=NotifyKeyboard(Keycode|Keysym)\b.*?\n\s*int32 (-?\d+)"
+                      rb"\n\s*uint32 (\d+)\n", re.S)
+READ = {KEY_LOG: 0, XDOTOOL_LOG: 0}   # how far each log has been read
 
 
-def size(path):
-    return os.path.getsize(path) if os.path.exists(path) else 0
+def unread(path):
+    if not os.path.exists(path):
+        return b""
+    with open(path, "rb") as log:
+        log.seek(READ[path])
+        return log.read()
 
 
-def keys_since(offset):
-    """[(name, pressed)] from the dbus-monitor text written after offset."""
-    with open(KEY_LOG, "rb") as log:
-        log.seek(offset)
-        text = log.read().decode("utf-8", "replace")
-    events = []
-    for block in re.split(r"(?m)^(?=method call)", text):
-        kind = re.search(r"member=NotifyKeyboard(Keycode|Keysym)\b", block)
-        values = re.findall(r"(?m)^\s*int32 (-?\d+)", block)
-        states = re.findall(r"(?m)^\s*uint32 (\d+)", block)
-        if kind and values and states:
-            value = int(values[-1])
-            table = CODES if kind[1] == "Keycode" else SYMS
-            events.append((table.get(value, f"{kind[1].lower()} {value}"), states[-1] == "1"))
+def new_keys():
+    """[(name, pressed)] sent to the portal since the last call. Each key is
+    returned exactly once: the next read starts where this one ended."""
+    events, end = [], 0
+    for call in KEY_CALL.finditer(unread(KEY_LOG)):
+        kind, value = call[1].decode(), int(call[2])
+        table = CODES if kind == "Keycode" else SYMS
+        events.append((table.get(value, f"{kind.lower()} {value}"), call[3] == b"1"))
+        end = call.end()
+    READ[KEY_LOG] += end
     return events
+
+
+def new_xdotool_calls():
+    data = unread(XDOTOOL_LOG)
+    end = data.rfind(b"\n") + 1
+    READ[XDOTOOL_LOG] += end
+    return data[:end].decode("utf-8", "replace").splitlines()
+
+
+def stray_keys(when):
+    """A fault for anything Aura sent outside a delivery."""
+    events, calls = new_keys(), new_xdotool_calls()
+    sent = [name if down else f"{name} released" for name, down in events] + calls
+    return [f"Aura sent keys {when}: {sent}"] if sent else []
 
 
 def key_faults(delivery, text, events, xdotool_calls):
@@ -313,7 +318,13 @@ def reset(case):
     raise RuntimeError(f"the page is not ready (keyboard, contents, load): {now}; {windows()}")
 
 
-def check(case, delivery, expected, injector, kwin_keys, wm_class):
+def tell(line):
+    """A line run.py reads, on a line of its own even if Aura printed half of one."""
+    sys.stdout.write(f"\n{line}\n")
+    sys.stdout.flush()
+
+
+def check(case, delivery, expected, injector, kwin_keys, wm_class, last):
     text = {"typed": PLAIN, "email": EMAIL, "accents": ACCENTS}[delivery]
     flat = FLAT if delivery == "email" else text
     faults = []
@@ -322,9 +333,12 @@ def check(case, delivery, expected, injector, kwin_keys, wm_class):
     mine = f"the user's own copy before {delivery}"
     user_copies(mine)
     focus(wm_class)
+    faults += stray_keys("between deliveries")
 
-    offset, xdotool_offset = size(KEY_LOG), size(XDOTOOL_LOG)
     said = None
+    # run.py reads these two lines: after the first there is no second start,
+    # and a delivery that never returns is a failed one.
+    tell(f"DELIVERY {delivery}")
     try:
         if delivery == "email":
             injector.inject_text_with_line_breaks(EMAIL, FLAT)
@@ -332,13 +346,12 @@ def check(case, delivery, expected, injector, kwin_keys, wm_class):
             injector.inject_text(text)
     except injector.InjectionError as exc:
         said = str(exc)
+    except Exception as exc:
+        said = f"{type(exc).__name__}: {exc}"
+        faults.append(f"Aura's delivery raised {said}")
+    tell(f"RETURNED {delivery}")
     spin(1.0)
-    events = keys_since(offset)
-    xdotool_calls = []
-    if size(XDOTOOL_LOG) > xdotool_offset:
-        with open(XDOTOOL_LOG) as log:
-            log.seek(xdotool_offset)
-            xdotool_calls = log.read().split("\n")[:-1]
+    events, xdotool_calls = new_keys(), new_xdotool_calls()
     stuck = kwin_keys.stuck_modifiers() if kwin_keys else None
     after = clipboard()
 
@@ -382,6 +395,10 @@ def check(case, delivery, expected, injector, kwin_keys, wm_class):
             what = "following the message" if case == "konsole" and said is not None else "the window"
             faults.append(f"{what} should give {want!r}, found {found!r}")
 
+    if last:
+        spin(3.0)   # a key sent late still counts
+        faults += stray_keys("after the last delivery")
+
     outcome = "arrived" if said is None else "said it could not"
     return {"delivery": delivery, "outcome": outcome, "faults": faults}
 
@@ -403,7 +420,7 @@ def main():
     injector.set_portal_clipboard_hooks(app._set_clipboard_from_worker,
                                         app._get_clipboard_from_worker,
                                         app._restore_clipboard_from_worker)
-    report = {"case": case, "checks": []}
+    errors, finished = [], threading.Event()
 
     def work():
         keyboard = portal_keyboard.keyboard()
@@ -417,8 +434,10 @@ def main():
             raise RuntimeError(f"portal keyboard not ready: {keyboard.state} {keyboard.detail}")
         wait_for_window(wm_class, "desktop check" if wm_class == "firefox" else "")
         for delivery, expected in deliveries.items():
-            report["checks"].append(
-                check(case, delivery, expected, injector, kwin_keys, wm_class))
+            result = check(case, delivery, expected, injector, kwin_keys, wm_class,
+                           last=delivery == list(deliveries)[-1])
+            tell("CHECK " + json.dumps(result))
+        finished.set()
 
     def guarded():
         try:
@@ -426,14 +445,16 @@ def main():
         except BaseException as exc:   # reported to the runner, never a silent pass
             import traceback
             traceback.print_exc()
-            report["error"] = f"{type(exc).__name__}: {exc}"
+            errors.append(f"{type(exc).__name__}: {exc}")
         finally:
             app.after(0, app.destroy)
 
     threading.Thread(target=guarded, daemon=True).start()
     app.mainloop()
+    if not errors and not finished.is_set():
+        errors.append("the app window closed before the checks finished")
     monitor.terminate()
-    print("RESULT " + json.dumps(report), flush=True)
+    tell("RESULT " + json.dumps({"error": errors[0] if errors else None}))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 # Inside the container: a KWin Wayland desktop with Xwayland and the KDE portal,
 # one program in it, then the driver. usage: session.sh <case>
 case=$1
+echo "KWIN $(rpm -q --qf '%{VERSION}' kwin)"
 export HOME=/root XDG_RUNTIME_DIR=/run/u; mkdir -p -m700 $XDG_RUNTIME_DIR; mkdir -p -m1777 /tmp/.X11-unix
 export XDG_CURRENT_DESKTOP=KDE XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=KDE
 export KDE_FULL_SESSION=true KDE_SESSION_VERSION=6 LANG=C.UTF-8 QT_FORCE_STDERR_LOGGING=1
