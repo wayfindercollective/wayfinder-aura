@@ -2325,6 +2325,12 @@ class _FakeWindows:
             return 1 if fmt in self.formats else 0
         return 1 if self.clipboard is not None else 0
 
+    def EnumClipboardFormats(self, previous):
+        assert self.opened
+        present = ([13] if self.clipboard is not None else []) + list(self.formats)
+        at = present.index(previous) + 1 if previous else 0
+        return present[at] if at < len(present) else 0
+
     def GetClipboardSequenceNumber(self):
         return self.seq
 
@@ -3683,3 +3689,78 @@ def test_releasing_alt_does_not_open_the_window_menu_on_windows():
     assert "self.bind_all(alt_up, lambda _e: None)" in block
     for sequence in ("<Alt-KeyRelease>", "<KeyRelease-Alt_L>", "<KeyRelease-Alt_R>"):
         assert f'"{sequence}"' in block
+
+
+# --- a paste keeps more than text: pictures, files, formatting ----------------
+
+_DIB, _HDROP, _DIBV5 = 8, 15, 17
+
+
+def _copied_more_than_text(monkeypatch, text=None):
+    rig, w = _windows_send_rig(monkeypatch)
+    html = rig.fake.RegisterClipboardFormatW("HTML Format")
+    copied = {_HDROP: b"the files", _DIB: b"the picture", html: b"<b>bold</b>"}
+    rig.fake.clipboard = text
+    rig.fake.formats.update(copied)
+    return rig, w, copied
+
+
+def _still_there(rig, copied):
+    return {fmt: rig.fake.formats.get(fmt) for fmt in copied} == copied
+
+
+@pytest.mark.parametrize("text", [None, "bold"], ids=["no text", "formatted text"])
+def test_a_paste_puts_pictures_files_and_formatting_back(monkeypatch, text):
+    rig, w, copied = _copied_more_than_text(monkeypatch, text)
+    previous, mark = w._paste_write_windows("dictation")
+    assert rig.clipboard == "dictation" and not set(copied) & set(rig.fake.formats)
+    assert w._restore_job(previous, "dictation", mark, w._NullDiagnostics())() is True
+    assert rig.clipboard == text and _still_there(rig, copied)
+
+
+@pytest.mark.parametrize("refused", ["the dictation", "the mark"])
+def test_a_refused_paste_write_leaves_pictures_and_files_in_place(monkeypatch, refused):
+    import ctypes
+    from wayfinder.core import injector
+    rig, w, copied = _copied_more_than_text(monkeypatch)
+    mark_fmt = rig.fake.RegisterClipboardFormatW(w._OWNER_MARK_FORMAT)
+    rig.fake.on_set = (
+        (lambda fmt, handle: fmt == 13 and ctypes.wstring_at(handle) == "dictation")
+        if refused == "the dictation" else (lambda fmt, _handle: fmt == mark_fmt))
+    with pytest.raises(injector.InjectionError):
+        w._paste_write_windows("dictation")
+    assert rig.clipboard is None and _still_there(rig, copied)
+
+
+def test_a_refused_restore_write_still_owes_pictures_and_files(monkeypatch):
+    rig, w, copied = _copied_more_than_text(monkeypatch)
+    previous, mark = w._paste_write_windows("dictation")
+    job = w._restore_job(previous, "dictation", mark, w._NullDiagnostics())
+    rig.fake.on_set = lambda fmt, _handle: fmt == _HDROP
+    assert job() is False and rig.clipboard == "dictation"
+    rig.fake.on_set = None
+    assert job() is True and _still_there(rig, copied)
+
+
+@pytest.mark.parametrize("why", ["unreadable", "too large"])
+def test_what_cannot_be_kept_is_never_emptied(monkeypatch, why):
+    from wayfinder.core import injector
+    rig, w, copied = _copied_more_than_text(monkeypatch)
+    if why == "too large":
+        monkeypatch.setattr(w, "_KEEP_MAX_BYTES", 4)
+    else:
+        real = rig.fake.GetClipboardData
+        monkeypatch.setattr(rig.fake, "GetClipboardData",
+                            lambda fmt: 0 if fmt == _HDROP else real(fmt))
+    with pytest.raises(injector.InjectionError):
+        w._paste_write_windows("dictation")
+    assert "empty" not in rig.fake.events and _still_there(rig, copied)
+
+
+def test_one_picture_is_kept_once(monkeypatch):
+    """Windows offers a picture in two layouts and makes either from the other."""
+    rig, w, _copied = _copied_more_than_text(monkeypatch)
+    rig.fake.formats[_DIBV5] = b"the same picture"
+    previous, _mark = w._paste_write_windows("dictation")
+    kept = [fmt for fmt, _raw in previous.others]
+    assert _DIB in kept and _DIBV5 not in kept

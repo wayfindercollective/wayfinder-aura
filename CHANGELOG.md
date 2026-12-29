@@ -38,6 +38,10 @@ and this project aims to follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Windows: dictating no longer throws away what you had copied.** A picture
+  or files on the clipboard were replaced by the dictated words, and copied text
+  lost its formatting. Aura now puts all of it back after it pastes. When it
+  cannot hold a copy, it types instead and leaves the clipboard alone.
 - **KDE: dictating no longer taps Alt, or signs you out of Slack.** Before
   typing, Aura tapped Ctrl, Alt and Meta to clear a stuck key. Slack and other
   Electron apps took the Alt tap as "open the menu bar", so the first letters
