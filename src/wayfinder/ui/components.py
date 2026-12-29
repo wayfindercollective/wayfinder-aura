@@ -366,8 +366,9 @@ SETTING_TOOLTIPS = {
         "dictation: past WoW's 255-character limit, the next part waits in chat "
         "for your Enter.\n"
         "Also set up for Final Fantasy XIV, Elder Scrolls Online, Lord of the Rings "
-        "Online, Albion Online, RuneScape and EVE Online. In games Aura pastes "
-        "rather than typing keys, so dictation can't trigger a keybind."
+        "Online, Albion Online, RuneScape and EVE Online. In these games Aura "
+        "pastes rather than typing keys, so dictation can't trigger a keybind. In any "
+        "other game, open chat before you dictate."
         + (
             "\nDark Age of Camelot (Linux) has no paste: press Enter to open chat "
             "first, then dictate, and Aura types it into the chat box."

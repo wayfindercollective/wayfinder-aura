@@ -99,9 +99,12 @@ each, with and without a clipboard manager running:
 - Firefox on GNOME did not take the very first paste after it opened, in both
   runs. Aura noticed without the clipboard manager and missed it with one, most
   likely because the manager read the text late, which looks the same.
-- The user's own Ctrl+Shift+V then puts the email on one line, unharmed (12 of
-  12). Without the space and Backspace Aura presses first, the shell takes the
-  next paste literally ("^[[200~").
+- Aura then pressed Space and Backspace, and the user's own Ctrl+Shift+V put the
+  email on one line, unharmed (12 of 12). It no longer presses them: the window
+  need not be a terminal. On KWin 6.8 and 6.7 the Space clicked a focused button
+  in Firefox, and in Xonotic the Backspace dropped a weapon. A shell takes the
+  next key literally, so the message asks the user to press Space first; a paste
+  without it shows "^[[200~" on the command line and runs nothing.
 - 17,400 characters with accents and Japanese arrive unchanged through Tk 8.6, the
   version Aura ships, and the user's clipboard comes back. Tk 8.6 cannot cut a text
   of more than 2,600 bytes inside an emoji, so Aura leaves such a text to Tk and does

@@ -1840,22 +1840,19 @@ def _app_clipboard_paste(text: str, press_ctrl_v, one_line: "str | None" = None)
 
 
 def _paste_not_taken(one_line: str) -> InjectionError:
-    """The window ignored Ctrl+V: tidy up after it and tell the user what to do."""
-    try:
-        # A shell takes the key after an ignored Ctrl+V literally, and the user's
-        # own paste or Ctrl+C would land as "^[[200~" or "^C". A space, deleted
-        # again, is that key.
-        _portal_press("space")
-        _portal_press("backspace")
-    except InjectionCancelled:
-        raise
-    except InjectionError:
-        pass
+    """The window ignored Ctrl+V: keep the text and say what to do.
+
+    No key is pressed to tidy up. The window can be a game or a dialog, where a
+    key acts: Space clicks a focused button, Backspace dropped a weapon in
+    Xonotic. A shell takes the next key after an ignored Ctrl+V literally, so
+    the message asks a terminal user for a Space of their own before anything else.
+    """
+    _refuse_if_cancelled()   # retired while Aura waited: the clipboard goes back
     kept = _PORTAL_CLIPBOARD_WRITE(one_line)
     err = InjectionError(
         "This window takes no paste (most terminals do not). "
-        + ("Your text is on the clipboard, on one line: press Ctrl+Shift+V there"
-           if kept else "Press Copy on the Dictate tab"))
+        + ("Your text is on the clipboard, on one line. In a terminal, press Space "
+           "before anything else, then Ctrl+Shift+V" if kept else "Press Copy on the Dictate tab"))
     err.uncertain_delivery = True   # a very late paste may still land: never type it too
     return err
 
