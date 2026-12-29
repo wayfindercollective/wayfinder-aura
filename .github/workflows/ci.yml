@@ -117,7 +117,7 @@ jobs:
 
       - name: Install Aura + test tools
         if: steps.main.outputs.checked != 'true'
-        run: python -m pip install -c packaging/macos/constraints.txt -e . pytest pytest-mock pytest-timeout pytest-xdist
+        run: python -m pip install -c packaging/macos/constraints.txt -e . pytest pytest-mock pytest-timeout
 
       - name: Verify native platform boundaries
         if: steps.main.outputs.checked != 'true'
@@ -125,7 +125,8 @@ jobs:
 
       - name: Run macOS tests
         if: steps.main.outputs.checked != 'true'
-        run: python -m pytest tests/ -n 4 --dist loadfile -q --tb=short -m "not ui and not slow and not network and not perf"
+        # One process: the Mac runner's job audit fails under pytest-xdist workers.
+        run: python -m pytest tests/ -q --tb=short -m "not ui and not slow and not network and not perf"
 
   windows-tests:
     name: Windows tests
