@@ -450,7 +450,7 @@ def deliver(monkeypatch):
     monkeypatch.setattr(injector, "_inject_text_pyautogui",
                         lambda text, *_a, **_k: calls.append(("paste", text)))
     monkeypatch.setattr(injector_windows, "inject_text_paste_windows",
-                        lambda text, _c=None: calls.append(("paste", text)))
+                        lambda text, _c=None, **_k: calls.append(("paste", text)))
     monkeypatch.setattr(injector_windows, "inject_text_windows",
                         lambda text, *_a, **_k: calls.append(("type", text)))
 

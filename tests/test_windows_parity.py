@@ -2159,7 +2159,7 @@ def test_a_retired_windows_paste_types_nothing_instead(monkeypatch, paste_error)
 
     typed = []
 
-    def paste(text, cancelled=None):
+    def paste(text, cancelled=None, **_kwargs):
         if paste_error == "cancelled":
             raise injector.InjectionCancelled("the dictation was retired: nothing injected")
         raise injector.InjectionError("Could not write to the Windows clipboard for paste.")
@@ -2225,6 +2225,7 @@ class _FakeWindows:
         self.on_open = self.on_write = self.on_send = self.on_set = self.on_alloc = None
         self.on_lock = None
         self.windows, self.formats, self._names = set(), {}, {}
+        self.order, self.owner, self.owner_answers = [], None, True
         self.no_windows = False
         self._memory = {}
         self.freed = []                 # handles GlobalFree was called with
@@ -2288,7 +2289,14 @@ class _FakeWindows:
         self.events.append("empty")
         self.clipboard, self.seq, self._changed = None, self.seq + 1, True
         self.formats.clear()
+        self.order.clear()
         return 1
+
+    def GetClipboardOwner(self):
+        return self.owner
+
+    def SendMessageTimeoutW(self, *_args):
+        return int(self.owner_answers)
 
     def SetClipboardData(self, fmt, handle):
         import ctypes
@@ -2304,6 +2312,8 @@ class _FakeWindows:
                 self.on_write(self.clipboard)
         else:
             self.formats[fmt] = bytes(self._memory[handle])
+        if fmt not in self.order:
+            self.order.append(fmt)
         self.seq, self._changed = self.seq + 1, True
         return handle
 
@@ -2324,6 +2334,14 @@ class _FakeWindows:
         if fmt != 13:
             return 1 if fmt in self.formats else 0
         return 1 if self.clipboard is not None else 0
+
+    def EnumClipboardFormats(self, previous):
+        assert self.opened
+        present = ([13] if self.clipboard is not None else []) + list(self.formats)
+        present.sort(key=lambda fmt: self.order.index(fmt) if fmt in self.order
+                     else len(self.order))
+        at = present.index(previous) + 1 if previous else 0
+        return present[at] if at < len(present) else 0
 
     def GetClipboardSequenceNumber(self):
         return self.seq
@@ -2553,7 +2571,7 @@ def test_inject_text_surfaces_an_uncertain_paste_instead_of_typing(monkeypatch):
 
     typed = []
 
-    def paste(text, cancelled=None):
+    def paste(text, cancelled=None, **_kwargs):
         err = injector.InjectionError("SendInput injected 2/4 events (WinError 5).")
         err.uncertain_delivery = True
         raise err
@@ -3683,3 +3701,214 @@ def test_releasing_alt_does_not_open_the_window_menu_on_windows():
     assert "self.bind_all(alt_up, lambda _e: None)" in block
     for sequence in ("<Alt-KeyRelease>", "<KeyRelease-Alt_L>", "<KeyRelease-Alt_R>"):
         assert f'"{sequence}"' in block
+
+
+# --- a paste keeps more than text: pictures, files, formatting ----------------
+
+_DIB, _HDROP, _DIBV5 = 8, 15, 17
+
+
+def _copied_more_than_text(monkeypatch, text=None):
+    rig, w = _windows_send_rig(monkeypatch)
+    html = rig.fake.RegisterClipboardFormatW("HTML Format")
+    copied = {_HDROP: b"the files", _DIB: b"the picture", html: b"<b>bold</b>"}
+    rig.fake.clipboard = text
+    rig.fake.formats.update(copied)
+    return rig, w, copied
+
+
+def _still_there(rig, copied):
+    return {fmt: rig.fake.formats.get(fmt) for fmt in copied} == copied
+
+
+@pytest.mark.parametrize("text", [None, "bold"], ids=["no text", "formatted text"])
+def test_a_paste_puts_pictures_files_and_formatting_back(monkeypatch, text):
+    rig, w, copied = _copied_more_than_text(monkeypatch, text)
+    previous, mark = w._paste_write_windows("dictation")
+    assert rig.clipboard == "dictation" and not set(copied) & set(rig.fake.formats)
+    assert w._restore_job(previous, "dictation", mark, w._NullDiagnostics())() is True
+    assert rig.clipboard == text and _still_there(rig, copied)
+
+
+@pytest.mark.parametrize("refused", ["the dictation", "the mark"])
+def test_a_refused_paste_write_leaves_pictures_and_files_in_place(monkeypatch, refused):
+    import ctypes
+    from wayfinder.core import injector
+    rig, w, copied = _copied_more_than_text(monkeypatch)
+    mark_fmt = rig.fake.RegisterClipboardFormatW(w._OWNER_MARK_FORMAT)
+    rig.fake.on_set = (
+        (lambda fmt, handle: fmt == 13 and ctypes.wstring_at(handle) == "dictation")
+        if refused == "the dictation" else (lambda fmt, _handle: fmt == mark_fmt))
+    with pytest.raises(injector.InjectionError):
+        w._paste_write_windows("dictation")
+    assert rig.clipboard is None and _still_there(rig, copied)
+
+
+def test_a_refused_restore_write_still_owes_pictures_and_files(monkeypatch):
+    rig, w, copied = _copied_more_than_text(monkeypatch)
+    previous, mark = w._paste_write_windows("dictation")
+    job = w._restore_job(previous, "dictation", mark, w._NullDiagnostics())
+    rig.fake.on_set = lambda fmt, _handle: fmt == _HDROP
+    assert job() is False and rig.clipboard == "dictation"
+    rig.fake.on_set = None
+    assert job() is True and _still_there(rig, copied)
+
+
+def _cannot_be_had(monkeypatch, rig, w, why):
+    if why == "too large":
+        monkeypatch.setattr(w, "_KEEP_MAX_BYTES", 4)
+    elif why == "owner hung":
+        rig.fake.owner, rig.fake.owner_answers = 1, False
+    else:
+        theirs, real = set(rig.fake.formats), rig.fake.GetClipboardData
+        monkeypatch.setattr(rig.fake, "GetClipboardData",
+                            lambda fmt: 0 if fmt in theirs else real(fmt))
+
+
+def _log_of(monkeypatch, w):
+    lines = []
+    monkeypatch.setattr(w, "_paste_reporter", lines.append)
+    return lines
+
+
+_WHY = ["unreadable", "too large", "owner hung"]
+
+
+@pytest.mark.parametrize("why", _WHY)
+def test_what_cannot_be_kept_is_never_emptied_when_typing_can_stand_in(monkeypatch, why):
+    from wayfinder.core import injector
+    rig, w, copied = _copied_more_than_text(monkeypatch)
+    _cannot_be_had(monkeypatch, rig, w, why)
+    with pytest.raises(injector.InjectionError):
+        w._paste_write_windows("dictation", may_type_instead=True)
+    assert "empty" not in rig.fake.events and _still_there(rig, copied)
+
+
+@pytest.mark.parametrize("why", _WHY)
+def test_a_game_paste_goes_even_when_a_copy_cannot_be_kept(monkeypatch, why):
+    """No typing into a game: the dictation must not be lost over the clipboard."""
+    rig, w, _copied = _copied_more_than_text(monkeypatch)
+    _cannot_be_had(monkeypatch, rig, w, why)
+    lines = _log_of(monkeypatch, w)
+    w._paste_write_windows("dictation")
+    assert rig.clipboard == "dictation"
+    assert any("could not be kept" in line for line in lines)
+
+
+@pytest.mark.parametrize("why", _WHY)
+def test_beside_text_nothing_stops_the_paste(monkeypatch, why):
+    rig, w, _copied = _copied_more_than_text(monkeypatch, "theirs")
+    _cannot_be_had(monkeypatch, rig, w, why)
+    previous, mark = w._paste_write_windows("dictation", may_type_instead=True)
+    assert rig.clipboard == "dictation"
+    assert w._restore_job(previous, "dictation", mark, w._NullDiagnostics())() is True
+    assert rig.clipboard == "theirs"
+
+
+def test_no_more_is_asked_for_after_the_time_limit(monkeypatch):
+    rig, w, _copied = _copied_more_than_text(monkeypatch, "theirs")
+    clock, asked, real = [0.0], [], rig.fake.GetClipboardData
+    monkeypatch.setattr(w.time, "monotonic", lambda: clock[0])
+
+    def slow_refusal(fmt):
+        if fmt == 13:
+            return real(fmt)
+        asked.append(fmt)
+        clock[0] += 3.0
+        return 0
+
+    monkeypatch.setattr(rig.fake, "GetClipboardData", slow_refusal)
+    w._paste_write_windows("dictation")
+    assert asked == [_HDROP]
+
+
+def test_formatting_offered_ahead_of_the_text_comes_back_ahead_of_it(monkeypatch):
+    rig, w = _windows_send_rig(monkeypatch)
+    rich = rig.fake.RegisterClipboardFormatW("Rich Text Format")
+    rig.fake.clipboard, rig.fake.order = "bold", [rich, 13]
+    rig.fake.formats[rich] = b"{\\rtf bold}"
+    previous, mark = w._paste_write_windows("dictation")
+    w._restore_job(previous, "dictation", mark, w._NullDiagnostics())()
+    assert [fmt for fmt in rig.fake.order if fmt in (rich, 13)] == [rich, 13]
+
+
+@pytest.mark.parametrize("what", [2, 9, 0x201, 0x300, "DataObject", "Ole Private Data", "FileContents"])
+def test_handles_and_ole_notes_are_left_alone(monkeypatch, what):
+    rig, w, _copied = _copied_more_than_text(monkeypatch)
+    fmt = rig.fake.RegisterClipboardFormatW(what) if isinstance(what, str) else what
+    rig.fake.formats[fmt] = b"a handle, not a picture"
+    previous, _mark = w._paste_write_windows("dictation")
+    assert fmt not in [kept for kept, _raw in previous.others]
+
+
+def test_a_format_refused_on_the_way_back_is_freed_and_said(monkeypatch):
+    rig, w, _copied = _copied_more_than_text(monkeypatch)
+    html = rig.fake.RegisterClipboardFormatW("HTML Format")
+    previous, mark = w._paste_write_windows("dictation")
+    lines, refused = _log_of(monkeypatch, w), []
+    rig.fake.on_set = lambda fmt, handle: fmt == html and not refused.append(handle)
+    assert w._restore_job(previous, "dictation", mark, w._NullDiagnostics())() is True
+    assert refused and refused[-1] in rig.fake.freed
+    assert any("could not be put back" in line for line in lines)
+
+
+@pytest.mark.parametrize("call", ["plain", "with line breaks"])
+def test_dictation_types_rather_than_drop_copied_files(monkeypatch, call):
+    """Both ordinary routes can type, so both leave an unkeepable copy alone."""
+    from wayfinder.core import injector
+    rig, w, copied = _copied_more_than_text(monkeypatch)
+    _cannot_be_had(monkeypatch, rig, w, "unreadable")
+    typed = []
+    monkeypatch.setattr(w, "inject_text_windows", lambda *a, **k: typed.append(a[0]))
+    monkeypatch.setattr(injector.sys, "platform", "win32")
+    monkeypatch.setattr(injector, "_front_app", lambda: "")
+    if call == "plain":
+        injector.inject_text("dictation")
+    else:
+        injector.inject_text_with_line_breaks("dictation", "dictation")
+    assert typed == ["dictation"]
+    assert rig.sent == [] and _still_there(rig, copied)
+
+
+def test_text_behind_formatting_survives_a_failed_restore_and_a_second_paste(monkeypatch):
+    import ctypes
+    rig, w = _windows_send_rig(monkeypatch)
+    rich = rig.fake.RegisterClipboardFormatW("Rich Text Format")
+    rig.fake.clipboard, rig.fake.order = "mine", [rich, 13]
+    rig.fake.formats[rich] = b"{\\rtf mine}"
+    previous, mark = w._paste_write_windows("one")
+    job = w._restore_job(previous, "one", mark, w._NullDiagnostics())
+    monkeypatch.setattr(w._pending_restore, "_job", job)
+    rig.fake.on_set = lambda fmt, handle: fmt == 13 and ctypes.wstring_at(handle) == "mine"
+    assert job() is False
+    rig.fake.on_set = None
+    again, _mark = w._paste_write_windows("two")
+    assert w._parts(again)[0] == "mine"
+
+
+@pytest.mark.parametrize("may_type", [False, True], ids=["game", "can type"])
+def test_no_memory_for_the_backup_never_costs_a_game_its_paste(monkeypatch, may_type):
+    from wayfinder.core import injector
+    rig, w, copied = _copied_more_than_text(monkeypatch, "theirs")
+    real = w._global_copy
+    monkeypatch.setattr(w, "_global_copy",
+                        lambda raw: 0 if raw == copied[_DIB] else real(raw))
+    lines = _log_of(monkeypatch, w)
+    if may_type:
+        with pytest.raises(injector.InjectionError):
+            w._paste_write_windows("dictation", may_type_instead=True)
+        assert "empty" not in rig.fake.events and _still_there(rig, copied)
+        return
+    previous, _mark = w._paste_write_windows("dictation")
+    assert rig.clipboard == "dictation" and previous == "theirs"
+    assert any("could not be kept" in line for line in lines)
+
+
+def test_a_second_picture_layout_that_does_not_fit_is_no_loss(monkeypatch):
+    rig, w = _windows_send_rig(monkeypatch)
+    rig.fake.formats.update({_DIB: b"x" * 8, _DIBV5: b"y" * 8})
+    monkeypatch.setattr(w, "_KEEP_MAX_BYTES", 12)
+    lines = _log_of(monkeypatch, w)
+    previous, _mark = w._paste_write_windows("dictation", may_type_instead=True)
+    assert [fmt for fmt, _raw in previous.others] == [_DIB]
+    assert not any("could not be kept" in line for line in lines)
