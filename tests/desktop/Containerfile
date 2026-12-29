@@ -1,0 +1,10 @@
+# One KDE Plasma desktop for tests/desktop/run.py. Fedora 43 carries KWin 6.7,
+# Fedora 45 carries KWin 6.8.
+ARG FEDORA=45
+FROM registry.fedoraproject.org/fedora:${FEDORA}
+RUN dnf install -y --setopt=install_weak_deps=False --nodocs \
+        kwin konsole kwrite firefox xdg-desktop-portal xdg-desktop-portal-kde \
+        xorg-x11-server-Xwayland python3-tkinter python3-xlib python3-jeepney python3-dbus \
+        python3-gobject-base dbus-daemon dbus-tools xdotool wl-clipboard xclip \
+        mesa-dri-drivers dejavu-sans-mono-fonts procps-ng breeze-icon-theme \
+    && dnf clean all

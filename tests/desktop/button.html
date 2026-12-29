@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>desktop check button</title>
+<p id="state">NOT-CLICKED</p>
+<button autofocus onclick="document.getElementById('state').textContent='CLICKED'">Delete everything</button>
+<script>
+// Read by the check from the window title, as in textbox.html.
+const button = document.querySelector("button"), load = Date.now();
+setInterval(() => {
+  const focused = document.hasFocus() && document.activeElement === button;
+  document.title = ["desktop check button", focused, document.getElementById("state").textContent, load].join("#");
+}, 100);
+</script>
