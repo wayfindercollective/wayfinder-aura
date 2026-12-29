@@ -749,7 +749,8 @@ _UNKEPT_FORMATS = frozenset({
 })
 # OLE's notes point into the program that copied and cannot be replayed; the
 # rest are Aura's own marks.
-_UNKEPT_NAMES = ("DataObject", "Ole Private Data", "WayfinderAuraDictationMark",
+_UNKEPT_NAMES = ("DataObject", "Ole Private Data", "FileContents",
+                 "WayfinderAuraDictationMark",
                  *(name for name, _value in _TRANSIENT_FORMATS))
 # Past these, a format is not kept (see _snapshot_other_formats).
 _KEEP_MAX_BYTES = 256 * 1024 * 1024
@@ -794,7 +795,7 @@ def _snapshot_other_formats(text: str | None, may_type_instead: bool) -> tuple[t
     while fmt := _user32.EnumClipboardFormats(fmt):
         formats.append(fmt)
 
-    kept, total, before_text, missed, answering = [], 0, 0, False, None
+    kept, total, before_text, missed, answering = [], 0, 0, set(), None
     deadline = time.monotonic() + _KEEP_MAX_SECONDS
     for fmt in formats:
         if fmt == _CF_UNICODETEXT:
@@ -804,19 +805,22 @@ def _snapshot_other_formats(text: str | None, may_type_instead: bool) -> tuple[t
         if answering is None:
             answering = _clipboard_owner_answers()
         raw = None
-        # Asked before every read: a refusal can take seconds too.
+        # Asked before every read: a refusal can take seconds too. One read
+        # cannot be cut short, so a slow render still costs its own time once.
         if answering and time.monotonic() <= deadline:
             raw = _read_open_format(fmt, _KEEP_MAX_BYTES - total)
         if raw is None:
-            missed = True
+            missed.add(fmt)
             continue
         total += len(raw)
         kept.append((fmt, raw))
 
+    have = {fmt for fmt, _raw in kept}
+    pictures = {_CF_DIB, _CF_DIBV5}
+    if have & pictures:
+        missed -= pictures   # Windows makes the one layout from the other
     if missed:
-        have = {fmt for fmt, _raw in kept}
         there = _user32.IsClipboardFormatAvailable
-        pictures = {_CF_DIB, _CF_DIBV5}
         lost = ((there(_CF_HDROP) and _CF_HDROP not in have)
                 or (any(there(fmt) for fmt in pictures) and not have & pictures))
         if lost and text is None and may_type_instead:
@@ -1064,7 +1068,7 @@ class _DeferredRestore:
             mark = _read_open_clipboard_mark() if job is not None else None
             if (job is not None and mark is not None
                     and getattr(job, "mark", None) == mark
-                    and current in (None, getattr(job, "text", None))):
+                    and _parts(current)[0] in (None, getattr(job, "text", None))):
                 return job.previous
         return current
 
@@ -1413,6 +1417,10 @@ def _paste_write_windows(
         mark = os.urandom(_OWNER_MARK_BYTES)
         mark_block = _global_copy(mark)
         made = _saved_blocks(previous)
+        if made is None and not may_type_instead and isinstance(previous, _Saved):
+            previous = previous.text   # no memory for the rest; a game still gets its paste
+            made = _saved_blocks(previous)
+            _log_not_kept()
         saved, at = made or ([], 0)
         if not text_block or not mark_block or made is None:
             _free_global(text_block)

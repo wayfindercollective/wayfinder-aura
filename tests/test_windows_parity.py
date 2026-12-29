@@ -3832,7 +3832,7 @@ def test_formatting_offered_ahead_of_the_text_comes_back_ahead_of_it(monkeypatch
     assert [fmt for fmt in rig.fake.order if fmt in (rich, 13)] == [rich, 13]
 
 
-@pytest.mark.parametrize("what", [2, 9, 0x201, 0x300, "DataObject", "Ole Private Data"])
+@pytest.mark.parametrize("what", [2, 9, 0x201, 0x300, "DataObject", "Ole Private Data", "FileContents"])
 def test_handles_and_ole_notes_are_left_alone(monkeypatch, what):
     rig, w, _copied = _copied_more_than_text(monkeypatch)
     fmt = rig.fake.RegisterClipboardFormatW(what) if isinstance(what, str) else what
@@ -3868,3 +3868,47 @@ def test_dictation_types_rather_than_drop_copied_files(monkeypatch, call):
         injector.inject_text_with_line_breaks("dictation", "dictation")
     assert typed == ["dictation"]
     assert rig.sent == [] and _still_there(rig, copied)
+
+
+def test_text_behind_formatting_survives_a_failed_restore_and_a_second_paste(monkeypatch):
+    import ctypes
+    rig, w = _windows_send_rig(monkeypatch)
+    rich = rig.fake.RegisterClipboardFormatW("Rich Text Format")
+    rig.fake.clipboard, rig.fake.order = "mine", [rich, 13]
+    rig.fake.formats[rich] = b"{\\rtf mine}"
+    previous, mark = w._paste_write_windows("one")
+    job = w._restore_job(previous, "one", mark, w._NullDiagnostics())
+    monkeypatch.setattr(w._pending_restore, "_job", job)
+    rig.fake.on_set = lambda fmt, handle: fmt == 13 and ctypes.wstring_at(handle) == "mine"
+    assert job() is False
+    rig.fake.on_set = None
+    again, _mark = w._paste_write_windows("two")
+    assert w._parts(again)[0] == "mine"
+
+
+@pytest.mark.parametrize("may_type", [False, True], ids=["game", "can type"])
+def test_no_memory_for_the_backup_never_costs_a_game_its_paste(monkeypatch, may_type):
+    from wayfinder.core import injector
+    rig, w, copied = _copied_more_than_text(monkeypatch, "theirs")
+    real = w._global_copy
+    monkeypatch.setattr(w, "_global_copy",
+                        lambda raw: 0 if raw == copied[_DIB] else real(raw))
+    lines = _log_of(monkeypatch, w)
+    if may_type:
+        with pytest.raises(injector.InjectionError):
+            w._paste_write_windows("dictation", may_type_instead=True)
+        assert "empty" not in rig.fake.events and _still_there(rig, copied)
+        return
+    previous, _mark = w._paste_write_windows("dictation")
+    assert rig.clipboard == "dictation" and previous == "theirs"
+    assert any("could not be kept" in line for line in lines)
+
+
+def test_a_second_picture_layout_that_does_not_fit_is_no_loss(monkeypatch):
+    rig, w = _windows_send_rig(monkeypatch)
+    rig.fake.formats.update({_DIB: b"x" * 8, _DIBV5: b"y" * 8})
+    monkeypatch.setattr(w, "_KEEP_MAX_BYTES", 12)
+    lines = _log_of(monkeypatch, w)
+    previous, _mark = w._paste_write_windows("dictation", may_type_instead=True)
+    assert [fmt for fmt, _raw in previous.others] == [_DIB]
+    assert not any("could not be kept" in line for line in lines)
