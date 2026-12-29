@@ -310,7 +310,7 @@ def test_type_text_without_the_portal_uses_the_hardened_xdotool_command(monkeypa
     def run(argv, **k):
         # This patches the whole subprocess module, so on Linux platform's own
         # `uname -p` comes through here the first time anything asks for it.
-        if argv[0] != "xdotool":
+        if argv[0] == "uname":
             return real_run(argv, **k)
         seen.append((argv, k["timeout"]))
         return _ok()
