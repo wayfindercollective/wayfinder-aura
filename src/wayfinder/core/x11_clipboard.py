@@ -218,6 +218,10 @@ def _serve(items: dict, expected: str, timeout: float,
 def replace(items: dict, expected: str, timeout: float = 1.0) -> bool:
     """Make *items* what is copied, if the clipboard still holds the text
     *expected*. A thread serves them until something else is copied."""
+    # Qt answers UTF8_STRING without listing it: a program may ask for only that.
+    plain = items.get("text/plain;charset=utf-8") or items.get("text/plain")
+    if plain:
+        items = {"UTF8_STRING": ("UTF8_STRING", *plain[1:]), **items}
     done, result = threading.Event(), []
     threading.Thread(target=_serve, args=(items, expected, timeout, done, result),
                      daemon=True, name="aura-clipboard").start()

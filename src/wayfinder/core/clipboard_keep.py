@@ -55,7 +55,8 @@ def _collect(names, read_one) -> dict | object | None:
     picture or files, or when those or their text cannot be had whole, in time
     and in size. Text with a picture and no files (spreadsheet cells) is None
     too, before anything is asked for: drawing the picture can busy the program
-    that copied for seconds, and the text restore must find it free.
+    that copied for seconds, and the text restore must find it free. With files
+    the picture is extra: they and their text are kept without it.
     ``read_one(type, room)`` gives (value, size) or None, or raises TimeoutError."""
     if _SECRET_TYPE in names:
         return SECRET
@@ -79,7 +80,8 @@ def _collect(names, read_one) -> dict | object | None:
         if found is not None:
             got[name], sizes[name] = found
             pictured = pictured or (name.startswith("image/") and sizes[name] > 0)
-    if any(not sizes.get(name) for name in files + text) or (picture and not pictured):
+    if any(not sizes.get(name) for name in files + text) or (
+            picture and not pictured and not files):
         print("[INJECT] the copied picture or files cannot be kept through this paste",
               flush=True)
         return None

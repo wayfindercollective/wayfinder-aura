@@ -47,8 +47,7 @@ def test_a_password_managers_copy_is_not_read():
 @pytest.mark.parametrize("copied", [
     {"image/png": b""},
     {"text/uri-list": b"", "UTF8_STRING": b"/a"},
-    {"text/uri-list": b"file:///a", "image/png": TimeoutError()},
-], ids=["an empty picture", "an empty file list", "a picture that never arrives"])
+], ids=["an empty picture", "an empty file list"])
 def test_half_a_copy_is_not_put_back(copied):
     assert _collect(copied) is None
 
@@ -80,6 +79,14 @@ def test_the_text_of_copied_files_is_read_first_and_never_dropped():
     assert asked[0] == "UTF8_STRING"
     assert clipboard_keep._collect(names + ("STRING",), one) is None
     assert _collect({"text/uri-list": b"file:///a", "UTF8_STRING": TimeoutError()}) is None
+
+
+def test_a_photos_file_and_address_are_kept_without_a_slow_picture():
+    """A large photo in Gwenview: dropping them all would read the address again
+    from a program still busy drawing the picture."""
+    copied = {"text/uri-list": b"file:///a.jpg", "UTF8_STRING": b"/a.jpg",
+              "image/png": TimeoutError()}
+    assert _collect(copied) == {"text/uri-list": b"file:///a.jpg", "UTF8_STRING": b"/a.jpg"}
 
 
 def test_game_mode_reads_no_clipboard_for_a_game_paste(monkeypatch):
@@ -156,6 +163,15 @@ def test_x11_a_picture_comes_back_over_the_dictation(x_server):
     assert x11_clipboard.replace(kept, "Grüße")
     assert _held() == picture
     assert x11_clipboard.keep_all(clipboard_keep._collect, 5) == kept   # and the next paste
+
+
+def test_x11_copied_files_come_back_answering_utf8_string(x_server):
+    files = {"text/uri-list": b"file:///a", "text/plain": b"/a"}
+    _copy(files)
+    kept = x11_clipboard.keep_all(clipboard_keep._collect, 5)
+    _copy({"UTF8_STRING": b"the dictation"})
+    assert x11_clipboard.replace(kept, "the dictation")
+    assert _held() == {**files, "UTF8_STRING": b"/a"}
 
 
 def test_x11_something_newly_copied_wins(x_server):
