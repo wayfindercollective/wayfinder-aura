@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import pytest
 
 pytestmark = pytest.mark.skipif(
-    not (os.environ.get("CI") or os.environ.get("AURA_REAL_CLIPBOARD")),
+    not (os.environ.get("CI") == "true" or os.environ.get("AURA_REAL_CLIPBOARD") == "1"),
     reason="replaces the real clipboard: CI, or AURA_REAL_CLIPBOARD=1")
 
 KINDS = ["files", "picture", "formatted text", "plain text"]

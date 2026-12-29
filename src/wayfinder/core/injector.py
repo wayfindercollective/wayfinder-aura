@@ -2311,7 +2311,8 @@ def inject_text_with_line_breaks(
             if sys.platform == "win32":
                 from .injector_windows import inject_text_paste_windows
                 # Classic Windows text boxes show a bare line feed as nothing.
-                inject_text_paste_windows(text.replace("\n", "\r\n"), cancelled)
+                inject_text_paste_windows(text.replace("\n", "\r\n"), cancelled,
+                                          may_type_instead=True)
             elif not _inject_text_clipboard_paste(
                     text, cancelled, one_line=None if front else flat_text) and not front:
                 return ("Email pasted. If nothing appeared, that window takes no paste (most "
@@ -2503,7 +2504,7 @@ def _inject_text(text, typing_speed, target_window, game_mode, paste_fallback, c
         # stays as the fallback for the rare control that ignores synthetic paste.
         from .injector_windows import inject_text_paste_windows, inject_text_windows
         try:
-            inject_text_paste_windows(text, cancelled)
+            inject_text_paste_windows(text, cancelled, may_type_instead=True)
             return
         except InjectionError as e:
             # Not for a retired dictation, whether the paste refused it or

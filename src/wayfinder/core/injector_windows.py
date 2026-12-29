@@ -525,6 +525,12 @@ if _user32 is not None:
     _kernel32.GlobalSize.restype = ctypes.c_size_t
     _user32.EnumClipboardFormats.argtypes = (wintypes.UINT,)
     _user32.EnumClipboardFormats.restype = wintypes.UINT
+    _user32.GetClipboardOwner.argtypes = ()
+    _user32.GetClipboardOwner.restype = wintypes.HWND
+    _user32.SendMessageTimeoutW.argtypes = (
+        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+        wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t))
+    _user32.SendMessageTimeoutW.restype = wintypes.LPARAM
 
 _HWND_MESSAGE = -3
 
@@ -745,18 +751,20 @@ _UNKEPT_FORMATS = frozenset({
 # rest are Aura's own marks.
 _UNKEPT_NAMES = ("DataObject", "Ole Private Data", "WayfinderAuraDictationMark",
                  *(name for name, _value in _TRANSIENT_FORMATS))
-# Past these, the paste gives way to typing, which leaves the clipboard alone.
+# Past these, a format is not kept (see _snapshot_other_formats).
 _KEEP_MAX_BYTES = 256 * 1024 * 1024
 _KEEP_MAX_SECONDS = 1.0
+_PROBE_OWNER_MS = 200
 
 
 class _Saved(NamedTuple):
     """A clipboard that held more than plain text: its text, if any, and every
-    other format as (format, bytes) - pictures, files, formatting. Plain text
-    alone is saved as a str, as it always was."""
+    other format as (format, bytes) - pictures, files, formatting - in the order
+    they were offered. Plain text alone is saved as a str, as it always was."""
 
     text: str | None
     others: tuple
+    before_text: int = 0      # how many of the others came ahead of the text
 
 
 def _parts(saved) -> tuple[str | None, tuple]:
@@ -764,68 +772,102 @@ def _parts(saved) -> tuple[str | None, tuple]:
     return (saved.text, saved.others) if isinstance(saved, _Saved) else (saved, ())
 
 
-def _snapshot_clipboard():
+def _snapshot_clipboard(may_type_instead: bool = False):
     """Everything on the open clipboard that a paste must put back: None, the
     text, or a _Saved."""
     text = _snapshot_clipboard_text()
-    others = _snapshot_other_formats()
-    return _Saved(text, others) if others else text
+    others, before_text = _snapshot_other_formats(text, may_type_instead)
+    return _Saved(text, others, before_text) if others else text
 
 
-def _snapshot_other_formats() -> tuple:
-    """The open clipboard's formats besides text. Raises InjectionError, before
-    anything destructive, when a picture or files cannot be read, or it is all
-    too big or too slow to hold: the caller types instead."""
+def _snapshot_other_formats(text: str | None, may_type_instead: bool) -> tuple[tuple, int]:
+    """(the open clipboard's formats besides text, how many of them came ahead
+    of the text).
+
+    What cannot be kept - not supplied by the program that copied, too large, or
+    too slow in coming - is left out, logged, and the paste goes on. Only when
+    copied files or a picture would be lost with no text beside them, and the
+    caller can type instead, this raises InjectionError before anything
+    destructive: a game cannot be typed into, so its paste always goes."""
     unkept = {_user32.RegisterClipboardFormatW(name) for name in _UNKEPT_NAMES}
-    kept, total, picture, fmt = [], 0, False, 0
+    formats, fmt = [], 0
+    while fmt := _user32.EnumClipboardFormats(fmt):
+        formats.append(fmt)
+
+    kept, total, before_text, missed, answering = [], 0, 0, False, None
     deadline = time.monotonic() + _KEEP_MAX_SECONDS
-    while True:
-        fmt = _user32.EnumClipboardFormats(fmt)
-        if not fmt:
-            return tuple(kept)
+    for fmt in formats:
+        if fmt == _CF_UNICODETEXT:
+            before_text = len(kept)
         if fmt in _UNKEPT_FORMATS or 0x200 <= fmt <= 0x3FF or fmt in unkept:
             continue   # 0x200-0x3FF: private and drawing-object handles
-        if fmt in (_CF_DIB, _CF_DIBV5):
-            if picture:
-                continue   # Windows makes the one from the other
-            picture = True
-        raw = _read_open_format(fmt, _KEEP_MAX_BYTES - total)
+        if answering is None:
+            answering = _clipboard_owner_answers()
+        raw = None
+        # Asked before every read: a refusal can take seconds too.
+        if answering and time.monotonic() <= deadline:
+            raw = _read_open_format(fmt, _KEEP_MAX_BYTES - total)
         if raw is None:
-            if fmt in (_CF_HDROP, _CF_DIB, _CF_DIBV5):
-                raise InjectionError("Could not read the Windows clipboard for paste.")
-            continue   # the program that copied would not supply it
+            missed = True
+            continue
         total += len(raw)
         kept.append((fmt, raw))
-        if time.monotonic() > deadline:
-            raise InjectionError("The Windows clipboard is too slow to keep through a paste.")
+
+    if missed:
+        have = {fmt for fmt, _raw in kept}
+        there = _user32.IsClipboardFormatAvailable
+        pictures = {_CF_DIB, _CF_DIBV5}
+        lost = ((there(_CF_HDROP) and _CF_HDROP not in have)
+                or (any(there(fmt) for fmt in pictures) and not have & pictures))
+        if lost and text is None and may_type_instead:
+            raise InjectionError("The copied files or picture cannot be kept through a paste.")
+        _log_not_kept()
+    return tuple(kept), before_text
+
+
+def _clipboard_owner_answers() -> bool:
+    """Whether the program that copied is answering. Asking a busy or hung one
+    for a format it renders on demand blocks the paste for up to half a minute."""
+    owner = _user32.GetClipboardOwner()
+    if not owner:
+        return True   # nothing left to render: it is all on the clipboard
+    answer = ctypes.c_size_t()
+    return bool(_user32.SendMessageTimeoutW(   # WM_NULL, SMTO_ABORTIFHUNG
+        owner, 0, 0, 0, 0x0002, _PROBE_OWNER_MS, ctypes.byref(answer)))
 
 
 def _read_open_format(fmt: int, room: int) -> bytes | None:
+    """The open clipboard's block for *fmt*; None when it cannot be had or is
+    larger than *room*."""
     handle = _user32.GetClipboardData(fmt)
     if not handle:
         return None
     size = _kernel32.GlobalSize(handle)
-    if not size:
+    if not size or size > room:
         return None
-    if size > room:
-        raise InjectionError("The Windows clipboard is too large to keep through a paste.")
     ptr = _kernel32.GlobalLock(handle)
     if not ptr:
         return None
     try:
         return ctypes.string_at(ptr, size)
+    except MemoryError:
+        return None
     finally:
         _kernel32.GlobalUnlock(handle)
 
 
-def _saved_blocks(saved) -> list | None:
-    """(format, global block) for everything *saved* holds, its text first; None,
-    with nothing kept, when one cannot be allocated."""
+def _saved_blocks(saved) -> tuple[list, int] | None:
+    """(pairs, at): a (format, global block) for everything *saved* holds, in its
+    order, and the index of the one that must land - the text, else the first.
+    None, with nothing kept, when one cannot be allocated."""
     text, others = _parts(saved)
-    pairs = [] if text is None else [(_CF_UNICODETEXT, _global_text(text))]
-    pairs += [(fmt, _global_copy(raw)) for fmt, raw in others]
+    pairs = [(fmt, _global_copy(raw)) for fmt, raw in others]
+    at = 0
+    if text is not None:
+        at = saved.before_text if isinstance(saved, _Saved) else 0
+        pairs.insert(at, (_CF_UNICODETEXT, _global_text(text)))
     if all(block for _fmt, block in pairs):
-        return pairs
+        return pairs, at
     _free_blocks(pairs)
     return None
 
@@ -1173,6 +1215,16 @@ def _log_restore_exhausted() -> None:
         pass
 
 
+def _log_not_kept() -> None:
+    reporter = _paste_reporter
+    if reporter is None:
+        return
+    try:
+        reporter("🔎 Paste ⚠ part of what you had copied could not be kept")
+    except Exception:
+        pass
+
+
 def _log_partly_restored() -> None:
     """Some of what was copied came back and some was refused."""
     reporter = _paste_reporter
@@ -1203,31 +1255,33 @@ def _restore_open_clipboard(previous, text: str, mark: bytes) -> bool:
     with no text: still recognisably Aura's while it is held, so the next
     try is still owed, with no sequence number sampled after release to
     race a clear in the gap."""
-    saved = _saved_blocks(previous)
+    made = _saved_blocks(previous)
+    pairs, at = made or ([], 0)
     text_block = _global_text(text)
     mark_block = _global_copy(mark)
-    if not saved or not text_block or not mark_block:
-        _free_blocks(saved)
+    if not pairs or not text_block or not mark_block:
+        _free_blocks(pairs)
         _free_global(text_block)
         _free_global(mark_block)
         _log_restore_alloc_failed()
         return False
 
     if not _user32.EmptyClipboard():
-        _free_blocks(saved)
+        _free_blocks(pairs)
         _free_global(text_block)
         _free_global(mark_block)
         return False
 
-    landed = _set_first_that_lands([saved[0], (_CF_UNICODETEXT, text_block)])
+    _put_rest(pairs[:at])   # formatting offered ahead of the text stays ahead
+    landed = _set_first_that_lands([pairs[at], (_CF_UNICODETEXT, text_block)])
     if landed == 0:
-        _put_rest(saved[1:])
+        _put_rest(pairs[at + 1:])
         _free_global(text_block)   # the fallback net was not needed
         _free_global(mark_block)
         _mark_transient()
         return True
 
-    _free_blocks(saved)   # the system never took them
+    _free_blocks(pairs[at:])   # the system never took them
 
     if landed is None:
         _free_global(text_block)
@@ -1324,7 +1378,8 @@ def _clipboard_emptied_by_us(mark: bytes) -> bool:
     return _clipboard_mark() == mark and _read_open_clipboard() is None
 
 
-def _paste_write_windows(text: str) -> tuple[str | _Saved | None, bytes]:
+def _paste_write_windows(
+        text: str, may_type_instead: bool = False) -> tuple[str | _Saved | None, bytes]:
     """Snapshot the clipboard and replace it with *text*, marked as Aura's
     own dictation, all under one OpenClipboard (Finding 1 / Sol mac r16): the
     old code read the snapshot in its own open, closed, and only then opened
@@ -1352,13 +1407,14 @@ def _paste_write_windows(text: str) -> tuple[str | _Saved | None, bytes]:
             # window, another ownerless opener is not excluded, so the write
             # is refused through the same path as any other write failure.
             raise InjectionError("Could not write to the Windows clipboard for paste.")
-        previous = _pending_restore.snapshot_for_paste(_snapshot_clipboard())
+        previous = _pending_restore.snapshot_for_paste(_snapshot_clipboard(may_type_instead))
 
         text_block = _global_text(text)
         mark = os.urandom(_OWNER_MARK_BYTES)
         mark_block = _global_copy(mark)
-        saved = _saved_blocks(previous)
-        if not text_block or not mark_block or saved is None:
+        made = _saved_blocks(previous)
+        saved, at = made or ([], 0)
+        if not text_block or not mark_block or made is None:
             _free_global(text_block)
             _free_global(mark_block)
             _free_blocks(saved)
@@ -1386,7 +1442,8 @@ def _paste_write_windows(text: str) -> tuple[str | _Saved | None, bytes]:
         # left the clipboard empty and the previous text gone for good on
         # two transient refusals in a row. A retirement meanwhile stops the
         # new text being offered again; the rollback (previous) always is.
-        first, rest = saved[:1], saved[1:]
+        # Putting it back after a failed write: the text (or first format) first.
+        first, rest = saved[at:at + 1], saved[:at] + saved[at + 1:]
         landed = _set_first_that_lands(
             [(_CF_UNICODETEXT, text_block), *first], wanted=_wanted_unless_cancelled())
 
@@ -1430,18 +1487,21 @@ def _paste_write_windows(text: str) -> tuple[str | _Saved | None, bytes]:
         raise InjectionError("Could not write to the Windows clipboard for paste.")
 
 
-def inject_text_paste_windows(text: str, cancelled=None) -> None:
+def inject_text_paste_windows(
+        text: str, cancelled=None, *, may_type_instead: bool = False) -> None:
     """Inject *text* via clipboard + Ctrl+V, restoring the prior clipboard.
 
     Used for the Game Mode type-failure fallback and the explicit
     clipboard-paste entry point (apps that reject synthetic per-character input).
     *cancelled* is asked at every send too, as a scope (Sol mac r12).
+    A caller that types when this raises passes *may_type_instead*, so copied
+    files or a picture that cannot be kept are left alone.
     """
     with cancellable(cancelled):
-        _inject_text_paste_windows(text, cancelled)
+        _inject_text_paste_windows(text, cancelled, may_type_instead)
 
 
-def _inject_text_paste_windows(text: str, cancelled=None) -> None:
+def _inject_text_paste_windows(text: str, cancelled=None, may_type_instead: bool = False) -> None:
     if not text:
         return
     # A restore still pending from the last paste runs first (before even the
@@ -1461,7 +1521,7 @@ def _inject_text_paste_windows(text: str, cancelled=None) -> None:
 
         # The snapshot and the write happen under one open (Finding 1): see
         # _paste_write_windows.
-        previous, mark = _paste_write_windows(text)
+        previous, mark = _paste_write_windows(text, may_type_instead)
         diag.previous(previous)
         diag.mark("set")
         time.sleep(0.03)
