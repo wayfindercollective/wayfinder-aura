@@ -1,7 +1,8 @@
-"""The release build skips a check only when main passed it on the same code."""
+"""The release build skips a check only when main just passed it on the same code."""
 
 import importlib.util
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -36,12 +37,15 @@ def repo(tmp_path, monkeypatch):
     return commit
 
 
-def _api(passed_sha, job="Quality", conclusion="success"):
+def _api(passed_sha, job="Quality", conclusion="success", hours_ago=0.1):
+    finished = datetime.now(timezone.utc) - timedelta(hours=hours_ago or 0)
+    stamp = None if hours_ago is None else finished.strftime("%Y-%m-%dT%H:%M:%SZ")
+
     def get(path):
         if path.startswith("actions/workflows/ci.yml/runs?"):
             assert "branch=main" in path and "event=push" in path
             return {"workflow_runs": [{"id": 7}] if f"head_sha={passed_sha}" in path else []}
-        return {"jobs": [{"name": job, "conclusion": conclusion}]}
+        return {"jobs": [{"name": job, "conclusion": conclusion, "completed_at": stamp}]}
     return get
 
 
@@ -67,6 +71,13 @@ def test_anything_more_than_a_stamp_runs_the_checks(repo, stamp):
 def test_only_this_job_having_passed_counts(repo, job, conclusion):
     repo({"pyproject.toml": 'version = "1.0.1"\ndependencies = ["a"]\n'})
     assert not gate.checked("Quality", _api(repo.main, job, conclusion))[0]
+
+
+@pytest.mark.parametrize("hours_ago", [7, 120, None], ids=["hours old", "days old", "no time"])
+def test_an_old_pass_runs_the_checks(repo, hours_ago):
+    """A release build bundles the libraries of its own day."""
+    repo({"pyproject.toml": 'version = "1.0.1"\ndependencies = ["a"]\n'})
+    assert not gate.checked("Quality", _api(repo.main, hours_ago=hours_ago))[0]
 
 
 def test_an_error_runs_the_checks(repo, monkeypatch, tmp_path, capsys):

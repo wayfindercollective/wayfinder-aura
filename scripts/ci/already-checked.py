@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A release tag is main's commit plus a version stamp. Say whether main already
+"""A release tag is main's commit plus a version stamp. Say whether main just
 passed one CI job on that code, so the release build need not run it again.
 
     python scripts/ci/already-checked.py "Windows tests"
@@ -17,6 +17,12 @@ import subprocess
 import sys
 import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
+
+# Linux and Windows builds take library versions as they are on the day, so an
+# old pass says nothing about what a release build would bundle now. A beta cut
+# right after a merge is inside this; a Stable promotion, days later, never is.
+FRESH = timedelta(hours=6)
 
 # Files a version stamp edits. In these, only lines that name the version may
 # differ; in the notes files, anything may.
@@ -61,12 +67,21 @@ def api(path: str) -> dict:
         return json.load(response)
 
 
+def recent(finished: str | None) -> bool:
+    """Whether GitHub's ``completed_at`` time is within FRESH of now."""
+    if not finished:
+        return False
+    when = datetime.fromisoformat(finished.replace("Z", "+00:00"))
+    return datetime.now(timezone.utc) - when < FRESH
+
+
 def passed_on_main(sha: str, job: str, get=api) -> bool:
-    """Whether a push to main ran ``job`` on ``sha`` and it succeeded."""
+    """Whether a push to main ran ``job`` on ``sha`` and it succeeded lately."""
     query = urllib.parse.urlencode({"head_sha": sha, "branch": "main", "event": "push"})
     for run in get(f"actions/workflows/ci.yml/runs?{query}").get("workflow_runs", []):
         for done in get(f"actions/runs/{run['id']}/jobs?per_page=100").get("jobs", []):
-            if done.get("name") == job and done.get("conclusion") == "success":
+            if (done.get("name") == job and done.get("conclusion") == "success"
+                    and recent(done.get("completed_at"))):
                 return True
     return False
 

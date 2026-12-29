@@ -1532,6 +1532,9 @@ class TestFullDisk:
         from wayfinder.core import recorder as rec
 
         monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        # macOS ignores that variable; without this the Mac reads the real folder.
+        monkeypatch.setattr("wayfinder.utils.platform.get_cache_dir",
+                            lambda: tmp_path / "cache" / "wayfinder-aura")
         real_open = wave.open
         state = SimpleNamespace(room=0)
 
