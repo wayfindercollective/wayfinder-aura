@@ -26295,8 +26295,13 @@ class WayfinderApp(ctk.CTk):
         back for seconds; the user may Alt+Tab away or reset meanwhile. The
         guard runs after that wait, immediately before Ctrl+V, and stops the
         paste unless this dictation and this game are still current."""
+        from wayfinder.core import injector
+
         game_chat = _game_chat_module()
-        if not self._set_clipboard_from_worker(text):
+        # A copied picture or files go back after the paste (None in Game Mode).
+        copy = injector.copy_for_game_paste()
+        watch = None if copy is None else injector.PasteWatch()
+        if not self._set_clipboard_from_worker(text, **({} if watch is None else {"watch": watch})):
             raise InjectionError("Could not set the clipboard for the game paste")
         # Game Mode passes the clipboard on to the game itself. Rarely a game's first
         # paste came up empty, so give it the moment the desktop paste has too.
@@ -26310,7 +26315,15 @@ class WayfinderApp(ctk.CTk):
                 raise InjectionError("Game paste stopped: the game left the front. "
                                      "Your text is on the Dictate tab (press Copy).")
 
-        game_chat.paste_clipboard(guard=still_this_game)
+        asked = 0 if watch is None else watch.asked   # a clipboard manager reads it too
+        try:
+            game_chat.paste_clipboard(guard=still_this_game)
+        except Exception:
+            if copy is not None:
+                injector.give_back_after_failed_game_paste(text, copy)
+            raise
+        if copy is not None:
+            injector.give_back_after_game_paste(text, copy, watch, asked)
 
     def _write_tk_clipboard(self, text: str) -> None:
         """Put *text* on the clipboard from Aura's own window (Tk thread), also
@@ -26400,12 +26413,17 @@ class WayfinderApp(ctk.CTk):
 
         return wayland_clipboard.aura_holds_x11(self.winfo_id())
 
-    def _get_clipboard_from_worker(self, kind: str = "", timeout: float = 1.0) -> "str | None":
-        """The clipboard's text (None if empty, not text, or it cannot be told):
-        what the portal paste puts back after Ctrl+V. *kind* asks for something
-        else, such as "TARGETS": the list of what it holds."""
-        from wayfinder.core import wayland_clipboard
+    def _get_clipboard_from_worker(self, kind: str = "", timeout: float = 1.0):
+        """What a paste puts back after Ctrl+V: the clipboard's text, or a
+        clipboard_keep.Kept for a copied picture or files. None if empty, neither,
+        a password, or it cannot be told. *kind* asks for something else, such as
+        "TARGETS": the list of what it holds."""
+        from wayfinder.core import clipboard_keep, wayland_clipboard
 
+        if not kind:
+            copy = clipboard_keep.keep()
+            if copy is not None:   # not a Kept: nothing to put back
+                return copy if isinstance(copy, clipboard_keep.Kept) else None
         # Aura's window is an X11 one: in the background of a Wayland desktop it
         # reads an old clipboard, so the desktop itself is asked where it can be.
         real = wayland_clipboard.desktop_read(want_text=not kind, timeout=timeout)
@@ -26424,6 +26442,13 @@ class WayfinderApp(ctk.CTk):
             try:
                 if (sure or getattr(self, "_restored_copy_held", False)
                         or not self._aura_holds_x11_clipboard()):
+                    if not kind:
+                        try:
+                            kinds = self.clipboard_get(type="TARGETS")
+                        except Exception:
+                            kinds = ""
+                        if "x-kde-passwordManagerHint" in kinds:
+                            return   # written back it would lose that hint
                     value[0] = self.clipboard_get(**({"type": kind} if kind else {}))
             except Exception:
                 pass

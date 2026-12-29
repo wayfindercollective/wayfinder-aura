@@ -37,13 +37,16 @@ def string(body: bytes, at: int) -> str:
 
 
 class Wire:
-    def __init__(self, sock: socket.socket, deadline: float) -> None:
+    def __init__(self, sock: socket.socket, deadline: "float | None") -> None:
         self.sock, self.deadline, self.buffer = sock, deadline, b""
+        self.fds: "list[int]" = []   # descriptors that came with events, oldest first
         self.last_id = DISPLAY
         self.registry = 0
         self.offered: "dict[str, tuple[int, int]]" = {}   # interface: (name, version)
 
-    def left(self) -> float:
+    def left(self) -> "float | None":
+        if self.deadline is None:
+            return None   # no hurry: what is copied is being served
         left = self.deadline - time.monotonic()
         if left <= 0:
             raise TimeoutError("the compositor did not answer in time")
@@ -72,7 +75,8 @@ class Wire:
                     body, self.buffer = self.buffer[8:size], self.buffer[size:]
                     return obj, word & 0xFFFF, body
             self.sock.settimeout(self.left())
-            chunk = self.sock.recv(4096)
+            chunk, fds, _flags, _address = socket.recv_fds(self.sock, 4096, 32)
+            self.fds += fds
             if not chunk:
                 raise OSError("the compositor closed the connection")
             self.buffer += chunk

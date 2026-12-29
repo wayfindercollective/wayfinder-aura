@@ -33,14 +33,17 @@ begun there is no second start.
 Native KWrite, KWrite under Xwayland, Konsole, a Firefox text box, and a
 Firefox page whose button has focus. Each gets typed text, an Email style
 paste and a paste of accented text. The focused button gets the pastes only:
-typing a space presses a button by nature. The list is in `cases.py`; a case
+typing a space presses a button by nature. The KWrite windows and the text box
+also get a paste with a picture copied and one with files copied, and KWrite
+under Xwayland gets the paste a game gets. The list is in `cases.py`; a case
 with any of its deliveries unchecked does not pass.
 
 ## What every delivery must show
 
 1. The words are in the window, or Aura said they are not. Where Aura says
    what to press in Konsole, the check presses it and reads the line.
-2. The user's earlier copy is back, or the clipboard holds what Aura said.
+2. The user's earlier copy is back (a picture or files byte for byte, with every
+   type it was offered as), or the clipboard holds what Aura said.
 3. No key beyond what the delivery needs, read off the portal's D-Bus calls.
    A key sent afterwards counts too, up to 3 seconds after the last delivery.
 4. KWin counts no modifier as held.

@@ -1,0 +1,110 @@
+"""A copied picture or copied files, kept through a paste (Linux).
+
+A paste puts the dictation on the clipboard and Tk can only put plain text back.
+So what a copy of a picture or of files offers is read before the paste and
+offered again after it: through data-control on a Wayland desktop (KWin,
+wlroots), through the X11 clipboard on an X11 session. Where the desktop cannot
+say what is copied (GNOME on Wayland, the Flatpak on KWin 6.8) and in Game Mode
+nothing is kept. Aura serves what it put back until something else is copied.
+"""
+from __future__ import annotations
+
+import sys
+from typing import NamedTuple
+
+_FILES = ("text/uri-list", "x-special/gnome-copied-files")
+# The kinds of picture apps paste. A copy of one of these often offers twenty
+# more, each converted when asked for: those are left out.
+_PICTURES = ("image/png", "image/jpeg", "image/bmp", "image/gif", "image/webp",
+             "image/tiff", "image/svg+xml")
+# About the clipboard itself, or ids that die with the program that copied.
+_UNKEPT = frozenset({"TARGETS", "TIMESTAMP", "MULTIPLE", "SAVE_TARGETS", "DELETE",
+                     "INSERT_SELECTION", "INSERT_PROPERTY", "PIXMAP", "BITMAP",
+                     "DRAWABLE", "COLORMAP"})
+_SECRET_TYPE = "x-kde-passwordManagerHint"
+_MAX_BYTES = 256 * 1024 * 1024
+_MAX_SECONDS = 1.0
+
+# Nothing to put back, and not to be read again as text:
+SECRET = object()   # a password manager's copy, never written back without its hint
+SILENT = object()   # the program that copied gives no answer: waiting twice gains nothing
+
+
+class Kept(NamedTuple):
+    wayland: bool
+    items: dict     # {type: what the backend needs to offer it again}
+
+
+def _order(names) -> list:
+    """The types to read, what must not be missed first."""
+    names = [name for name in dict.fromkeys(names) if name not in _UNKEPT]
+    first = [name for name in _FILES + _PICTURES if name in names]
+    usual = any(name in _PICTURES for name in names)
+    return first + [name for name in names if name not in first and not (
+        usual and (name.startswith("image/") or name == "application/x-qt-image"))]
+
+
+def _collect(names, read_one) -> dict | object | None:
+    """What to keep of a clipboard offering *names*: None when it holds no
+    picture or files, or when those cannot be had whole, in time and in size.
+    ``read_one(type, room)`` gives (value, size) or None, or raises TimeoutError."""
+    if _SECRET_TYPE in names:
+        return SECRET
+    files = [name for name in _FILES if name in names]
+    picture = any(name.startswith("image/") for name in names)
+    if not files and not picture:
+        return None
+    got: dict = {}
+    sizes: dict = {}
+    for name in _order(names):
+        try:
+            found = read_one(name, _MAX_BYTES - sum(sizes.values()))
+        except TimeoutError:
+            if not got:
+                return SILENT
+            break
+        if found is not None:
+            got[name], sizes[name] = found
+    if any(not sizes.get(name) for name in files) or (picture and not any(
+            size for name, size in sizes.items() if name.startswith("image/"))):
+        print("[INJECT] the copied picture or files cannot be kept through this paste",
+              flush=True)
+        return None
+    return got
+
+
+def _backend(wayland: bool):
+    from . import wayland_clipboard, x11_clipboard
+
+    return wayland_clipboard if wayland else x11_clipboard
+
+
+def keep(timeout: float = _MAX_SECONDS) -> Kept | object | None:
+    """The copied picture or files, to give back after a paste; SECRET or SILENT
+    where there is nothing to put back; None for anything else, or when it cannot
+    be told. Waits for the program that copied: never call it on the Tk thread."""
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        from ..utils.platform import is_game_mode
+        from .portal_keyboard import host_is_wayland_desktop
+
+        if is_game_mode():
+            return None
+        wayland = host_is_wayland_desktop()
+        items = _backend(wayland).keep_all(_collect, timeout)
+    except TimeoutError:
+        return SILENT
+    except Exception:
+        return None
+    if items is SECRET or items is SILENT:
+        return items
+    return Kept(wayland, items) if items else None
+
+
+def give_back(kept: Kept, pasted: str) -> bool:
+    """Put *kept* back if the clipboard still holds *pasted*."""
+    try:
+        return _backend(kept.wayland).replace(kept.items, pasted)
+    except Exception:
+        return False

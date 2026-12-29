@@ -75,6 +75,7 @@ def _refuse_if_cancelled(cancelled=None) -> None:
 
 # The portal keyboard asks too, under its type lock: a typing (or a game chat's
 # keys) that waited there for another one sends nothing for a retired dictation.
+from . import clipboard_keep as _clipboard_keep  # noqa: E402  (stdlib only)
 from . import portal_keyboard as _portal_keyboard  # noqa: E402  (stdlib only)
 _portal_keyboard.check_before_keys(_refuse_if_cancelled)
 # And the Mac's Quartz key posts, before each press (Sol mac r13).
@@ -1721,6 +1722,8 @@ _PORTAL_RESTORE_AFTER_S = 0.4
 # A window that takes a paste asks for the text right after Ctrl+V (12 ms in
 # KWrite, KWin 6.7); one that ignores it never does. This long is waited for it.
 _PASTE_TAKEN_WAIT_S = 1.5
+# How long after it fetched the text a game has a copied picture or files back.
+_GAME_RESTORE_AFTER_S = 0.8
 
 
 class PasteWatch:
@@ -1793,18 +1796,22 @@ def _portal_paste(text: str) -> None:
 def _app_clipboard_paste(text: str, press_ctrl_v, one_line: "str | None" = None) -> bool:
     """Paste with Aura's own window holding the clipboard, then put the old one back.
 
+    A copied picture or files (a clipboard_keep.Kept) go back only once the text
+    was seen to be fetched: a window that is slow to take it still gets it.
+
     With *one_line* (the portal, and a front window that cannot be named) Aura
     looks whether the window fetched the text. A window that did not, such as a
     terminal, gets no paste: *one_line* stays on the clipboard for the user and
     the InjectionError says so. Returns whether the text was seen to be fetched.
     """
-    watch = PasteWatch() if one_line is not None else None
     previous = None
     if _PORTAL_CLIPBOARD_READ is not None:
         try:
             previous = _PORTAL_CLIPBOARD_READ()
         except Exception:
             previous = None
+    kept = isinstance(previous, _clipboard_keep.Kept)
+    watch = PasteWatch() if one_line is not None or kept else None
     _refuse_if_cancelled()   # retired during the read: the clipboard untouched
     if _PORTAL_CLIPBOARD_WRITE is None or not (
             _PORTAL_CLIPBOARD_WRITE(text) if watch is None
@@ -1822,21 +1829,32 @@ def _app_clipboard_paste(text: str, press_ctrl_v, one_line: "str | None" = None)
         time.sleep(_PORTAL_RESTORE_AFTER_S)
         _restore_portal_clipboard(text, previous)
         raise
-    if watch is not None:
-        give_up = time.monotonic() + _PASTE_TAKEN_WAIT_S
-        while watch.asked == asked and not watch.lost:
-            if time.monotonic() >= give_up:
-                try:
-                    not_taken = _paste_not_taken(one_line)
-                except InjectionCancelled:   # retired while Aura waited
-                    _restore_portal_clipboard(text, previous)
-                    raise
-                raise not_taken
-            time.sleep(0.01)
+    if watch is not None and not _wait_for_fetch(watch, asked):
+        if one_line is None:
+            print("[INJECT] the paste was not seen to be taken: the dictation stays on the "
+                  "clipboard", flush=True)
+            return False
+        try:
+            not_taken = _paste_not_taken(one_line)
+        except InjectionCancelled:   # retired while Aura waited
+            _restore_portal_clipboard(text, previous)
+            raise
+        raise not_taken
     if previous is not None and previous != text:
         time.sleep(_PORTAL_RESTORE_AFTER_S)
         _restore_portal_clipboard(text, previous)
     return watch is not None and watch.asked > asked
+
+
+def _wait_for_fetch(watch: PasteWatch, asked: int) -> bool:
+    """Wait for somebody to fetch the text once more than *asked* times. False
+    when nobody did; True too when that can no longer be seen."""
+    give_up = time.monotonic() + _PASTE_TAKEN_WAIT_S
+    while watch.asked == asked and not watch.lost:
+        if time.monotonic() >= give_up:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 def _paste_not_taken(one_line: str) -> InjectionError:
@@ -1860,6 +1878,9 @@ def _paste_not_taken(one_line: str) -> InjectionError:
 def _restore_portal_clipboard(text: str, previous) -> None:
     if previous is None or previous == text:
         return
+    if isinstance(previous, _clipboard_keep.Kept):
+        _clipboard_keep.give_back(previous, text)
+        return
     try:
         # Only if the clipboard still holds the dictation: the user may
         # have copied something new meanwhile. The app's restorer compares
@@ -1871,6 +1892,55 @@ def _restore_portal_clipboard(text: str, previous) -> None:
                 _PORTAL_CLIPBOARD_WRITE(previous)
     except Exception:
         pass
+
+
+# A game paste does not wait to give a copied picture or files back.
+_GAME_LOCK = threading.Lock()
+_game_owes = None   # (dictation, copy) a game paste has still to give back
+
+
+def copy_for_game_paste():
+    """The copied picture or files a game paste has to give back, else None."""
+    global _game_owes
+    with _GAME_LOCK:
+        owed, _game_owes = _game_owes, None   # the thread waiting on it stands down
+        if _PORTAL_CLIPBOARD_READ is None:
+            return None
+        try:
+            found = _PORTAL_CLIPBOARD_READ()
+        except Exception:
+            return None
+        if isinstance(found, _clipboard_keep.Kept):
+            return found
+        # A second chat message: the first may still hold the clipboard.
+        return owed[1] if owed and found == owed[0] else None
+
+
+def give_back_after_game_paste(text: str, copy, watch: PasteWatch, asked: int) -> None:
+    """Once the game has fetched *text*, and a moment more, put *copy* back. A
+    game that never fetches it keeps the dictation on the clipboard."""
+    global _game_owes
+    owed = (text, copy)
+    with _GAME_LOCK:
+        _game_owes = owed
+
+    def later():
+        global _game_owes
+        if not _wait_for_fetch(watch, asked):
+            return
+        time.sleep(_GAME_RESTORE_AFTER_S)
+        with _GAME_LOCK:
+            if _game_owes is owed:
+                _game_owes = None
+                _restore_portal_clipboard(text, copy)
+
+    threading.Thread(target=later, daemon=True, name="aura-game-copy").start()
+
+
+def give_back_after_failed_game_paste(text: str, copy) -> None:
+    """The paste stopped or failed. Keys may have gone out all the same."""
+    time.sleep(_PORTAL_RESTORE_AFTER_S)
+    _restore_portal_clipboard(text, copy)
 
 
 # The on-screen keyboard echoes the tap back, up to 0.25 s late in tests, and a
@@ -2201,7 +2271,11 @@ def _inject_text_clipboard_paste(text: str, cancelled=None,
         return _app_clipboard_paste(text, lambda: _send_ctrl_v_linux(tool),
                                     one_line=one_line if tool == "portal" else None)
 
-    old_clipboard = _clipboard_read_linux()
+    old_clipboard = _clipboard_keep.keep()   # a picture or files, a password, or neither
+    if old_clipboard is None:
+        old_clipboard = _clipboard_read_linux()
+    elif not isinstance(old_clipboard, _clipboard_keep.Kept):
+        old_clipboard = None   # a password written back would lose its hint
     _refuse_if_cancelled(cancelled)   # the clipboard is not touched for it
     _clipboard_write_linux(text)
     time.sleep(0.05)
@@ -2209,7 +2283,10 @@ def _inject_text_clipboard_paste(text: str, cancelled=None,
         _send_ctrl_v_linux(tool if tool in ("portal", "xdotool", "wtype", "ydotool") else "ydotool")
     finally:
         # Best-effort restore: only if clipboard still holds our text.
-        if old_clipboard is not None:
+        if isinstance(old_clipboard, _clipboard_keep.Kept):
+            time.sleep(_PORTAL_RESTORE_AFTER_S)   # nobody can see the fetch here
+            _restore_portal_clipboard(text, old_clipboard)
+        elif old_clipboard is not None:
             try:
                 # An email client fetches a long paste a moment after Ctrl+V.
                 time.sleep(0.4 if "\n" in text else 0.08)
