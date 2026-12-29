@@ -305,8 +305,17 @@ def test_type_text_without_the_portal_uses_the_hardened_xdotool_command(monkeypa
     monkeypatch.setattr(injector, "_running_under_xwayland", lambda: True)
     monkeypatch.setattr(gc, "_portal", lambda: None)
     seen = []
-    monkeypatch.setattr(gc.subprocess, "run",
-                        lambda argv, **k: seen.append((argv, k["timeout"])) or _ok())
+    real_run = gc.subprocess.run
+
+    def run(argv, **k):
+        # This patches the whole subprocess module, so on Linux platform's own
+        # `uname -p` comes through here the first time anything asks for it.
+        if argv[0] == "uname":
+            return real_run(argv, **k)
+        seen.append((argv, k["timeout"]))
+        return _ok()
+
+    monkeypatch.setattr(gc.subprocess, "run", run)
     text = "RvR “inc” at Emain… GO"
     gc.type_text(text)
     folded = injector.fold_typography_for_typing(text)
@@ -637,3 +646,29 @@ def test_a_live_tk_clipboard_write_goes_out():
     assert app.clip == ["live words"]
     assert wm.WayfinderApp._set_clipboard_from_worker(app, "no scope", 2.0) is True
     assert app.clip == ["no scope"]
+
+
+def test_a_game_left_behind_a_wayland_app_is_not_in_front(monkeypatch):
+    """KWin and Mutter report no active X11 window while a Wayland app is in
+    front. X may still hold its input focus on the game: that must not count, or
+    dictating into an editor would paste and press Enter as for a game."""
+    from types import SimpleNamespace
+    monkeypatch.setattr(gc, "_STEAM_WINDOWS", {})
+    disp = _XDisplay()
+    _fake_xlib(monkeypatch, disp)
+    disp.windows[6] = _XWindow(disp, 6, "wow.exe", title="World of Warcraft", parent=disp.root)
+    disp.get_input_focus = lambda: SimpleNamespace(focus=disp.windows[6])
+    disp.active = 6
+    assert gc.match_profile(*gc.frontmost_app()[1:]) is not None
+    disp.active = 0   # a Wayland app is in front now
+    assert gc.frontmost_app() == (None, None, None)
+
+
+@pytest.mark.parametrize("window_class", [
+    "konsole", "org.kde.kwrite", "gnome-terminal-server", "firefox", "google-chrome", "code",
+    "slack", "discord", "thunderbird", "libreoffice-writer", "obsidian", "steam",
+])
+def test_an_everyday_app_is_never_taken_for_a_game(window_class):
+    title = "World of Warcraft and Dark Age of Camelot guide"
+    assert gc.match_profile(window_class, title) is None
+    assert gc.unlisted_game_reason(window_class, title) is None
