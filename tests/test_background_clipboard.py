@@ -710,3 +710,33 @@ def test_game_mode_reads_the_clipboard_as_before(game, aura, compositor, monkeyp
     aura.paste("the dictation", then=_takes(aura))
     assert "TARGETS" not in read
     assert compositor.text == "copied in the game"
+
+
+def _hands_over_late(compositor, monkeypatch, dictation, seconds=0.15):
+    """A busy machine: the desktop takes *dictation* well after it was written."""
+    copy = compositor.copy
+
+    def late(text, *args, **kwargs):
+        if text != dictation:
+            return copy(text, *args, **kwargs)
+        threading.Timer(seconds, copy, (text, *args), kwargs).start()
+
+    monkeypatch.setattr(compositor, "copy", late)
+
+
+@pytest.mark.linux_only
+def test_ctrl_v_waits_for_a_late_hand_over_after_copied_files(aura, compositor, monkeypatch):
+    """Sent at once, Ctrl+V pastes from the program that copied the files."""
+    compositor.copy_data(_FILES)
+    _hands_over_late(compositor, monkeypatch, "the dictation")
+    aura.paste("the dictation", then=_takes(aura))
+    assert aura.pasted == ["the dictation"]
+    assert compositor.holds() == _FILES
+
+
+@pytest.mark.linux_only
+def test_a_games_ctrl_v_waits_for_a_late_hand_over_too(game, compositor, monkeypatch):
+    compositor.copy_data(_FILES)
+    _hands_over_late(compositor, monkeypatch, "gg")
+    game.say("gg")
+    assert game.pasted == ["gg"]

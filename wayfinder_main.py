@@ -26295,7 +26295,7 @@ class WayfinderApp(ctk.CTk):
         back for seconds; the user may Alt+Tab away or reset meanwhile. The
         guard runs after that wait, immediately before Ctrl+V, and stops the
         paste unless this dictation and this game are still current."""
-        from wayfinder.core import injector
+        from wayfinder.core import clipboard_keep, injector
 
         game_chat = _game_chat_module()
         # A copied picture or files go back after the paste (None in Game Mode).
@@ -26306,6 +26306,8 @@ class WayfinderApp(ctk.CTk):
         # Game Mode passes the clipboard on to the game itself. Rarely a game's first
         # paste came up empty, so give it the moment the desktop paste has too.
         time.sleep(0.05)
+        if copy is not None:
+            clipboard_keep.wait_until_replaced(copy)
 
         def still_this_game() -> None:
             if gen is not None and gen != self.session_generation:

@@ -11,6 +11,7 @@ those. Aura serves what it put back until something else is copied.
 from __future__ import annotations
 
 import sys
+import time
 from typing import NamedTuple
 
 _FILES = ("text/uri-list", "x-special/gnome-copied-files")
@@ -115,6 +116,23 @@ def keep(timeout: float = _MAX_SECONDS) -> Kept | object | None:
     if items is SECRET or items is SILENT:
         return items
     return Kept(wayland, items) if items else None
+
+
+def wait_until_replaced(kept: Kept, timeout: float = 0.5) -> None:
+    """Wait until the desktop no longer offers what *kept* was read from. Reading
+    it first can slow the hand-over of the dictation past the settle, and Ctrl+V
+    would then paste from the program that copied. Only the types are asked for."""
+    if not kept.wayland:
+        return
+    from . import wayland_clipboard
+
+    old = {name for name in kept.items if not _is_text(name)}
+    give_up = time.monotonic() + timeout
+    while time.monotonic() < give_up:
+        now = wayland_clipboard.read(want_text=False, timeout=give_up - time.monotonic())
+        if now is None or old.isdisjoint(now.types):
+            return
+        time.sleep(0.01)
 
 
 def give_back(kept: Kept, pasted: str) -> bool:

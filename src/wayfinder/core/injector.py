@@ -1818,6 +1818,8 @@ def _app_clipboard_paste(text: str, press_ctrl_v, one_line: "str | None" = None)
             else _PORTAL_CLIPBOARD_WRITE(text, watch=watch)):
         raise InjectionError("Could not set the clipboard for the paste")
     time.sleep(_PORTAL_PASTE_SETTLE_S)
+    if kept:
+        _clipboard_keep.wait_until_replaced(previous)
     asked = watch.asked if watch is not None else 0   # a clipboard manager reads it too
     try:
         press_ctrl_v()
